@@ -49,7 +49,7 @@
 //                         result line marked as an error with that `api_error`. As JSON: {"rateLimitType":
 //                         "five_hour", "resetsAt": <seconds since 1970>} or "resetsInS": n for n seconds from now;
 //                         a key left out is left out of the lines too (default: none)
-//   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted from the record file):
+//   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted by marker files beside the record file):
 //                         {"ask": "q", "askTimes": n, "usage": {...}, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...], "askAttachments": ["path", ...],
 //                          "write": {"path": "base64", ...} (files written, relative to its directory, before it calls any tool),
@@ -111,10 +111,20 @@ if (args[0] === "auth" && args[1] === "status") {
 }
 const record = process.env.FAKE_AGENT_RECORD;
 // This run's behaviour: its FAKE_AGENT_RUNS entry, else the variables.
-const runIndex =
-  record && existsSync(record)
-    ? readFileSync(record, "utf8").split("\n").filter((l) => l.includes('"event":"start"')).length
-    : 0;
+// Claimed atomically (a marker file created exclusively), so agents started at the same moment get
+// different runs, not the same count of the record's start lines.
+const claimRun = () => {
+  if (!record) return 0;
+  for (let n = 0; ; n++) {
+    try {
+      writeFileSync(`${record}.run${n}`, "", { flag: "wx" });
+      return n;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+    }
+  }
+};
+const runIndex = claimRun();
 const runs = JSON.parse(process.env.FAKE_AGENT_RUNS ?? "null");
 const plan = runs
   ? (runs[runIndex] ?? {})

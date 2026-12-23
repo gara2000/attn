@@ -217,16 +217,20 @@ describe("a run that ends on the subscription's limit", () => {
   });
 
   it("resumes an agent that stopped without asking during a hold after it, with the prompt saying so, not in place", async () => {
-    runs(limit(2), { sleepMs: 500 }, { ask: "done?" }, { ask: "done?" });
+    runs(limit(4), { sleepMs: 500 }, { ask: "done?" }, { ask: "done?" });
     addTask("one");
     addTask("two");
     await start({ maxAgents: 2, noAskRetries: 2 });
-    await until(() => holds().length === 1 && stateOf(2).state === "ready" && stateOf(1).state === "ready", "both runs to end");
-    expect(starts()).toHaveLength(2);
-    expect(systemLines(2)).toEqual([expect.stringMatching(/^The agent stopped without asking while attn holds every start \(5-hour limit reached\); attn resumes it after \d\d:\d\d\.$/)]);
-    expect(stateOf(2).failureReason).toBeNull();
+    // The task that ended on the limit is resumed at once, so the two are never waited for ready together.
+    const stoppedLine = (id: number) => systemLines(id).some((l) => l.startsWith("The agent stopped without asking"));
+    await until(() => holds().length === 1 && [1, 2].some((id) => stoppedLine(id) && stateOf(id).state === "ready"), "the run to end during the hold");
+    // Which of the two took the run that stopped without asking depends on which process started first.
+    const stopped = [1, 2].find(stoppedLine)!;
+    expect(stopped).toBeDefined();
+    expect(systemLines(stopped)).toEqual([expect.stringMatching(/^The agent stopped without asking while attn holds every start \(5-hour limit reached\); attn resumes it after \d\d:\d\d\.$/)]);
+    expect(stateOf(stopped).failureReason).toBeNull();
     await until(() => waitingFor(1)() && waitingFor(2)(), "both to ask after the hold", 15_000);
-    const second = starts().filter((s) => s.args.includes("--resume")).find((s) => arg(s, "--resume") === stateOf(2).sessionId)!;
+    const second = starts().filter((s) => s.args.includes("--resume")).find((s) => arg(s, "--resume") === stateOf(stopped).sessionId)!;
     expect(promptOf(second)).toBe(NO_ASK_PROMPT);
   }, 30_000);
 

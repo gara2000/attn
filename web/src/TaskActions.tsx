@@ -115,6 +115,7 @@ function Refusal({ error }: { error: Error | null }) {
 /** Asks to confirm closing as Done or dropping; `onCancel` takes it back. */
 function Confirm(props: { task: Task; what: "done" | "drop"; className: string; onDone?: () => void; onCancel: () => void }) {
   const { task, what, className, onDone, onCancel } = props;
+  useEscape(onCancel);
   const action = useAction(task, onDone);
   const name = `${task.project}#${task.id}`;
   const busy = action.isPending;
@@ -137,6 +138,7 @@ function Confirm(props: { task: Task; what: "done" | "drop"; className: string; 
 /** Chooses one of the other active projects and moves the task there. */
 export function MoveForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
   const { task, className, onDone, onCancel } = props;
+  useEscape(onCancel);
   const others = useOtherProjects(task.project);
   const [target, setTarget] = useState(others[0] ?? "");
   const action = useAction(task, onDone);
@@ -173,6 +175,7 @@ export function MoveForm(props: { task: Task; className: string; onDone?: () => 
 /** Types the model's name, starting from the current one; emptied, the default. */
 export function ModelForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
   const { task, className, onDone, onCancel } = props;
+  useEscape(onCancel);
   const [model, setModel] = useState(task.model ?? "");
   const action = useAction(task, onDone);
   const busy = action.isPending;
@@ -215,6 +218,7 @@ export function ModelForm(props: { task: Task; className: string; onDone?: () =>
 /** Chooses the type among those `GET /api/types` lists, starting from the current one. */
 export function TypeForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
   const { task, className, onDone, onCancel } = props;
+  useEscape(onCancel);
   const types = useQuery(typesQuery).data ?? [];
   const [type, setType] = useState(task.type);
   const action = useAction(task, onDone);
@@ -252,6 +256,7 @@ export function TypeForm(props: { task: Task; className: string; onDone?: () => 
 /** Types the directory its agent will work in, absolute or from `~/`, starting from the current one, with the project's directories as suggestions. */
 export function DirForm(props: { task: Task & { dir: string | null }; className: string; onDone?: () => void; onCancel: () => void }) {
   const { task, className, onDone, onCancel } = props;
+  useEscape(onCancel);
   const [dir, setDir] = useState(task.dir ?? "");
   const suggestions = useQuery(dirsQuery(task.project)).data ?? [];
   const action = useAction(task, onDone);
@@ -357,6 +362,7 @@ function heldAgainText(held: TaskReopened["heldAgain"]): string {
 /** Asks to confirm reopening, saying what will happen and which dependents it holds again (read beforehand, from the same rule). */
 function ReopenConfirm(props: { task: Task; className: string; onReopened: (result: TaskReopened) => void; onCancel: () => void }) {
   const { task, className, onReopened, onCancel } = props;
+  useEscape(onCancel);
   const queryClient = useQueryClient();
   const preview = useQuery(reopenPreviewQuery(task.id));
   const reopen = useMutation({
@@ -404,6 +410,13 @@ export function RailActions({ task }: { task: Task }) {
   const next = useAction(task);
   const [confirming, setConfirming] = useState<"done" | "drop" | undefined>(undefined);
   const [reopening, setReopening] = useState(false);
+  // The buttons that open a confirmation, which take the focus back when it is cancelled.
+  const openers = useRef<Record<string, HTMLButtonElement | null>>({});
+  const cancelled = (key: string) => {
+    if (key === "reopen") setReopening(false);
+    else setConfirming(undefined);
+    openers.current[key]?.focus();
+  };
   const [reopened, setReopened] = useState<TaskReopened | undefined>(undefined);
   const name = `${task.project}#${task.id}`;
   const busy = next.isPending;
@@ -422,7 +435,7 @@ export function RailActions({ task }: { task: Task }) {
       )}
       {canReopen && (
         <div className="flex flex-col gap-2">
-          <button type="button" className={cell} aria-expanded={reopening} onClick={() => setReopening(!reopening)}>
+          <button type="button" ref={(el) => void (openers.current.reopen = el)} className={cell} aria-expanded={reopening} onClick={() => setReopening(!reopening)}>
             Reopen
           </button>
           {reopening && (
@@ -434,7 +447,7 @@ export function RailActions({ task }: { task: Task }) {
                 setReopening(false);
                 setReopened(result);
               }}
-              onCancel={() => setReopening(false)}
+              onCancel={() => cancelled("reopen")}
             />
             </InView>
           )}
@@ -473,6 +486,7 @@ export function RailActions({ task }: { task: Task }) {
             <div key={a} data-closing={a} className="contents">
               <button
                 type="button"
+                ref={(el) => void (openers.current[a] = el)}
                 className={a === "drop" ? `${cell} btn-danger` : cell}
                 aria-expanded={confirming === a}
                 onClick={() => setConfirming(confirming === a ? undefined : a)}
@@ -481,7 +495,7 @@ export function RailActions({ task }: { task: Task }) {
               </button>
               {confirming === a && (
                 <InView className="order-last col-span-2">
-                  <Confirm task={task} what={a} className={confirmBox} onCancel={() => setConfirming(undefined)} />
+                  <Confirm task={task} what={a} className={confirmBox} onCancel={() => cancelled(a)} />
                 </InView>
               )}
             </div>
@@ -549,6 +563,17 @@ export function useIntoView<T extends HTMLElement>() {
     return () => observer.disconnect();
   }, []);
   return ref;
+}
+
+/** Calls `cancel` on Escape, wherever the focus is, while the component using it is shown. */
+export function useEscape(cancel: () => void) {
+  const latest = useRef(cancel);
+  latest.current = cancel;
+  useEffect(() => {
+    const escape = (e: KeyboardEvent) => e.key === "Escape" && latest.current();
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, []);
 }
 
 /** Calls `close` on Escape and on a mouse press outside `root`, while `open`. */

@@ -243,12 +243,12 @@ describe("the kinds of value", () => {
 
   it("several of a list: typed comma-separated, stored in the list's order, an unknown one and an empty list refused", () => {
     const events = settingOption("notify.events");
-    expect(settingValue(db, "notify.events", USER)).toEqual({ value: ["ask", "failure", "dismissal", "hold"], origin: { kind: "default" } });
+    expect(settingValue(db, "notify.events", USER)).toEqual({ value: ["ask", "failure", "dismissal", "hold", "phone"], origin: { kind: "default" } });
     expect(setSetting(db, "notify.events", " failure , ask,ask", USER)).toEqual(["ask", "failure"]);
     expect(db.prepare("SELECT value FROM settings WHERE key = 'notify.events'").get()).toEqual({ value: '["ask","failure"]' });
     expect(valueText(events, settingValue(db, "notify.events", USER).value)).toBe("ask,failure");
     expect(() => setSetting(db, "notify.events", "ask,party", USER)).toThrow(
-      'notify.events takes ask, failure, dismissal, merged, quiet, hold, separated by commas, not "party".',
+      'notify.events takes ask, failure, dismissal, merged, quiet, hold, phone, separated by commas, not "party".',
     );
     expect(() => setSetting(db, "notify.events", "ask,", USER)).toThrow(SettingValueError);
     expect(() => setSetting(db, "notify.events", "  ", USER)).toThrow("needs a value");

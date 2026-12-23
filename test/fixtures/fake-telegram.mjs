@@ -27,9 +27,10 @@
 //   fake.revoke(token)           the token is refused from now on (401), as BotFather's /revoke
 //   fake.accept(token, username) the token is accepted (again)
 //   startFakeTelegram({ firstUpdateId })  the first update's id (default 1000)
-//   fake.mode = "429" | "409" | "silent" | "500" | undefined
+//   fake.mode = "429" | "409" | "silent" | "500" | "html401" | undefined
 //                                the next calls answer 429 (retry_after: fake.retryAfter, default 1),
-//                                409, 500, or not at all, until it is set back to undefined
+//                                409, 500, not at all, or 401 with an HTML page (a proxy's, not Telegram's),
+//                                until it is set back to undefined
 //   fake.close()
 // This side door is JavaScript of the test's own process, never the Bot API.
 import { createServer } from "node:http";
@@ -161,6 +162,10 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     if (fake.mode === "429") return answer(429, { ok: false, error_code: 429, description: `Too Many Requests: retry after ${fake.retryAfter}`, parameters: { retry_after: fake.retryAfter } });
     if (fake.mode === "409") return answer(409, { ok: false, error_code: 409, description: "Conflict: terminated by other getUpdates request" });
     if (fake.mode === "500") return answer(500, { ok: false, error_code: 500, description: "Internal Server Error" });
+    if (fake.mode === "html401") {
+      res.writeHead(401, { "content-type": "text/html" });
+      return res.end("<html><body>Sign in to the network</body></html>");
+    }
     if (fake.refused.has(method)) {
       const status = fake.refused.get(method);
       const after = fake.refusedRetry.get(method);

@@ -140,6 +140,7 @@ The daemon owns:
   The loop watches the store's `PRAGMA data_version` on a connection of its own and reads the token's file again at each change, so `phone remove` stops its calls within about a second; with no token kept it makes no call.
   A second loop, the sender, never waits behind the poll: it registers the command list for the paired chat, marks the asks that stopped waiting for the developer and sends the asks chosen for the phone, one message a second at most, each recorded as Telegram answers it; `close` waits for a send in flight.
   `choose` in `src/daemon/notify.ts` names the phone as a destination of the `ask` event, before the filters of `notify.enabled` and `notify.events`.
+  A token Telegram refused stops both loops, is checked again with `getMe` at the longest back-off (5 minutes) and lifted when accepted; the loop tells the daemon through `onPhoneState`, which notifies the event `phone` when the phone stops and when it works again (task 355).
   The token's file is named in the confined runs' hidden list beside `page.key`.
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.

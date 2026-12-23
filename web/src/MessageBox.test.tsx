@@ -97,6 +97,17 @@ describe("the message box", () => {
     }
   });
 
+  it("pins its row of buttons only when asked to, the Close confirmation in it too", () => {
+    const actions = () => screen.getByRole("form").querySelector<HTMLElement>("[data-field=actions]")!;
+    const { rerender } = renderBox({ situation: "paused", where: "below" });
+    expect(actions().className).toBe("");
+    expect(within(actions()).getByRole("button", { name: "Close task" })).toBeTruthy();
+    rerender({ situation: "paused", where: "below", pinActions: true });
+    expect(actions().classList.contains("lg:sticky")).toBe(true);
+    fireEvent.click(button("Close task"));
+    expect(within(actions()).getByRole("group", { name: "Close demo#4" })).toBeTruthy();
+  });
+
   it("says where the question it answers is", () => {
     const { rerender } = renderBox({ situation: "question", question: { label: "4-1", decisions: [], kind: "question" }, where: "below" });
     expect(hint()).toBe("Answers the question below");

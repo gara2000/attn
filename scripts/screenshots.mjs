@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 // `npm run screenshots [-- [--screen <name>[,<name>]] [<directory>]]`: pictures of every screen of the page, in light and in dark,
 // 1440 pixels wide, on the same sample data each time, for a change of look shown before it is made.
-// It starts a daemon of its own from dist/ (`npm run build` first) with the fake agent, in a throwaway
-// home, fills it with sample data through the CLI (tasks in each state, an open ask, a long description,
+// Light and dark run at the same time, each in a process of its own with a daemon of its own from dist/ (`npm run build` first) and the
+// fake agent, in a throwaway home (removed, its daemon stopped, however the run ends); each fills it with sample data through the CLI (tasks in each state, an open ask, a long description,
 // a doc, two projects; at least two tasks in each state), saves one PNG per screen and scheme into the directory (default `screenshots/`,
-// ignored by git), names it, and stops its daemon. Not part of `npm test` or `npm run verify`.
+// ignored by git), names it, and stops its daemon; what both printed comes at the end, light's first, then one report. Not part of
+// `npm test` or `npm run verify`.
 // It also measures, on each picture, the contrast of every visible text with its background and names
 // each text below WCAG AA (4.5:1, 3:1 for large text; disabled controls are exempt).
 // `--screen board` (or task, attention, docs, projects, status, settings, types; several comma-separated) takes only that screen's
 // pictures and runs only its measures; the report then names only what was measured. `ATTN_SCREENSHOTS_ONLY=name,name` takes only the
 // pictures of those names, their contrast measured at rest, and runs no other measure.
 import { chromium } from "@playwright/test";
-import { spawn, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -138,6 +139,60 @@ async function freePort() {
   const { port } = server.address();
   await new Promise((r) => server.close(r));
   return port;
+}
+// The page's own requests to the daemon still waiting for their answer, per browser context; those held open until there is something to
+// say (the event stream, and a tab's wait for a notification to show) left out.
+const HELD_OPEN = ["/api/events", "/api/notify/next"];
+const pending = new WeakMap();
+async function newContext(browser, options) {
+  const context = await browser.newContext(options);
+  const open = new Set();
+  pending.set(context, open);
+  context.on("request", (r) => {
+    const { pathname } = new URL(r.url());
+    if (pathname.startsWith("/api/") && !HELD_OPEN.includes(pathname)) open.add(r);
+  });
+  for (const event of ["requestfinished", "requestfailed"]) context.on(event, (r) => open.delete(r));
+  return context;
+}
+/** The next frame drawn after what was just done: a change made by a click or a key, a scroll, a new window size, is on the screen. */
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** A scroll ended: no scroll event anywhere in the page for 200 ms (a smooth scroll, or the wheel's, moves a little at each frame). */
+const scrolled = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let timer;
+        const quiet = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            document.removeEventListener("scroll", quiet, true);
+            resolve();
+          }, 200);
+        };
+        document.addEventListener("scroll", quiet, true);
+        quiet();
+      }),
+  );
+/**
+ * The page settled after a load or a reload: every answer it asked the daemon for has come, none for 100 ms (a read started on another's answer
+ * starts within a frame), its fonts loaded, and the result drawn. It replaces a wait for a quiet network (500 ms at the least) and a fixed delay.
+ */
+async function settle(page) {
+  const open = pending.get(page.context());
+  const end = Date.now() + 10_000;
+  let quiet = Date.now();
+  for (;;) {
+    if (open.size > 0) quiet = Date.now();
+    else if (Date.now() - quiet >= 100) break;
+    if (Date.now() > end) {
+      console.error(`Still waiting after 10 s for ${[...open].map((r) => new URL(r.url()).pathname).join(", ")} on ${page.url()}; going on.`);
+      break;
+    }
+    await sleep(20);
+  }
+  await page.evaluate(() => document.fonts.ready);
+  await frames(page);
 }
 async function until(what, check, timeoutMs = 60_000) {
   const end = Date.now() + timeoutMs;
@@ -326,6 +381,7 @@ async function measureHoverAndFocus(page, name, scheme) {
         if (!(await c.hover({ timeout: 800 }).then(() => true, () => false))) continue;
       } else await c.evaluate((el) => el.focus({ focusVisible: true }));
       await c.evaluate((el) => el.setAttribute("data-measure", ""));
+      // The hover and focus colours change with a transition (120 ms in index.css): measured once it has run.
       await page.waitForTimeout(120);
       measured++;
       for (const low of await page.evaluate(lowContrast, { only: true })) lows.push(`${name}-${scheme} (${how} on ${i}): ${low}`);
@@ -359,7 +415,7 @@ async function projectsChecks(page, base, scheme) {
       await page.goto(base + "/projects");
       await page.getByRole("table", { name: "Active projects" }).waitFor();
       if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-      await page.waitForTimeout(250);
+      await frames(page);
       const r = await page.evaluate(() => {
         const out = [];
         const doc = document.documentElement;
@@ -420,7 +476,7 @@ async function projectsChecks(page, base, scheme) {
     await page.getByText("has 1 open task").first().waitFor();
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(150);
+    await frames(page);
     const after = await places();
     if (before !== after) problems.push(`${tag} ${width}: a kept refusal moved the row's links or ⋯ (${before} → ${after})`);
     const refusal = await page.getByRole("alert").first().boundingBox();
@@ -503,7 +559,7 @@ async function settingsChecks(page, base, scheme) {
         await page.setViewportSize({ width, height: HEIGHT });
         await ready(path);
         if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-        await page.waitForTimeout(250);
+        await frames(page);
         const r = await page.evaluate(() => {
           const out = [];
           const doc = document.documentElement;
@@ -545,7 +601,7 @@ async function settingsChecks(page, base, scheme) {
         await p.goto(base + "/settings");
         await p.getByTestId("notify-browser").waitFor();
         if (collapsed) await p.getByRole("button", { name: "Collapse the sidebar" }).click();
-        await p.waitForTimeout(200);
+        await frames(p);
         const shown = await p.getByTestId("notify-browser").locator("[data-field=permission]").textContent();
         if (shown !== state) problems.push(`${tag} This browser: the permission shows "${shown}", wanted "${state}"`);
         for (const m of await browserRows(p)) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} This browser (${state}): ${m}`);
@@ -570,7 +626,7 @@ async function settingsChecks(page, base, scheme) {
         await page.goto(base + path);
         await page.locator("main select").waitFor();
         if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-        await page.waitForTimeout(250);
+        await frames(page);
         const wide = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
         if (wide[0] > wide[1]) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} ${path}: a long name scrolls the page sideways (${wide[0]} > ${wide[1]})`);
         if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
@@ -601,11 +657,11 @@ async function settingsChecks(page, base, scheme) {
               const bar = document.querySelector("main .sticky").getBoundingClientRect().height;
               window.scrollTo(0, window.scrollY + (bottom ? r.bottom - window.innerHeight : r.top - bar - 8));
             }, place === "at the bottom");
-            await page.waitForTimeout(150);
+            await frames(page);
           }
           const before = await page.evaluate(() => window.scrollY);
           await row.getByRole("button", { name: button, exact: true }).click();
-          await page.waitForTimeout(400);
+          await settle(page);
           const after = await page.evaluate(() => window.scrollY);
           const where = `${tag} ${height} high, the row ${place}: ${what} (round ${round})`;
           if (button === "Change") {
@@ -644,7 +700,7 @@ async function settingsChecks(page, base, scheme) {
   await page.locator("[data-setting='usage.hold-at']").getByRole("button", { name: "Change" }).focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
-  await page.waitForTimeout(300);
+  await frames(page);
   const hidden = await page.evaluate(() => {
     const r = document.activeElement.getBoundingClientRect();
     return { name: document.activeElement.textContent.trim(), top: Math.round(r.top), bar: Math.round(document.querySelector("main .sticky").getBoundingClientRect().bottom) };
@@ -662,7 +718,7 @@ async function settingsChecks(page, base, scheme) {
   await page.keyboard.press("Enter");
   await expect("after Change of agents.max", "New value of agents.max");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
+  await settle(page);
   await expect("after Save by Enter", "Change");
   await row("plan.approval").getByRole("button", { name: "Change" }).focus();
   await page.keyboard.press("Enter");
@@ -693,12 +749,12 @@ async function settingsChecks(page, base, scheme) {
   await page.keyboard.type("files.pythonhosted.org");
   await page.keyboard.press("Enter");
   await page.locator("[data-entry='files.pythonhosted.org']").waitFor();
-  await page.waitForTimeout(300);
+  await settle(page);
   await expect("after Add by Enter", "Add");
   await page.getByRole("button", { name: "Remove files.pythonhosted.org" }).focus();
   await page.keyboard.press("Enter");
   await page.locator("[data-entry='files.pythonhosted.org']").waitFor({ state: "detached" });
-  await page.waitForTimeout(300);
+  await settle(page);
   await expect("after Remove", "Add");
 }
 
@@ -790,11 +846,10 @@ const statusData = (mode, options = {}) => async (page) => {
     await route.fulfill({ response: r, json: j });
   });
   await page.reload();
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(400);
+  await settle(page);
   if (options.liftFails) {
     await page.getByRole("button", { name: "Lift the hold" }).click();
-    await page.waitForTimeout(600);
+    await settle(page);
   }
   return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
 };
@@ -813,7 +868,7 @@ async function statusChecks(page, base, scheme) {
       await page.getByRole("heading", { name: "Daemon" }).waitFor();
       const undo = await statusData("limit", { real: true })(page);
       if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-      await page.waitForTimeout(250);
+      await frames(page);
       const r = await page.evaluate(() => {
         const out = [];
         const doc = document.documentElement;
@@ -853,7 +908,7 @@ async function statusChecks(page, base, scheme) {
     for (let i = 0; i < 2; i++) {
       const before = await page.evaluate(() => window.scrollY);
       await page.getByRole("button", { name: "Lift the hold" }).click();
-      await page.waitForTimeout(500);
+      await settle(page);
       const after = await page.evaluate(() => window.scrollY);
       if (before !== after) problems.push(`${tag} ${height} high: the page jumped from ${before} to ${after} when a lift was refused`);
     }
@@ -1198,8 +1253,11 @@ async function typesChecks(page, base, scheme) {
   for (const [name] of stress) await page.request.delete(base + `/api/types/${name}`, { headers, data: {} });
 }
 
-async function main() {
+/** One scheme's run, in a process of its own: its home, its daemon, its sample data, its browser; its results go to the parent. */
+async function main(only) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
+  // The parent removes the home and stops its daemon if this process ends without doing it.
+  process.send({ home });
   const work = join(home, "work");
   mkdirSync(work);
   const git = (...args) => spawnSync("git", args, { cwd: work, encoding: "utf8" });
@@ -1228,11 +1286,30 @@ async function main() {
   };
   const daemon = spawn(process.execPath, [CLI, "daemon", "--skip-checks"], { cwd: work, env, stdio: "ignore" });
   let browser;
+  let cleaned;
+  const cleanup = () =>
+    (cleaned ??= (async () => {
+      await browser?.close().catch(() => {});
+      daemon.kill("SIGTERM");
+      await until("the daemon to stop", () => daemon.exitCode !== null || daemon.signalCode !== null, 20_000).catch(() => daemon.kill("SIGKILL"));
+      rmSync(home, { recursive: true, force: true });
+    })());
+  // Ctrl-C, a kill, or the parent gone: the daemon stopped and the home removed before this process ends.
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => cleanup().finally(() => process.exit(130)));
+  process.once("disconnect", () => cleanup().finally(() => process.exit(1)));
   try {
     await until("the daemon", () => existsSync(join(home, "daemon.json")));
     const { pageUrl } = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
     const base = new URL(pageUrl).origin;
-    const api = async (path) => (await fetch(base + path, { headers: { [PAGE_KEY_HEADER]: KEY } })).json();
+    // A GET, tried again when the daemon closed the kept-alive connection as it was reused (its idle time runs out during a slow CLI call).
+    const api = async (path, tries = 3) => {
+      try {
+        return await (await fetch(base + path, { headers: { [PAGE_KEY_HEADER]: KEY } })).json();
+      } catch (err) {
+        if (tries <= 1) throw err;
+        return api(path, tries - 1);
+      }
+    };
     const state = async (id) => (await api(`/api/tasks/${id}`)).state;
 
     const create = (description, ...flags) => Number(/(\d+)/.exec(cli("task", "create", "--backlog", ...(flags.includes("--project") ? [] : ["--project", "attn"]), ...flags, description))[1]);
@@ -1332,32 +1409,31 @@ async function main() {
     // A screen's action runs after it loads, before its picture, and may give back what undoes it.
     const collapse = async (page) => {
       await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-      await page.waitForTimeout(200);
+      await frames(page);
       return (after) => after.getByRole("button", { name: "Expand the sidebar" }).click();
     };
     // The Docs screens' actions: a control pointed at, the keyboard's ring on a control (reached by Shift+Tab then Tab, so that it shows
     // as the keyboard draws it), and the window at another width for the picture, put back after it.
     const hover = (selector) => async (page) => {
       await page.locator(selector).first().hover();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const tabTo = (locate) => async (page) => {
       await locate(page).focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const width = (w) => async (page) => {
       await page.setViewportSize({ width: w, height: HEIGHT });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       return (after) => after.setViewportSize({ width: WIDTH, height: HEIGHT });
     };
     const narrow = width(960);
     const pressDelete = async (page) => {
       await page.locator("article header").getByRole("button", { name: "Delete", exact: true }).click();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     // Pictures only: every mark a card can carry, the sample data lacking most (a hold, a lead and its slices, a task with its lead,
     // full permissions, approvals in the merge queue, a dependency on a dropped task, a triage task seen again, a folder, models),
@@ -1394,8 +1470,7 @@ async function main() {
         await route.fulfill({ response, json: tasks });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       // The answers are put back for the next screens.
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
@@ -1408,8 +1483,7 @@ async function main() {
         await route.fulfill({ response, json: task });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     // The Task page with a fuller conversation (pictures only, put into the API's answer in the browser): two notes, an answered
@@ -1440,11 +1514,10 @@ async function main() {
         await route.fulfill({ response, json: t });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       if (scroll) {
         await page.evaluate((y) => window.scrollTo(0, y), scroll);
-        await page.waitForTimeout(300);
+        await frames(page);
       }
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
@@ -1457,8 +1530,7 @@ async function main() {
         await route.fulfill({ response, json: t });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     // A lead waiting for its slices with every mark, two dependencies (one on a dropped task), a doc, a PDF attached, and five slices.
@@ -1525,24 +1597,24 @@ async function main() {
     // Projects. The menu of a project's row, by its ⋯.
     const menuOf = (name) => async (page) => {
       await page.getByRole("button", { name: `Menu of ${name}` }).click();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const lastMenu = (table) => async (page) => {
       await page.getByRole("table", { name: table }).locator("button[aria-label^='Menu of']").last().click();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const archiveRefused = async (page) => {
       await menuOf("docs-site")(page);
       await page.getByRole("button", { name: "Archive…" }).click();
       await page.getByRole("button", { name: "Yes, archive" }).click();
       await page.getByText("has 1 open task").first().waitFor();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const refusalKept = async (page) => {
       await archiveRefused(page);
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const newProject = (typed) => async (page) => {
       await page.getByRole("button", { name: "New project" }).click();
@@ -1551,7 +1623,7 @@ async function main() {
         await page.getByRole("button", { name: "Add project" }).click();
         await page.getByRole("alert").waitFor();
       }
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     // Settings at the user's level and two projects', one of each kind, lists with entries, for the Settings screens.
     for (const a of [
@@ -1566,7 +1638,7 @@ async function main() {
       if (at !== undefined) await row.scrollIntoViewIfNeeded();
       await row.getByRole("button", { name: /^(Change|Add)$/ }).click();
       await act?.(row, page);
-      await page.waitForTimeout(250);
+      await settle(page);
     };
     const settingScreens = [
       ["settings", "/settings"],
@@ -1590,11 +1662,11 @@ async function main() {
       // Taken the size of the window: the bar stays pinned at the top of what is seen, the rows passing under it.
       ["settings-scrolled", "/settings", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 700));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window"],
       ["settings-1680-scrolled", "/settings", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 700));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window", 1680],
       ["settings-focus", "/settings", async (page) => {
         await page.getByRole("group", { name: "Level" }).getByRole("button", { name: "Project" }).evaluate((el) => el.focus({ focusVisible: true }));
@@ -1602,16 +1674,16 @@ async function main() {
       // The rows of "This browser", brought into view, at the widths where a panel is under 48 rem.
       ...[700, 820, 1024].map((width) => [`settings-browser-${width}`, "/settings", async (page) => {
         await page.getByRole("list", { name: "This browser" }).evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - 260));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window", width]),
       // An editor opened on the last row the window shows, 600 high: the page moves only as far as the editor needs to be whole in view.
       ["settings-editor-bottom-600", "/settings", async (page) => {
         await page.setViewportSize({ width: WIDTH, height: 600 });
         const row = page.locator('[data-setting="notify.events"]');
         await row.evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().bottom - window.innerHeight));
-        await page.waitForTimeout(200);
+        await frames(page);
         await row.getByRole("button", { name: "Change" }).click();
-        await page.waitForTimeout(400);
+        await settle(page);
       }, "window"],
       ["settings-1024", "/settings", undefined, undefined, 1024],
       ["settings-820", "/settings", undefined, undefined, 820],
@@ -1626,7 +1698,7 @@ async function main() {
       ["projects-archive", "/projects", async (page) => {
         await menuOf("docs-site")(page);
         await page.getByRole("button", { name: "Archive…" }).click();
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       ["projects-archive-refused", "/projects", archiveRefused, "window"],
       ["projects-refusal-kept", "/projects", refusalKept],
@@ -1636,7 +1708,7 @@ async function main() {
       ["projects-rename", "/projects", async (page) => {
         await menuOf("website")(page);
         await page.getByRole("button", { name: "Rename…" }).click();
-        await page.waitForTimeout(200);
+        await frames(page);
       }],
       ["projects-focus", "/projects", async (page) => {
         await page.getByRole("button", { name: "Menu of attn" }).focus({ focusVisible: true }).catch(() => {});
@@ -1778,8 +1850,7 @@ async function main() {
       });
       if (url === undefined) await page.reload();
       else await page.goto(url);
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       const undo = await extra?.(page);
       return async (after) => {
         await undo?.(after);
@@ -1789,7 +1860,7 @@ async function main() {
     const emptyAsks = async (page) => {
       await page.route((u) => u.pathname === "/api/asks", (route) => route.fulfill({ json: [] }));
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
+      await settle(page);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     const LONG_DECISIONS = Array.from({ length: 6 }, (_, i) => ({
@@ -1844,8 +1915,11 @@ async function main() {
       // The two-decision ask without a doc, then with one (the segments' row is 44 px of the pane's height).
       for (const [label, change] of [["no doc", undefined], ["one doc", (asks) => { asks.find((x) => x.label === `${DECIDE_ID}-1`).docs = [MANY_DOCS[2]]; }]]) {
         const undo = await asksMarks(undefined, change)(page, base + `/attention?ask=${DECIDE_ID}-1`);
-        const h = await page.evaluate(() => Math.round(document.querySelector("[data-box]:not([hidden])").parentElement.getBoundingClientRect().height));
-        docReport.push(`${width}×${height} ${scheme}: the box of the two-decision ask, ${label}: ${h} px`);
+        const [h, t] = await page.evaluate(() => [
+          document.querySelector("[data-box]:not([hidden])").parentElement,
+          document.querySelector("[data-pane] [data-message]").closest(".overflow-y-auto"),
+        ].map((el) => Math.round(el.getBoundingClientRect().height)));
+        docReport.push(`${width}×${height} ${scheme}: the box of the two-decision ask, ${label}: ${h} px, its text ${t} px`);
         await undo(page);
       }
     }
@@ -1863,7 +1937,7 @@ async function main() {
       await page.keyboard.press("Tab");
       const window0 = await page.evaluate(() => window.scrollY);
       for (let i = 0; i < count; i++) {
-        await page.waitForTimeout(60);
+        await frames(page);
         const seen = await page.evaluate(() => {
           const el = document.activeElement;
           const row = document.querySelector("[data-field=docs-row]");
@@ -1908,7 +1982,7 @@ async function main() {
       const out = [];
       for (const width of [1024, 700, 1440]) {
         await page.setViewportSize({ width, height: HEIGHT });
-        await page.waitForTimeout(250);
+        await frames(page);
         const inside = await page.evaluate(() => {
           const row = document.querySelector("[data-field=docs-row]");
           const p = row.querySelector("[aria-pressed=true]").getBoundingClientRect();
@@ -1921,9 +1995,9 @@ async function main() {
       const box = await page.locator("[data-field=docs-row]").boundingBox();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       for (let i = 0; i < 8; i++) await page.mouse.wheel(-400, 0);
-      await page.waitForTimeout(300);
+      await scrolled(page);
       await page.setViewportSize({ width: 1400, height: HEIGHT });
-      await page.waitForTimeout(250);
+      await frames(page);
       if ((await page.locator("[data-field=docs-row]").evaluate((r) => r.scrollLeft)) > 1) out.push("a row scrolled by hand was moved by a resize");
       docReport.push(`resize with the oldest read, ${scheme}: ${out.length ? `PROBLEMS: ${out.join("; ")}` : "the segment read stays inside the row; a row scrolled by hand stays"}`);
       docProblems += out.length;
@@ -1942,7 +2016,7 @@ async function main() {
     const viewPlan = async (p) => {
       await readPlan(p);
       await p.getByRole("link", { name: "Open in the viewer" }).click();
-      await p.waitForTimeout(300);
+      await settle(p);
     };
     // Projects named as the developer names theirs: 14 characters with three- and four-digit ids, High and Highest, 13 characters,
     // and 33 characters. Each entry of the queue takes one in turn (its id and label with it).
@@ -2034,7 +2108,7 @@ async function main() {
     // A window of another size for one picture, given back after it.
     const sized = (width, height, act) => async (page, url) => {
       await page.setViewportSize({ width, height });
-      await page.waitForTimeout(300);
+      await frames(page);
       const undo = await act?.(page, url);
       return async (after) => {
         await undo?.(after);
@@ -2048,12 +2122,12 @@ async function main() {
       // Taken the size of the window, not the whole page: the bar is pinned at the top of what is seen.
       ["board-scrolled", "/", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 650));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window"],
-      // "Show closed" ticked by a click: the Board scrolls to Closed (a moment for the smooth scroll). Ticked off again after.
+      // "Show closed" ticked by a click: the Board scrolls to Closed (its smooth scroll waited for to its end). Ticked off again after.
       ["board-closed-jump", "/", async (page) => {
         await page.getByRole("checkbox", { name: "Show closed" }).click();
-        await page.waitForTimeout(1500);
+        await scrolled(page);
         return async (after) => {
           await after.evaluate(() => window.scrollTo(0, 0));
           await after.getByRole("checkbox", { name: "Show closed" }).click();
@@ -2070,7 +2144,7 @@ async function main() {
         await page.getByRole("button", { name: "Menu of attn#9" }).focus();
         // Shift+Tab out of In flight reaches the cards of Needs you, hidden under the bar before it was cleared by scroll-padding.
         for (let i = 0; i < 16; i++) await page.keyboard.press("Shift+Tab");
-        await page.waitForTimeout(300);
+        await frames(page);
         const box = await page.evaluate(() => {
           const r = document.activeElement.getBoundingClientRect();
           return { top: r.top, bar: document.querySelector("[data-board-bar]").getBoundingClientRect().bottom };
@@ -2082,7 +2156,7 @@ async function main() {
         await page.evaluate(() => window.scrollTo(0, 650));
         await page.getByRole("button", { name: "Menu of attn#11" }).click();
         await page.getByText("Actions for attn#11").waitFor();
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       // Attention, the two-pane inbox: the plan picked, its decision recommended (Accept all recommended the primary).
       ["attention", "/attention", asksMarks()],
@@ -2119,7 +2193,7 @@ async function main() {
         let held;
         await p.route((u) => u.pathname === `/api/tasks/${HANDBACK_ID}/messages`, (route) => void (held = route));
         await box(p).getByRole("button", { name: "Approve" }).click();
-        await p.waitForTimeout(300);
+        await frames(p);
         return async () => {
           await held?.abort().catch(() => {});
         };
@@ -2141,7 +2215,7 @@ async function main() {
       ["attention-1024-600-long-end", `/attention?ask=${DECIDE_ID}-1`, sized(1024, 600, asksMarks(async (p) => {
         await p.mouse.move(500, 60);
         for (let i = 0; i < 30; i++) await p.mouse.wheel(0, 400);
-        await p.waitForTimeout(400);
+        await scrolled(p);
       }, longDecisions)), "window"],
       // The list with the developer's kind of project names, at 1024 (18 rem) and 1280 (23 rem).
       ["attention-long-names-1024", "/attention", sized(1024, HEIGHT, asksMarks(undefined, longNames)), "window"],
@@ -2188,7 +2262,7 @@ async function main() {
         await p.keyboard.press("Shift+Tab");
         await p.keyboard.press("Tab");
         for (let i = 0; i < tabs; i++) await p.keyboard.press("Tab");
-        await p.waitForTimeout(200);
+        await frames(p);
       }, manyDocs)), "window"]),
       ["attention-doc-long", `/attention?ask=${plan}-1`, asksMarks(readPlan, longDoc)],
       ["attention-doc-gone", `/attention?ask=${plan}-1&read=999999`, asksMarks()],
@@ -2197,13 +2271,13 @@ async function main() {
       ["attention-viewer-600", `/attention?ask=${plan}-1`, sized(WIDTH, 600, asksMarks(viewPlan, longDoc)), "window"],
       ["attention-viewer-400", `/attention?ask=${plan}-1`, sized(WIDTH, 400, asksMarks(viewPlan, longDoc)), "window"],
       ["attention-viewer-delete", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await viewPlan(p); await p.locator("dialog[open]").getByRole("button", { name: "Delete" }).click(); }), "window"],
-      ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await p.waitForTimeout(300); }, "window"],
+      ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await settle(p); }, "window"],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
       ["task-cards", `/tasks/${plan}`, async (page) => {
         const undo = await cards(page);
         // Two older asks opened by a click on Show: the lead's answer, and the urgent one under a recommendation.
         for (let i = 0; i < 2; i++) await page.getByRole("button", { name: /^Show ask / }).first().click();
-        await page.waitForTimeout(200);
+        await frames(page);
         return undo;
       }, "tall"],
       ["task-marks", `/tasks/${plan}`, taskMarks],
@@ -2242,8 +2316,7 @@ async function main() {
         const undo = await enrich(plan)(page);
         await page.setViewportSize({ width: 900, height: HEIGHT });
         await page.reload();
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(300);
+        await settle(page);
         return async (after) => {
           await after.setViewportSize({ width: WIDTH, height: HEIGHT });
           await undo(after);
@@ -2267,7 +2340,7 @@ async function main() {
         const undo = await enrich(plan)(page);
         const button = page.getByRole("button", { name: /^Description/ });
         if ((await button.count()) > 0) await button.click();
-        await page.waitForTimeout(200);
+        await frames(page);
         return undo;
       }],
       // A Backlog task nothing has been said on, with a long description: it opens on Description.
@@ -2317,7 +2390,7 @@ async function main() {
         let held;
         await p.route((u) => u.pathname === `/api/tasks/${question}/messages`, (route) => void (held = route));
         await p.locator("form[data-situation]").getByRole("button", { name: "Approve" }).click();
-        await p.waitForTimeout(300);
+        await frames(p);
         return async (after) => {
           await held?.abort().catch(() => {});
           await undo(after);
@@ -2336,7 +2409,7 @@ async function main() {
       ["docs-empty", "/docs?project=website"],
       ["doc-long", `/docs/${docId}`, undefined, "window"],
       ["doc-long-full", `/docs/${docId}`],
-      ["doc-long-scrolled", `/docs/${docId}`, async (page) => { await page.evaluate(() => window.scrollTo(0, 1200)); await page.waitForTimeout(300); }, "window"],
+      ["doc-long-scrolled", `/docs/${docId}`, async (page) => { await page.evaluate(() => window.scrollTo(0, 1200)); await frames(page); }, "window"],
       ["doc-task", `/docs/${taskDocId}`, undefined, "window"],
       ["doc-missing", "/docs/999", undefined, "window"],
       ["doc-long-title", `/docs/${docNumber(LONG_TITLE)}`, undefined, "window"],
@@ -2360,15 +2433,14 @@ async function main() {
       ...[[1024, 400], [700, 400]].flatMap(([w, h]) => [LONG_TITLE, LONG_WORD].map((title, i) => [`doc-delete-${i === 0 ? "long" : "word"}-${w}x${h}`, `/docs/${docNumber(title)}`, async (page) => {
         await page.setViewportSize({ width: w, height: h });
         await page.reload();
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(300);
+        await settle(page);
         await pressDelete(page);
         return (after) => after.setViewportSize({ width: WIDTH, height: HEIGHT });
       }, "window"])),
       // The doc viewer over the task page, its Delete clicked: the confirmation shared with the Docs screen.
       ["viewer-delete", `/tasks/${plan}?doc=${taskDocId}`, async (page) => {
         await page.locator("dialog[data-viewer]").getByRole("button", { name: "Delete", exact: true }).click();
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       ["docs-narrow", "/docs?project=attn", narrow, "window"],
       ["doc-narrow", `/docs/${docId}`, narrow, "window"],
@@ -2391,7 +2463,7 @@ async function main() {
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Tab");
         await page.keyboard.press("Tab");
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       ...projectScreens,
       ...statusScreens,
@@ -2404,7 +2476,7 @@ async function main() {
         const dialog = page.locator("dialog[data-new-task]");
         await dialog.getByLabel("Title (optional)").fill("Show the board's load time");
         await dialog.locator("textarea").fill("Measure how long the board takes to draw with 200 tasks, and say where the time goes.");
-        await page.waitForTimeout(400);
+        await frames(page);
         return async (after) => {
           await after.keyboard.press("Escape");
         };
@@ -2425,7 +2497,7 @@ async function main() {
         await page.getByRole("button", { name: "Add dependency" }).click();
         await page.getByRole("combobox", { name: "Depends on" }).pressSequentially("1");
         await page.getByRole("listbox", { name: "Suggested tasks" }).waitFor();
-        await page.waitForTimeout(300);
+        await settle(page);
       }, "window"],
       ["board-project", "/?project=attn"],
       ["board-website", "/?project=website"],
@@ -2461,8 +2533,7 @@ async function main() {
         await page.setViewportSize({ width, height });
         for (const [name, path] of paths) {
           await page.goto(base + path);
-          await page.waitForLoadState("networkidle").catch(() => {});
-          await page.waitForTimeout(200);
+          await settle(page);
           const found = await page.evaluate(() => {
             const out = [];
             const layout = document.querySelector("main > div");
@@ -2541,8 +2612,8 @@ async function main() {
     const docReport = [];
     let docProblems = 0;
     let pictures = 0;
-    for (const scheme of ["light", "dark"]) {
-      const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
+    for (const scheme of [only]) {
+      const context = await newContext(browser, { viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
       await dressDocs(context);
       for (const [name, path, act, size, width] of screens) {
@@ -2550,12 +2621,11 @@ async function main() {
         if (scheme === "light") pictures++;
         await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(400);
+        await settle(page);
         // "tall": the window made tall enough that the left column, which scrolls by itself when taller than the window, shows whole.
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: TALL });
         const undo = act === undefined ? undefined : await act(page, base + path);
-        // What the action changed settles first (a button's colours change with a short transition).
+        // What the action changed settles first: a button's colours change with a transition (120 ms in index.css), a delay since nothing says it ended.
         if (act !== undefined) await page.waitForTimeout(250);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
@@ -2600,15 +2670,16 @@ async function main() {
       ]) {
         if (!measuring(screen)) continue;
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         await open();
-        await page.waitForTimeout(300);
+        await settle(page);
         const buttons = page.locator("button.btn-primary:not(:disabled), button.btn-danger-fill:not(:disabled), a.btn-primary, button[class*=\"bg-sky-700\"]:not(:disabled), button[class*=\"bg-red-700\"]:not(:disabled)");
         for (let i = 0; i < (await buttons.count()); i++) {
           if (!(await buttons.nth(i).isVisible())) continue;
           // A button behind an open dialog cannot be pointed at.
           if (!(await buttons.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(200);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on button ${i}): ${low}`);
         }
@@ -2627,13 +2698,14 @@ async function main() {
         }],
       ]) {
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         const undo = await open();
-        await page.waitForTimeout(300);
+        await settle(page);
         const controls = page.locator("aside[aria-label='Task rail'] :is(a, button, [role=option]):visible");
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(150);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on control ${i}): ${low}`);
         }
@@ -2676,13 +2748,14 @@ async function main() {
         ["task-box-close", `/tasks/${question}`, async () => page.locator("form[data-situation]").getByRole("button", { name: "Close task" }).click()],
       ]) {
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         const undo = await open();
-        await page.waitForTimeout(300);
+        await settle(page);
         const controls = page.locator(right);
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(150);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on right column control ${i}): ${low}`);
         }
@@ -2721,12 +2794,13 @@ async function main() {
         ["attention-viewer", `/attention?ask=${plan}-1`, async (url) => asksMarks(viewPlan)(page, url)],
       ]) {
         const undo = await open(base + path);
-        await page.waitForTimeout(300);
+        await settle(page);
         const viewer = name.endsWith("viewer");
         const controls = page.locator(viewer ? "dialog[open] :is(a, button):visible" : "main section :is(a, button, textarea, input[type=radio], label.btn):visible");
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(150);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on Attention control ${i}): ${low}`);
         }
@@ -2792,7 +2866,7 @@ async function main() {
           for (const [what, change, act] of variants) {
             await page.setViewportSize({ width, height });
             const undo = await asksMarks(act, change)(page, base + `/attention?ask=${DECIDE_ID}-1`);
-            await page.waitForTimeout(200);
+            await frames(page);
             const report = await page.evaluate(() => {
               const scrolls = (el) => ["auto", "scroll"].includes(getComputedStyle(el).overflowY);
               const list = document.querySelector("ol[aria-label='Asks waiting for you']");
@@ -2861,7 +2935,7 @@ async function main() {
                 await target().scrollIntoViewIfNeeded();
                 const before = await positions();
                 await step();
-                await page.waitForTimeout(100);
+                await frames(page);
                 const after = await positions();
                 const { most: _b, ...was } = before;
                 const { most: _a, ...is } = after;
@@ -2873,7 +2947,7 @@ async function main() {
                 await page.getByRole("button", { name }).scrollIntoViewIfNeeded();
                 const before = await positions();
                 await page.getByRole("button", { name }).click();
-                await page.waitForTimeout(100);
+                await settle(page);
                 const after = await positions();
                 // A shorter entry makes the page shorter: the window then stands at its new end, which the browser does, not the page.
                 // Only in one column, where the page follows the entry's height; at 1024 and wider the card fixes it.
@@ -2888,7 +2962,7 @@ async function main() {
               await close.scrollIntoViewIfNeeded();
               const before = await positions();
               await close.click();
-              await page.waitForTimeout(150);
+              await frames(page);
               const after = await positions();
               // Only in one column, where the page follows the entry's height; at 1024 and wider the card fixes it.
               const clamped = width < 1024 && after.window === after.most && after.most < before.window;
@@ -2908,7 +2982,7 @@ async function main() {
             await page.setViewportSize({ width, height: HEIGHT });
             const undo = await asksMarks(undefined, longNames)(page, base + "/attention");
             if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-            await page.waitForTimeout(150);
+            await frames(page);
             const problems = await page.evaluate(countsLine);
             const rows = await page.evaluate(() => {
               const r = document.querySelector("[data-field=counts]").getBoundingClientRect();
@@ -2949,7 +3023,7 @@ async function main() {
       if (measuring("task")) {
         // A list opened from the keyboard: each choice reached with the arrows shows its focus.
         await page.goto(base + `/tasks/${plan}`);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         await page.getByRole("button", { name: "Change the priority" }).focus();
         await page.keyboard.press("Enter");
         for (let i = 0; i < 5; i++) {
@@ -2969,7 +3043,7 @@ async function main() {
       // The screen of a browser without the key.
       if (!pictured("locked")) continue;
       if (scheme === "light") pictures++;
-      const locked = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
+      const locked = await newContext(browser, { viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
       const lockedPage = await locked.newPage();
       await lockedPage.goto(base + "/");
       await lockedPage.locator('[data-screen="locked"]').waitFor();
@@ -2977,58 +3051,116 @@ async function main() {
       for (const low of await lockedPage.evaluate(lowContrast)) lows.push(`locked-${scheme}: ${low}`);
       await locked.close();
     }
-    // The report names only what this run measured: a full run prints every line, a run of some screens only theirs.
-    const and = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
-    if (CHOSEN !== null) console.log(`--screen ${CHOSEN.join(",")}: the pictures and the measures of ${and(CHOSEN)} only, nothing of the other screens.`);
-    if (DOCS_ROW_ONLY) console.log("ATTN_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
-    else if (ONLY !== undefined) console.log(`Pictures only (ATTN_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
-    const named = [MEASURED.filter((m) => measuring(screenOf(m))).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
-    if (named.length > 0) {
-      console.log(`${measured} hover and focus states measured on the screens of ${and(named)}; ${fieldsMeasured} field values and placeholders.`);
-    }
-    if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(`The editor with a long text typed:\n${editorLines.join("\n")}`);
-    if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(docsReport.length === 0 ? "Docs: every screen no taller than its content, the tree wholly in the window, Delete's popover in the window without moving it, at 1440x900, 1440x400, 1024x400, 960x400 and 700x400." : `Docs problems:\n${docsReport.join("\n")}`);
-    // A full run heads the problems of all three "Projects and Settings", as it always has; a run of some screens names those that ran.
-    const checked = [measuring("projects") ? "Projects" : "", measuring("settings") ? "Settings" : "", measuring("status") ? "Status" : ""].filter((w) => w !== "");
-    if (problems.length > 0) console.log(`${CHOSEN === null ? "Projects and Settings" : and(checked)} problems:\n${problems.join("\n")}`);
-    else {
-      if (measuring("status")) console.log("Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.");
-      if (measuring("projects")) console.log("Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be.");
-      if (measuring("settings")) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
-    }
-    console.log(`Pictures of ${pictures} screens, light and dark, in ${OUT}`);
-    // Who was measured under the pointer and with the keyboard: the filled buttons (Board's New task dialog, Attention, Docs' Delete), the Task page's
-    // columns and Attention's controls.
-    const pointed = [measuring("board") || measuring("attention") || measuring("docs") ? "filled buttons" : "", measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
-    const walked = [measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
-    if (pointed.length > 0) {
-      const under = `${hovered} ${and(pointed)}${pointed.at(-1) === "filled buttons" ? "" : " controls"} measured under the pointer`;
-      console.log(walked.length > 0 ? `${under}; ${focused} ${and(walked)} controls reached with Tab.` : `${under}.`);
-    }
-    if (walked.length > 0) console.log(unfocused.length === 0 ? `Every ${and(walked)} control shows its keyboard focus.` : `Controls without a visible focus:\n${unfocused.join("\n")}`);
-    if (measuring("attention")) {
-      console.log(`Attention at several window sizes:\n${sizes.join("\n")}`);
-      console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
-      console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
-      console.log(`Attention's list, first lines:\n${lineReport.join("\n")}`);
-      console.log(`Attention's header, the count line:\n${headerReport.join("\n")}`);
-      console.log(headerProblems === 0 ? "Attention's header: the count line never squeezed nor broken, at every width." : `Attention's header: ${headerProblems} problems in the count line.`);
-      console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
-    }
-    if (measuring("attention") || DOCS_ROW_ONLY) {
-      console.log(`Attention's docs row:\n${docReport.join("\n")}`);
-      console.log(docProblems === 0 ? "Attention's docs row: the doc read is always in view in its row." : `Attention's docs row: ${docProblems} problems.`);
-    }
-    console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
+    return { lows, problems, measured, fieldsMeasured, docsReport, pictures, hovered, focused, unfocused, sizes, unreachableAll, shortened, lineReport, headerReport, headerProblems, lineProblems, docReport, docProblems, editorLines };
   } finally {
-    await browser?.close();
-    daemon.kill("SIGTERM");
-    await until("the daemon to stop", () => daemon.exitCode !== null || daemon.signalCode !== null, 20_000).catch(() => daemon.kill("SIGKILL"));
-    rmSync(home, { recursive: true, force: true });
+    await cleanup();
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+/** The report, from both schemes' results joined: it names only what this run measured, a full run every line, a run of some screens only theirs. */
+function printReport({ lows, problems, measured, fieldsMeasured, docsReport, pictures, hovered, focused, unfocused, sizes, unreachableAll, shortened, lineReport, headerReport, headerProblems, lineProblems, docReport, docProblems, editorLines }) {
+  const and = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+  if (CHOSEN !== null) console.log(`--screen ${CHOSEN.join(",")}: the pictures and the measures of ${and(CHOSEN)} only, nothing of the other screens.`);
+  if (DOCS_ROW_ONLY) console.log("ATTN_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
+  else if (ONLY !== undefined) console.log(`Pictures only (ATTN_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
+  const named = [MEASURED.filter((m) => measuring(screenOf(m))).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
+  if (named.length > 0) {
+    console.log(`${measured} hover and focus states measured on the screens of ${and(named)}; ${fieldsMeasured} field values and placeholders.`);
+  }
+  if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(`The editor with a long text typed:\n${editorLines.join("\n")}`);
+  if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(docsReport.length === 0 ? "Docs: every screen no taller than its content, the tree wholly in the window, Delete's popover in the window without moving it, at 1440x900, 1440x400, 1024x400, 960x400 and 700x400." : `Docs problems:\n${docsReport.join("\n")}`);
+  // A full run heads the problems of all three "Projects and Settings", as it always has; a run of some screens names those that ran.
+  const checked = [measuring("projects") ? "Projects" : "", measuring("settings") ? "Settings" : "", measuring("status") ? "Status" : ""].filter((w) => w !== "");
+  if (problems.length > 0) console.log(`${CHOSEN === null ? "Projects and Settings" : and(checked)} problems:\n${problems.join("\n")}`);
+  else {
+    if (measuring("status")) console.log("Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.");
+    if (measuring("projects")) console.log("Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be.");
+    if (measuring("settings")) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
+  }
+  console.log(`Pictures of ${pictures} screens, light and dark, in ${OUT}`);
+  // Who was measured under the pointer and with the keyboard: the filled buttons (Board's New task dialog, Attention, Docs' Delete), the Task page's
+  // columns and Attention's controls.
+  const pointed = [measuring("board") || measuring("attention") || measuring("docs") ? "filled buttons" : "", measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
+  const walked = [measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
+  if (pointed.length > 0) {
+    const under = `${hovered} ${and(pointed)}${pointed.at(-1) === "filled buttons" ? "" : " controls"} measured under the pointer`;
+    console.log(walked.length > 0 ? `${under}; ${focused} ${and(walked)} controls reached with Tab.` : `${under}.`);
+  }
+  if (walked.length > 0) console.log(unfocused.length === 0 ? `Every ${and(walked)} control shows its keyboard focus.` : `Controls without a visible focus:\n${unfocused.join("\n")}`);
+  if (measuring("attention")) {
+    console.log(`Attention at several window sizes:\n${sizes.join("\n")}`);
+    console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
+    console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
+    console.log(`Attention's list, first lines:\n${lineReport.join("\n")}`);
+    console.log(`Attention's header, the count line:\n${headerReport.join("\n")}`);
+    console.log(headerProblems === 0 ? "Attention's header: the count line never squeezed nor broken, at every width." : `Attention's header: ${headerProblems} problems in the count line.`);
+    console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
+  }
+  if (measuring("attention") || DOCS_ROW_ONLY) {
+    console.log(`Attention's docs row:\n${docReport.join("\n")}`);
+    console.log(docProblems === 0 ? "Attention's docs row: the doc read is always in view in its row." : `Attention's docs row: ${docProblems} problems.`);
+  }
+  console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
+}
+
+/** Both schemes' results as one: the lists light's then dark's, as when one ran after the other; the counts added (pictures are counted by light's run). */
+const joined = (light, dark) => Object.fromEntries(Object.entries(light).map(([key, value]) => [key, Array.isArray(value) ? [...value, ...dark[key]] : value + dark[key]]));
+
+/** A home a scheme's process left behind (killed before its own cleanup): its daemon stopped, then the home removed. */
+function removeHome(home) {
+  if (home === null || !existsSync(home)) return;
+  if (existsSync(join(home, "daemon.json"))) spawnSync(process.execPath, [CLI, "stop"], { env: { ...process.env, ATTN_HOME: home, ATTN_DAEMONS_DIR: join(home, "daemons") }, stdio: "ignore", timeout: 30_000 });
+  rmSync(home, { recursive: true, force: true });
+}
+
+/**
+ * The run: light and dark at the same time, each in a process of its own (`main`) with its own daemon and sample data, since several screens change
+ * the data and undo it. What each prints during its run is held and printed when both are done, light's first, then the report.
+ */
+async function run() {
+  const runs = ["light", "dark"].map((scheme) => {
+    const child = fork(import.meta.filename, process.argv.slice(2), { silent: true });
+    const one = { scheme, child, out: [], home: null, result: null };
+    child.stdout.on("data", (d) => one.out.push(d));
+    child.stderr.on("data", (d) => process.stderr.write(d));
+    child.on("message", (m) => {
+      if (m.home !== undefined) one.home = m.home;
+      if (m.result !== undefined) one.result = m.result;
+    });
+    one.ended = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
+    child.send({ scheme });
+    return one;
+  });
+  // One that fails stops the other; Ctrl-C or a kill of the run stops both (each stops its daemon and removes its home).
+  const stopAll = () => {
+    for (const r of runs) if (r.child.exitCode === null && r.child.signalCode === null) r.child.kill("SIGTERM");
+  };
+  let interrupted = false;
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.on(signal, () => {
+      interrupted = true;
+      stopAll();
+    });
+  for (const r of runs) r.ended.then((code) => code !== 0 && stopAll());
+  const codes = await Promise.all(runs.map((r) => r.ended));
+  for (const r of runs) removeHome(r.home);
+  if (interrupted || codes.some((code) => code !== 0) || runs.some((r) => r.result === null)) {
+    for (const r of runs) if (r.out.length > 0) process.stdout.write(Buffer.concat(r.out));
+    process.exit(interrupted ? 130 : 1);
+  }
+  for (const r of runs) process.stdout.write(Buffer.concat(r.out));
+  printReport(joined(runs[0].result, runs[1].result));
+}
+
+if (process.send === undefined) run();
+else
+  process.once("message", ({ scheme }) =>
+    main(scheme).then(
+      // Ended once its printed lines have reached the parent, through a pipe written asynchronously.
+      (result) => process.send({ result }, () => process.stdout.write("", () => process.exit(0))),
+      (err) => {
+        console.error(err);
+        process.stdout.write("", () => process.exit(1));
+      },
+    ),
+  );

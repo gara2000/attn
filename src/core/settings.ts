@@ -74,9 +74,9 @@ export interface SettingOption {
 }
 
 /** The events that can notify, in the order they are stored and shown. */
-export const NOTIFY_EVENTS = ["ask", "failure", "dismissal", "merged", "quiet", "hold"] as const;
+export const NOTIFY_EVENTS = ["ask", "failure", "dismissal", "merged", "quiet", "hold", "phone"] as const;
 /** The events that notify unless the developer chooses: `merged` and `quiet` are off. */
-export const DEFAULT_NOTIFY_EVENTS = ["ask", "failure", "dismissal", "hold"] as const;
+export const DEFAULT_NOTIFY_EVENTS = ["ask", "failure", "dismissal", "hold", "phone"] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 
 const MODEL_DEFAULT = "Claude Code's default";
@@ -219,7 +219,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: [...DEFAULT_NOTIFY_EVENTS],
     defaultText: DEFAULT_NOTIFY_EVENTS.join(","),
     levels: ["user"],
-    about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed), merged (a pull request is merged), quiet (no agent runs and none can start), hold (a limit of the Claude subscription is reached: no task starts until it resets)",
+    about: "Which events notify: ask (a task asks), failure (a task fails), dismissal (an approval is dismissed), merged (a pull request is merged), quiet (no agent runs and none can start), hold (a limit of the Claude subscription is reached: no task starts until it resets), phone (the paired phone stops working because Telegram refuses the bot's token, and works again)",
   },
   {
     key: "phone.asks",

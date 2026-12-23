@@ -72,6 +72,13 @@ describe("changing a task's directory", () => {
     expect(() => editTask(db, closed, { dir: other })).toThrow(TaskAlreadyClosedError);
   });
 
+  it("refuses a directory whose name is too long as one that does not exist", () => {
+    const long = "/" + "a".repeat(5000);
+    expect(() => createTask(db, "x", long, "investigator", undefined, "backlog")).toThrow(WorkingDirectoryError);
+    const id = createTask(db, "x", repo, "builder", undefined, "backlog").id;
+    expect(() => editTask(db, id, { dir: long })).toThrow(WorkingDirectoryError);
+  });
+
   it("refuses a directory that does not exist or is not one, and one outside a repository for a type that works on a branch", () => {
     const id = createTask(db, "x", repo, "builder", undefined, "backlog").id;
     expect(() => editTask(db, id, { dir: join(home, "missing") })).toThrow(WorkingDirectoryError);

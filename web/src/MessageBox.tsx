@@ -233,6 +233,7 @@ export function MessageBox({
   hint,
   approve = true,
   approvable = [],
+  pinActions = false,
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -247,6 +248,12 @@ export function MessageBox({
   draft?: [string, (text: string) => void];
   /** The approved pull requests of the task, by name: a message withdraws their approval, and the box says so. */
   withdraws?: readonly string[];
+  /**
+   * At 1024 px and wider, the row of buttons (or the Close confirmation in its place) sticks to the bottom of the scrolling
+   * box around it, on the lane's background, so that the button that answers stays in view while the decisions scroll above
+   * it (the Attention screen). Narrower, nothing sticks: the box does not scroll there.
+   */
+  pinActions?: boolean;
   /** What sending does, when the situation alone does not say it: a slice's ask with its lead, a lead's `waiting` ask (ADR 0010). */
   hint?: string;
   /** Whether a question open can be approved in one click: not a lead's `waiting` ask, which asks nothing to approve. */
@@ -371,6 +378,8 @@ export function MessageBox({
     closeRef.current?.focus();
   }, [confirming]);
 
+  // Its bottom margin takes back the box's own bottom padding, which the row's padding fills, so that nothing scrolls under it.
+  const pinned = pinActions ? "lg:sticky lg:bottom-0 lg:z-10 lg:-mb-3 lg:bg-lane lg:pt-1 lg:pb-3" : undefined;
   return (
     <form
       aria-label={`Message to ${name}`}
@@ -475,141 +484,143 @@ export function MessageBox({
         </ul>
       )}
       <PickedFiles files={files} disabled={busy} onRemove={(i) => setFiles(files.filter((_, j) => j !== i))} />
-      {confirming ? (
-        <div
-          role="group"
-          aria-label={`Close ${name}`}
-          className="flex flex-wrap items-center gap-2 rounded-(--radius-control) border border-line bg-surface px-3 py-2"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.preventDefault();
-              e.stopPropagation();
-              cancel();
-            }
-          }}
-        >
-          <span className="flex-1 text-sm text-ink">Close {name} as Done? Its agent will not be resumed.</span>
-          {/* Cancel first and focused, the filled step last, as in the page's dialogs. */}
-          <button type="button" className={`${PLAIN} btn-quiet h-8`} ref={cancelRef} onClick={cancel}>
-            Cancel
-          </button>
-          <button
-            type="button"
-            className={`${BUTTON} btn-danger-fill h-8`}
-            disabled={busy}
-            onClick={() => {
-              setConfirmingFor(undefined);
-              action.mutate({ run: () => closeTask(task.id) });
+      <div data-field="actions" className={pinned}>
+        {confirming ? (
+          <div
+            role="group"
+            aria-label={`Close ${name}`}
+            className="flex flex-wrap items-center gap-2 rounded-(--radius-control) border border-line bg-surface px-3 py-2"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                cancel();
+              }
             }}
           >
-            Close as Done
-          </button>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          {closable && (
-            <button ref={closeRef} type="button" className={`${PLAIN} btn-quiet btn-danger h-8 px-2`} disabled={busy} onClick={() => setConfirmingFor(wait)}>
-              <X aria-hidden="true" className="size-4" />
-              Close task
+            <span className="flex-1 text-sm text-ink">Close {name} as Done? Its agent will not be resumed.</span>
+            {/* Cancel first and focused, the filled step last, as in the page's dialogs. */}
+            <button type="button" className={`${PLAIN} btn-quiet h-8`} ref={cancelRef} onClick={cancel}>
+              Cancel
             </button>
-          )}
-          {working && (
             <button
               type="button"
-              className={`${PLAIN} btn-quiet h-8 px-2`}
+              className={`${BUTTON} btn-danger-fill h-8`}
               disabled={busy}
-              title="Stop the agent; your next message resumes it"
-              onClick={() => action.mutate({ run: () => pauseTask(task.id) })}
-            >
-              <Pause aria-hidden="true" className="size-4" />
-              Pause
-            </button>
-          )}
-          {situation === "pausing" && (
-            <span data-field="pausing" className="text-sm text-ink-muted">
-              Pausing…
-            </span>
-          )}
-          <span className="flex-1" />
-          {/* A label over the file input, which it keeps focusable: a control to pick files, not one of the box's buttons. */}
-          <label
-            className={`${PLAIN} h-8 cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${busy ? "pointer-events-none opacity-55" : ""}`}
-            title="Attach pictures (PNG, JPEG, GIF, WebP) or PDFs to the message"
-          >
-            <Paperclip aria-hidden="true" className="size-4" />
-            Attach files
-            <input
-              type="file"
-              multiple
-              accept={PICKABLE}
-              className="sr-only"
-              disabled={busy}
-              onChange={(e) => {
-                const picked = [...(e.currentTarget.files ?? [])];
-                // Emptied, so that picking the same file again after removing it is seen.
-                e.currentTarget.value = "";
-                void offer(picked);
+              onClick={() => {
+                setConfirmingFor(undefined);
+                action.mutate({ run: () => closeTask(task.id) });
               }}
-            />
-          </label>
-          {working && (
-            <button
-              type="button"
-              className={`${PLAIN} h-8`}
-              disabled={busy || !typed}
-              title="Stop the agent's current action and give it this at once"
-              onClick={() => say(text, true)}
             >
-              <Zap aria-hidden="true" className="size-4" />
-              Send now
+              Close as Done
             </button>
-          )}
-          {/* The quick answer: the primary while nothing is typed or chosen, beside Send once something is. */}
-          {canApprove && (
-            <button
-              type="button"
-              className={`${primary === "approve" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
-              disabled={busy}
-              title={'Sends "Approved."'}
-              onClick={() => say(APPROVED)}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            {closable && (
+              <button ref={closeRef} type="button" className={`${PLAIN} btn-quiet btn-danger h-8 px-2`} disabled={busy} onClick={() => setConfirmingFor(wait)}>
+                <X aria-hidden="true" className="size-4" />
+                Close task
+              </button>
+            )}
+            {working && (
+              <button
+                type="button"
+                className={`${PLAIN} btn-quiet h-8 px-2`}
+                disabled={busy}
+                title="Stop the agent; your next message resumes it"
+                onClick={() => action.mutate({ run: () => pauseTask(task.id) })}
+              >
+                <Pause aria-hidden="true" className="size-4" />
+                Pause
+              </button>
+            )}
+            {situation === "pausing" && (
+              <span data-field="pausing" className="text-sm text-ink-muted">
+                Pausing…
+              </span>
+            )}
+            <span className="flex-1" />
+            {/* A label over the file input, which it keeps focusable: a control to pick files, not one of the box's buttons. */}
+            <label
+              className={`${PLAIN} h-8 cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${busy ? "pointer-events-none opacity-55" : ""}`}
+              title="Attach pictures (PNG, JPEG, GIF, WebP) or PDFs to the message"
             >
-              <Check aria-hidden="true" className="size-4" />
-              Approve
-            </button>
-          )}
-          {prs.map((pr) => (
-            <button
-              key={pr.url}
-              type="button"
-              className={`${primary === "approve" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
-              disabled={busy}
-              title={`Approves commit ${pr.head.slice(0, 7)} of ${prName(pr.url)}; nothing is sent to the task`}
-              onClick={() => approvePr(pr)}
-            >
-              <Check aria-hidden="true" className="size-4" />
-              Approve PR #{pr.number}
-            </button>
-          ))}
-          {allRecommended && (
-            <button
-              type="button"
-              className={`${primary === "recommended" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
-              disabled={busy}
-              title="Sends every recommended option"
-              onClick={() => choose("recommended")}
-            >
-              <CheckCheck aria-hidden="true" className="size-4" />
-              Accept all recommended
-            </button>
-          )}
-          {primary === "send" && (
-            <button type="submit" className={`${BUTTON} btn-primary h-8`} disabled={busy || !sendable} title="Send (⌘↵ or Ctrl+Enter)">
-              Send
-              <SendHorizontal aria-hidden="true" className="size-4" />
-            </button>
-          )}
-        </div>
-      )}
+              <Paperclip aria-hidden="true" className="size-4" />
+              Attach files
+              <input
+                type="file"
+                multiple
+                accept={PICKABLE}
+                className="sr-only"
+                disabled={busy}
+                onChange={(e) => {
+                  const picked = [...(e.currentTarget.files ?? [])];
+                  // Emptied, so that picking the same file again after removing it is seen.
+                  e.currentTarget.value = "";
+                  void offer(picked);
+                }}
+              />
+            </label>
+            {working && (
+              <button
+                type="button"
+                className={`${PLAIN} h-8`}
+                disabled={busy || !typed}
+                title="Stop the agent's current action and give it this at once"
+                onClick={() => say(text, true)}
+              >
+                <Zap aria-hidden="true" className="size-4" />
+                Send now
+              </button>
+            )}
+            {/* The quick answer: the primary while nothing is typed or chosen, beside Send once something is. */}
+            {canApprove && (
+              <button
+                type="button"
+                className={`${primary === "approve" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
+                disabled={busy}
+                title={'Sends "Approved."'}
+                onClick={() => say(APPROVED)}
+              >
+                <Check aria-hidden="true" className="size-4" />
+                Approve
+              </button>
+            )}
+            {prs.map((pr) => (
+              <button
+                key={pr.url}
+                type="button"
+                className={`${primary === "approve" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
+                disabled={busy}
+                title={`Approves commit ${pr.head.slice(0, 7)} of ${prName(pr.url)}; nothing is sent to the task`}
+                onClick={() => approvePr(pr)}
+              >
+                <Check aria-hidden="true" className="size-4" />
+                Approve PR #{pr.number}
+              </button>
+            ))}
+            {allRecommended && (
+              <button
+                type="button"
+                className={`${primary === "recommended" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
+                disabled={busy}
+                title="Sends every recommended option"
+                onClick={() => choose("recommended")}
+              >
+                <CheckCheck aria-hidden="true" className="size-4" />
+                Accept all recommended
+              </button>
+            )}
+            {primary === "send" && (
+              <button type="submit" className={`${BUTTON} btn-primary h-8`} disabled={busy || !sendable} title="Send (⌘↵ or Ctrl+Enter)">
+                Send
+                <SendHorizontal aria-hidden="true" className="size-4" />
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       {action.error !== null && (
         <p role="alert" className="text-sm text-danger-ink">
           {action.error.message}

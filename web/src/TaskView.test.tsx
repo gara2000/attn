@@ -1134,6 +1134,65 @@ describe("the rail's actions and the details' edits", () => {
   }
   const rail = () => screen.getByRole("complementary", { name: "Task rail" });
 
+  describe("Escape and the focus (task 332)", () => {
+    const esc = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+
+    it.each([
+      ["Close as done", "Confirm close as done"],
+      ["Drop", "Confirm drop"],
+    ])("closes %s's confirmation on Escape and on Cancel, the focus back on its button", (label, group) => {
+      renderWithPosts(bare({ state: "backlog" }));
+      const opener = within(rail()).getByRole("button", { name: label });
+      fireEvent.click(opener);
+      expect(screen.getByRole("group", { name: group })).toBeTruthy();
+      esc();
+      expect(screen.queryByRole("group", { name: group })).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      fireEvent.click(opener);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("group", { name: group })).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it("closes Reopen's confirmation on Escape and on Cancel, the focus back on Reopen", () => {
+      renderWithPosts(bare({ state: "done" }));
+      const opener = within(rail()).getByRole("button", { name: "Reopen" });
+      fireEvent.click(opener);
+      esc();
+      expect(screen.queryByRole("group", { name: "Confirm reopen" })).toBeNull();
+      expect(document.activeElement).toBe(opener);
+      fireEvent.click(opener);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("group", { name: "Confirm reopen" })).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it.each([
+      ["Change the model", "Model"],
+      ["Change the title", "Title"],
+    ])("closes the form of %s on Escape and on Cancel, the focus back on the ✎", (opener, box) => {
+      renderWithPosts(bare({ state: "backlog", givenTitle: "Fruit" }));
+      for (const close of [() => esc(), () => fireEvent.click(screen.getByRole("button", { name: "Cancel" }))]) {
+        fireEvent.click(screen.getByRole("button", { name: opener }));
+        expect(screen.getByRole("textbox", { name: box })).toBeTruthy();
+        close();
+        expect(screen.queryByRole("textbox", { name: box })).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: opener }));
+      }
+    });
+
+    it("closes the directory form on Escape and on Cancel, the focus back on the ✎", () => {
+      renderWithPosts(bare({ state: "backlog", dir: "/x", dirChangeable: true }));
+      for (const close of [() => esc(), () => fireEvent.click(screen.getByRole("button", { name: "Cancel" }))]) {
+        fireEvent.click(screen.getByRole("button", { name: "Change the directory" }));
+        close();
+        expect(screen.queryByRole("textbox", { name: "Directory" })).toBeNull();
+        expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change the directory" }));
+      }
+    });
+  });
+
+
   describe("approving a pull request (ADR 0009)", () => {
     const prs = () => section("Pull requests");
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
@@ -11,7 +11,7 @@ import { Markdown } from "./Markdown.js";
 import { Attachments, AttachmentRows } from "./Attachments.js";
 import { StatePill } from "./stateColour.js";
 import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
-import { actionsFor, DirForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useOtherProjects } from "./TaskActions.js";
+import { actionsFor, DirForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useEscape, useOtherProjects } from "./TaskActions.js";
 import { Properties, type Fact } from "./Properties.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
@@ -761,6 +761,14 @@ function Title({ task }: { task: TaskDetail }) {
     },
   });
   const busy = save.isPending;
+  const pencil = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  // Closing the form, saved or not, gives the focus back to the ✎ that opened it.
+  useEffect(() => {
+    if (!editing && wasEditing.current) pencil.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  useEscape(() => editing && setEditing(false));
   if (!editing) {
     return (
       <div className="mt-3 flex items-start gap-2">
@@ -769,6 +777,7 @@ function Title({ task }: { task: TaskDetail }) {
         </p>
         {open(task) && (
           <button
+            ref={pencil}
             type="button"
             aria-label="Change the title"
             title="Change the title"

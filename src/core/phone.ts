@@ -40,6 +40,8 @@ export const NO_DAEMON_FOR_PAIR = "No daemon runs: start it with attn start, the
 export const TOKEN_PROMPT = "Paste your bot's token (from @BotFather): ";
 export const TOKEN_WRONG = "Telegram refused this token. Copy it again from @BotFather.";
 export const TOKEN_REFUSED_LOG = "Telegram refused the bot's token: run attn phone remove, then attn phone pair.";
+/** What the daemon's log says when a refused token is accepted again at a later check (task 355). */
+export const TOKEN_ACCEPTED_LOG = "Telegram accepts the bot's token again: the phone works again.";
 export const CODE_VOIDED = "Too many wrong codes: the code is void. Run attn phone pair again.";
 
 /** The pairing row, or undefined while nothing is set up. */
@@ -368,6 +370,7 @@ export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boole
   }
   if (row.tokenRefusedAt !== null) {
     lines.push(`Telegram refused the token on ${dateTime(row.tokenRefusedAt)}: run attn phone remove, then attn phone pair with a new token.`);
+    lines.push("The daemon checks it again every 5 minutes: if Telegram accepts it, the phone works again by itself.");
   }
   if (!asksOn) lines.push("phone.asks is off.");
   return lines;
