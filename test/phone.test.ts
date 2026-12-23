@@ -395,6 +395,22 @@ describe("the daemon's loop", () => {
     expect(fake!.requests.length).toBe(count);
   });
 
+  it("a token refused for a while and then accepted again is polled again without phone remove and phone pair (task 355)", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    db.prepare("UPDATE phone_pairing SET chat_id = ?, chat_name = 'Firas', paired_at = ? WHERE id = 1").run(PHONE, new Date().toISOString());
+    start();
+    await until(() => fake!.requests.length > 0);
+    // Telegram (or something between) answers 401 to getUpdates and getMe for a moment, then accepts the same token again.
+    fake!.revoke(TOKEN);
+    await until(() => phonePairing(db)!.tokenRefusedAt !== null, 5000);
+    fake!.accept(TOKEN, BOT);
+    const count = fake!.requests.filter((r: { method: string }) => r.method === "getUpdates").length;
+    await until(() => fake!.requests.filter((r: { method: string }) => r.method === "getUpdates").length > count, 8000);
+    expect(phonePairing(db)!.tokenRefusedAt).toBeNull();
+    expect(phonePairing(db)!.chatId).toBe(PHONE);
+  });
+
   it("trusts no stored id after a quiet week, at every poll: an update with a lower id after an empty poll is handled", async () => {
     // The fake's ids start at 1000; the store last read 5000, eight days ago (F5: the next ids may be random).
     writeTelegramToken(home, TOKEN);
