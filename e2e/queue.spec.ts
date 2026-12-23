@@ -60,7 +60,7 @@ test("each approved pull request's place in its queue, on the page, the card and
   }
   await daemon.restart(); // Its first round records each head: approval needs one.
   await page.goto(`${daemon.url}/tasks/${ids[2]}`);
-  await expect(page.getByRole("button", { name: "Approve acme/widgets#3 at abc1234" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("region", { name: "Pull requests" }).getByRole("button", { name: "Approve acme/widgets#3 at abc1234" })).toBeVisible({ timeout: 30_000 });
   for (const id of ids) {
     expect(sw("task", "approve", String(id))).toBe(`Approved acme/widgets#${ids.indexOf(id) + 1} at abc1234.\n`);
   }

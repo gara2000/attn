@@ -1,9 +1,18 @@
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { APPROVED } from "../../src/core/approval.js";
-import { Check, CheckCheck, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
+import { Check, CheckCheck, Circle, GitPullRequest, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
-import { closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
+import { approvePullRequest, closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
+
+/** An open pull request of a hand-back that can be approved now: its head commit is known and not yet approved. */
+export type ApprovablePullRequest = { number: number; url: string; head: string };
+
+/** A pull request's name as GitHub writes it, `owner/repo#91`; any other link as it is. */
+function prName(url: string): string {
+  const m = url.match(/^https?:\/\/[^/]+\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
+  return m ? `${m[1]}/${m[2]}#${m[3]}` : url;
+}
 
 /** The colours of each ask kind's badge, on the theme's tokens: a question, a plan to approve (a lead's colours), finished work to check. */
 const KIND_COLOUR: Record<AskKind, string> = {
@@ -223,6 +232,7 @@ export function MessageBox({
   withdraws = [],
   hint,
   approve = true,
+  approvable = [],
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -241,6 +251,11 @@ export function MessageBox({
   hint?: string;
   /** Whether a question open can be approved in one click: not a lead's `waiting` ask, which asks nothing to approve. */
   approve?: boolean;
+  /**
+   * On a hand-back, its open pull requests that can be approved (ADR 0009): each a row in the box, and Approve reads
+   * "Approve PR #n" and approves that pull request at its head, sending nothing to the task.
+   */
+  approvable?: readonly ApprovablePullRequest[];
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
@@ -328,12 +343,15 @@ export function MessageBox({
 
   const typed = text.trim() !== "";
   const allRecommended = choosing && decisions.every((d) => d.recommended !== undefined);
-  const canApprove = situation === "question" && !choosing && approve;
+  const prs = situation === "question" && question?.kind === "handback" && approve ? approvable : [];
+  const approvePr = (pr: ApprovablePullRequest) => action.mutate({ run: () => approvePullRequest(task.id, pr.number) });
+  // With a pull request to approve, Approve approves it and sends no text: the "Approved." answer is not offered beside it.
+  const canApprove = situation === "question" && !choosing && approve && prs.length === 0;
   // Approve leads only where approving is what is asked: a plan or a hand-back. On a plain question Send leads.
   const approveLeads = question?.kind === "plan" || question?.kind === "handback";
   // The one primary: Send once anything is typed or chosen; before that, the answer that needs no typing, where there is one.
   const primary: "send" | "recommended" | "approve" =
-    typed || chosen > 0 ? "send" : allRecommended ? "recommended" : canApprove && approveLeads ? "approve" : "send";
+    typed || chosen > 0 ? "send" : allRecommended ? "recommended" : (canApprove || prs.length > 0) && approveLeads ? "approve" : "send";
   const confirming = closable && confirmingFor !== undefined;
   // Back from the confirmation by Cancel or Escape, the focus returns to Close task, drawn again in its place.
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -400,6 +418,37 @@ export function MessageBox({
         <p data-field="withdraws" className="text-xs text-warn-ink">
           Sending withdraws your approval of {withdraws.join(", ")}: the agent may push.
         </p>
+      )}
+      {prs.length > 0 && (
+        <div data-field="approvals" className="flex flex-col gap-2">
+          {prs.map((pr) => {
+            const name = prName(pr.url);
+            return (
+              <div key={pr.url} data-pr={pr.number} className="flex items-center gap-2.5 rounded-(--radius-control) border border-line bg-surface px-3 py-2">
+                <GitPullRequest aria-hidden="true" className="size-4 shrink-0 text-ok" />
+                <div className="min-w-0 flex-1">
+                  <a className="text-sm font-medium break-all text-link hover:underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
+                    {name}
+                  </a>
+                  <p className="text-xs text-ink-muted">
+                    Open, head <span className="tabular-nums">{pr.head.slice(0, 7)}</span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="approve-toggle"
+                  disabled={busy}
+                  aria-label={`Approve ${name} at ${pr.head.slice(0, 7)}`}
+                  title={`Approve commit ${pr.head}: it may then merge without waiting for you`}
+                  onClick={() => approvePr(pr)}
+                >
+                  <Circle aria-hidden="true" className="size-4" />
+                  Approve
+                </button>
+              </div>
+            );
+          })}
+        </div>
       )}
       <textarea
         aria-label={choosing ? `Your comment on ask ${label}` : `Your message to ${name}`}
@@ -528,6 +577,19 @@ export function MessageBox({
               Approve
             </button>
           )}
+          {prs.map((pr) => (
+            <button
+              key={pr.url}
+              type="button"
+              className={`${primary === "approve" ? `${BUTTON} btn-primary` : PLAIN} h-8`}
+              disabled={busy}
+              title={`Approves commit ${pr.head.slice(0, 7)} of ${prName(pr.url)}; nothing is sent to the task`}
+              onClick={() => approvePr(pr)}
+            >
+              <Check aria-hidden="true" className="size-4" />
+              Approve PR #{pr.number}
+            </button>
+          ))}
           {allRecommended && (
             <button
               type="button"

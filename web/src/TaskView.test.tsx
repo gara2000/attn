@@ -529,7 +529,8 @@ describe("the callout", () => {
     expect(block.querySelector("header [data-waiting]")?.textContent).toBe("Waiting for you");
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
-    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Approve"]);
+    // A hand-back with an open pull request: its row in the box, and Approve PR #8 in place of the "Approved." answer.
+    expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Close task", "Approve PR #8"]);
     expect(document.querySelectorAll("[data-ask='12-2']")).toHaveLength(1);
     expect(screen.getAllByRole("form", { name: "Message to demo#12" })).toHaveLength(1);
   });
@@ -539,7 +540,7 @@ describe("the callout", () => {
     ["handback", ["Close task", "Approve"], "Approve"],
     ["question", ["Close task", "Approve", "Send"], "Send"],
   ] as const)("gives the box the ask's kind, not the message's: on a %s, the primary is right before anything is typed", (askKind, buttons, primary) => {
-    renderTask(detail({ conversation: [question(3, { label: "12-2", askKind, text: "Look.", createdAt: ago(5) })] }));
+    renderTask(detail({ pullRequests: [], conversation: [question(3, { label: "12-2", askKind, text: "Look.", createdAt: ago(5) })] }));
     const box = screen.getByRole("form", { name: "Message to demo#12" });
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
     expect(within(box).getByRole("button", { name: primary }).classList.contains("btn-primary")).toBe(true);
@@ -548,6 +549,18 @@ describe("the callout", () => {
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Approve", "Send"]);
     expect(within(box).getByRole("button", { name: "Send" }).classList.contains("btn-primary")).toBe(true);
     expect(within(box).getByRole("button", { name: "Approve" }).classList.contains("btn-primary")).toBe(false);
+  });
+
+  it("offers no pull request in the box of a question, or of a hand-back with nothing approvable", () => {
+    for (const [askKind, pullRequests] of [
+      ["question", [pr(8, "open")]],
+      ["handback", [pr(8, "open", { head: null })]],
+      ["handback", [pr(8, "open", { approvedHead: HEAD })]],
+    ] as const) {
+      renderTask(detail({ pullRequests: [...pullRequests], conversation: [question(3, { label: "12-2", askKind, text: "Look.", createdAt: ago(5) })] }));
+      expect(screen.getByRole("form", { name: "Message to demo#12" }).querySelector("[data-field=approvals]")).toBeNull();
+      cleanup();
+    }
   });
 
   it("shows a paused task's panel headed Paused by you, with the box that resumes it, first in the conversation, in amber", () => {
@@ -1123,6 +1136,20 @@ describe("the rail's actions and the details' edits", () => {
 
   describe("approving a pull request (ADR 0009)", () => {
     const prs = () => section("Pull requests");
+
+    it("puts a hand-back's open pull request in its box: Approve PR #8 approves it and sends nothing to the task", async () => {
+      const posts = renderWithPosts(
+        detail({ pullRequests: [pr(8, "open")], conversation: [question(3, { label: "12-2", askKind: "handback", text: "Look.", createdAt: ago(5) })] }),
+      );
+      const box = screen.getByRole("form", { name: "Message to demo#12" });
+      expect(box.querySelector("[data-field=approvals] [data-pr='8']")).not.toBeNull();
+      expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Approve", "Close task", "Approve PR #8"]);
+      // The "Approved." answer is not offered beside it; Approve PR is the primary.
+      expect(within(box).getByRole("button", { name: "Approve PR #8" }).classList.contains("btn-primary")).toBe(true);
+      fireEvent.click(within(box).getByRole("button", { name: "Approve PR #8" }));
+      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/approve", body: { pr: 8 } }]));
+    });
+
 
     it("offers Approve on an open pull request with the short hash of the head, and sends it", async () => {
       const posts = renderWithPosts(detail());

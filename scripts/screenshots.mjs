@@ -2210,6 +2210,12 @@ async function main() {
       ["task-failed", `/tasks/${failing}`, enrich(failing)],
       // The priority's list opened by a click on its value.
       ["task-lead", `/tasks/${plan}`, leadTask, "tall"],
+      // A hand-back's open pull request in the reply box: the row, and Approve PR #n as the primary (it sends nothing to the task).
+      ["task-handback-box", `/tasks/${plan}`, changed(plan, (t) => {
+        const open = t.conversation.find((m) => m.kind === "question" && m.status === "waiting");
+        if (open !== undefined) Object.assign(open, { askKind: "handback", text: "Done: the theme is in. Pull request #263 is open; `npm run verify` passes." });
+        t.pullRequests = [{ url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }];
+      })],
       // Approved, the pill under the pointer ("Withdraw").
       ["task-approved", `/tasks/${plan}`, async (page) => {
         const undo = await approvedTask(page);

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
   ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
-  Circle,
   CirclePause,
   ClipboardCheck,
   FileText,
@@ -19,8 +18,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Dismissal, KIND_TITLE, MessageBox } from "./MessageBox.js";
-import { approvePullRequest, asksQuery, type AskKind, type TaskDocSummary, type WaitingSummary } from "./api.js";
-import { pullRequestLabel, Recommendation } from "./TaskView.js";
+import { asksQuery, type AskKind, type TaskDocSummary, type WaitingSummary } from "./api.js";
+import { Recommendation } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
 import { Attachments } from "./Attachments.js";
@@ -552,7 +551,6 @@ function Inbox({
                 <Markdown text={textOf(w)} />
                 {w.label !== null && <Attachments attachments={w.attachments} />}
               </div>
-              <PullRequests w={w} />
             </div>
           ) : (
             <article data-reading={reading.id}>
@@ -585,6 +583,7 @@ function Inbox({
                 task={{ id: item.taskId, project: item.project }}
                 situation={item.label === null ? "paused" : "question"}
                 question={item.label === null ? undefined : item}
+                approvable={approvableOf(item)}
                 where="above"
               />
             </div>
@@ -595,55 +594,8 @@ function Inbox({
   );
 }
 
-/**
- * On a hand-back only, each open pull request that can be approved, as a row with the Task page's approval toggle, approving it
- * at the head commit the daemon last saw (ADR 0009). Once every one is approved the task waits to merge and leaves the queue.
- * The refusal shows under the rows. Nothing when none can be approved.
- */
-function PullRequests({ w }: { w: WaitingSummary }) {
-  const queryClient = useQueryClient();
-  const action = useMutation({
-    mutationFn: (pr: number) => approvePullRequest(w.taskId, pr),
-    onSuccess: () => queryClient.invalidateQueries(),
-  });
-  if (w.label === null || w.kind !== "handback") return null;
-  const approvable = w.pullRequests.filter((pr) => pr.state === "open" && pr.approvedHead === null && pr.head !== null);
-  if (approvable.length === 0) return null;
-  return (
-    <div data-field="approvals" className="flex flex-col gap-2">
-      {approvable.map((pr) => {
-        const name = pullRequestLabel(pr.url);
-        const head = pr.head!;
-        return (
-          <div key={pr.url} data-pr={pr.number} className="flex items-center gap-2.5 rounded-(--radius-control) border border-line bg-surface px-3 py-2">
-            <GitPullRequest aria-hidden="true" className="size-4 shrink-0 text-ok" />
-            <div className="min-w-0 flex-1">
-              <a className="text-sm font-medium break-all text-link hover:underline" title={pr.url} href={pr.url} target="_blank" rel="noopener noreferrer">
-                {name}
-              </a>
-              <p className="text-xs text-ink-muted">
-                Open, head <span className="tabular-nums">{head.slice(0, 7)}</span>
-              </p>
-            </div>
-            <button
-              type="button"
-              className="approve-toggle"
-              disabled={action.isPending}
-              aria-label={`Approve ${name} at ${head.slice(0, 7)}`}
-              title={`Approve commit ${head}: it may then merge without waiting for you`}
-              onClick={() => action.mutate(pr.number)}
-            >
-              <Circle aria-hidden="true" className="size-4" />
-              Approve
-            </button>
-          </div>
-        );
-      })}
-      {action.error !== null && (
-        <p role="alert" className="text-sm text-danger-ink">
-          {action.error.message}
-        </p>
-      )}
-    </div>
-  );
-}
+/** On a hand-back, its open pull requests whose head is known and not yet approved: what the box approves (ADR 0009). */
+const approvableOf = (w: WaitingSummary) =>
+  w.label === null || w.kind !== "handback"
+    ? []
+    : w.pullRequests.flatMap((pr) => (pr.state === "open" && pr.approvedHead === null && pr.head !== null ? [{ number: pr.number, url: pr.url, head: pr.head }] : []));

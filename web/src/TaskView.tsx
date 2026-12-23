@@ -449,6 +449,10 @@ function HeldBy({ heldBy }: { heldBy: TaskDetail["heldBy"] }) {
 const approvedNames = (task: TaskDetail): string[] =>
   task.pullRequests.filter((pr) => pr.approvedHead !== null).map((pr) => pullRequestLabel(pr.url));
 
+/** The task's open pull requests whose head is known and not yet approved: what the box of a hand-back approves. */
+const approvableOf = (task: TaskDetail) =>
+  task.pullRequests.flatMap((pr) => (pr.state === "open" && pr.approvedHead === null && pr.head !== null ? [{ number: pr.number, url: pr.url, head: pr.head }] : []));
+
 /** What is typed in the message box, kept by the page because the box moves between the panels, the views and the conversation. */
 type Draft = [string, (text: string) => void];
 
@@ -537,6 +541,7 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
             where="above"
             draft={draft}
             withdraws={approvedNames(task)}
+            approvable={approvableOf(task)}
             {...(task.withLead !== null && { hint: "Answers the slice in its lead's place" })}
           />
         </div>
