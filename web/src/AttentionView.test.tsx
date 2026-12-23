@@ -235,9 +235,11 @@ describe("the Attention screen", () => {
     asks = [ask(3, { kind: "handback", pullRequests: [pr(8)] }), ask(4)];
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
-    const approve = within(pane("3-1")).getByRole("button", { name: "Approve acme/fruit#8 at abc1234" });
-    expect(approve.textContent).toBe("Approve");
-    expect(within(pane("3-1")).getByRole("link", { name: "acme/fruit#8" }).getAttribute("href")).toBe("https://github.com/acme/fruit/pull/8");
+    // The pull request is a row in the reply box, and the box's primary approves it without sending any text.
+    expect(box("3-1").querySelector("[data-field=approvals]")).not.toBeNull();
+    expect(within(box("3-1")).getByRole("link", { name: "acme/fruit#8" }).getAttribute("href")).toBe("https://github.com/acme/fruit/pull/8");
+    const approve = within(box("3-1")).getByRole("button", { name: "Approve PR #8" });
+    expect(approve.classList.contains("btn-primary")).toBe(true);
     fireEvent.click(approve);
     await waitFor(() => expect(shown()).toEqual(["4-1"]));
     // The next ask takes the pane, and the address names it.
