@@ -280,7 +280,7 @@ const LONG_ADR = [
 
 // Measures taken beyond the pictures, which later screens reuse. A screen whose name starts with one of MEASURED has each control of its
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
-const MEASURED = ["projects", "status"];
+const MEASURED = ["projects", "status", "types", "type-"];
 // The Docs screens measured the same way: the tree, the list, a doc, a task's doc, Delete's popover open.
 const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow"];
 // The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
@@ -876,6 +876,328 @@ async function statusChecks(page, base, scheme) {
   await undo(page);
 }
 
+/**
+ * What the Types screen must hold with real-looking data (checked in both schemes): ten types of the developer's own, one named at the core's limit
+ * with no space to break at and one with a summary at its limit, a type with twenty long phases and an opening text of 400 lines; at each width,
+ * the sidebar open and collapsed, no sideways scroll, no text out of its card, the page no longer than its content; the pinned bar with a long
+ * refusal at 900, 600 and 400 high, each action twice with `window.scrollY` still; the keyboard walked, no control under the bar and no ring cut;
+ * and where the focus stands after each close, refusal, save and removal.
+ */
+async function typesChecks(page, base, scheme) {
+  const tag = `types-${scheme}`;
+  const headers = { [PAGE_KEY_HEADER]: KEY, Origin: base };
+  const LONG = "abcdefghijklmnopqrstuvwxyz0123";
+  const noSpaces = "s".repeat(200);
+  const spaced = "word ".repeat(40).trim();
+  const sentence = (n) => `Phase ${n}: read the whole change and say, in order, which files each package reaches and what has to change in every one of them before it can be upgraded.`;
+  const many = {
+    summary: "Twenty phases, each with a long title and a long text",
+    handsBack: "pull-request",
+    opening: Array.from({ length: 400 }, (_, i) => `Line ${i + 1} of the opening.`).join("\n"),
+    phases: Array.from({ length: 20 }, (_, i) => ({ title: sentence(i + 1).slice(0, 80), text: `${sentence(i + 1)}\n\n${"A line of the phase's text, long enough to wrap in a narrow box. ".repeat(8)}\n- one\n- two` })),
+  };
+  const stress = [
+    [LONG, { summary: noSpaces, handsBack: "pull-request", opening: "", phases: [{ title: "One", text: "Do it." }] }],
+    ["spaced-summary", { summary: spaced, handsBack: "pull-request", opening: "", phases: [{ title: "One", text: "Do it." }] }],
+    ["many-phases", many],
+    ...Array.from({ length: 8 }, (_, i) => [`own-${i + 1}`, { summary: `The ${i + 1}th type of your own`, handsBack: "pull-request", opening: "", phases: [{ title: "One", text: "Do it." }] }]),
+  ];
+  for (const [name, body] of stress) {
+    const r = await page.request.post(base + "/api/types", { headers, data: { name, ...body } });
+    if (!r.ok()) problems.push(`${tag}: could not add ${name}: ${await r.text()}`);
+    if (!r.ok()) console.log(problems.at(-1));
+  }
+  // A click as a hand makes it: at the button's place, with no scrolling first (Playwright's own click scrolls a sticky bar's button into view).
+  const pointer = async (locator) => {
+    const b = await locator.boundingBox();
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const check = () =>
+    page.evaluate(() => {
+      const out = [];
+      const doc = document.documentElement;
+      if (doc.scrollWidth > doc.clientWidth) out.push(`page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`);
+      for (const card of document.querySelectorAll("main .card, main .rounded-\\(--radius-card\\)")) {
+        const box = card.getBoundingClientRect();
+        const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (n.textContent.trim() === "" || n.parentElement.closest(".sr-only")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const b = range.getBoundingClientRect();
+          if (b.width > 0 && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`text "${n.textContent.trim().slice(0, 20)}" pokes out of its card`);
+        }
+        for (const el of card.querySelectorAll("table, th, td, input, button, a, span")) {
+          const b = el.getBoundingClientRect();
+          if (b.width > 0 && !el.closest("pre, textarea") && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`<${el.tagName.toLowerCase()}> "${el.textContent.trim().slice(0, 20)}" pokes out of its card`);
+        }
+      }
+      // The page no longer than its content: nothing of main lies below the last of what it holds, bar the padding.
+      let bottom = 0;
+      for (const el of document.querySelectorAll("main *")) bottom = Math.max(bottom, el.getBoundingClientRect().bottom + window.scrollY);
+      if (doc.scrollHeight > window.innerHeight && doc.scrollHeight > bottom + 40) out.push(`the page is longer than its content (${doc.scrollHeight} > ${Math.round(bottom)} + 40)`);
+      return [...new Set(out)].slice(0, 5);
+    });
+  const pages = ["/types", `/types/${LONG}`, "/types/many-phases", "/types/spaced-summary", "/types/new"];
+  for (const width of process.env.TYPES_QUICK ? [] : [700, 820, 900, 1024, 1280, 1440]) {
+    for (const collapsed of [false, true]) {
+      for (const path of pages) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(base + path);
+        await page.locator("h1").waitFor().catch((e) => { throw new Error(`${path} at ${width}: ${e.message.split("\n")[0]}`); });
+        await page.waitForTimeout(150);
+        if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+        if (path.includes("many-phases")) await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+        await page.waitForTimeout(150);
+        for (const m of await check()) problems.push(`${tag} ${path} ${width}${collapsed ? " collapsed" : ""}: ${m}`);
+        if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+      }
+    }
+  }
+  // The pinned bar with a long name and a long refusal, each action twice, the page standing where it was.
+  const longRefusal = "The type could not be saved because " + "a very long reason that goes on and on, ".repeat(12) + "end.";
+  for (const height of [900, 600, 400]) {
+    await page.setViewportSize({ width: WIDTH, height });
+    await page.goto(base + `/types/${LONG}`);
+    await page.locator("h1").waitFor();
+    await page.route((u) => u.pathname === `/api/types/${LONG}` && true, (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: longRefusal } })));
+    await page.evaluate(() => window.scrollTo(0, 40));
+    for (let i = 0; i < 2; i++) {
+      const before = await page.evaluate(() => window.scrollY);
+      await pointer(page.getByRole("button", { name: "Save" }));
+      await page.getByRole("alert").waitFor();
+      await page.waitForTimeout(300);
+      const after = await page.evaluate(() => window.scrollY);
+      if (before !== after) problems.push(`${tag} ${height} high: the page jumped from ${before} to ${after} when a save was refused`);
+    }
+    const share = await page.evaluate(() => Math.round((document.querySelector("form > div").getBoundingClientRect().height / window.innerHeight) * 100));
+    console.log(`Types (${scheme}): the pinned bar with a long name and a 500 character refusal takes ${share}% of a window ${height} high.`);
+    if (share > 60) problems.push(`${tag} ${height} high: the pinned bar takes ${share}% of the window`);
+    for (let i = 0; i < 2; i++) {
+      const before = await page.evaluate(() => window.scrollY);
+      await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+      await page.getByRole("group", { name: `Confirm removing ${LONG}` }).waitFor();
+      const mid = await page.evaluate(() => window.scrollY);
+      await pointer(page.getByRole("button", { name: "Cancel" }));
+      await page.waitForTimeout(200);
+      const after = await page.evaluate(() => window.scrollY);
+      if (before !== mid || before !== after) problems.push(`${tag} ${height} high: the page moved (${before}, ${mid}, ${after}) when Remove asked and was cancelled`);
+    }
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  // The keyboard walked down and back up the whole page at 900, 600 and 400 high: no control stops under the bar, no ring is cut by a scrolling box or the window.
+  for (const height of [900, 600, 400]) {
+    for (const key of ["Tab", "Shift+Tab"]) {
+      await page.setViewportSize({ width: WIDTH, height });
+      await page.goto(base + "/types/many-phases");
+      await page.locator("h1").waitFor();
+      await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+      if (key === "Tab") await page.getByRole("link", { name: "Types", exact: true }).last().focus();
+      else await page.getByRole("region", { name: "Instructions its agent gets" }).focus();
+      for (let steps = 0; steps < 160; steps++) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+        const r = await page.evaluate((key) => {
+          const el = document.activeElement;
+          if (el === document.body) return { body: true };
+          const bar = document.querySelector("form > div.sticky").getBoundingClientRect();
+          const b = el.getBoundingClientRect();
+          const s = getComputedStyle(el);
+          const grow = (parseFloat(s.outlineWidth) || 0) + (parseFloat(s.outlineOffset) || 0);
+          const ring = { top: b.top - grow, bottom: b.bottom + grow, left: b.left - grow, right: b.right + grow };
+          // A box taller than the room under the bar cannot show a ring on both its sides: its own height is not a cut.
+          const tall = ring.bottom - ring.top > window.innerHeight - bar.bottom;
+          let clipped = (!tall && !el.matches("textarea") && ring.bottom > window.innerHeight + 0.5) || ring.left < -0.5 || ring.right > window.innerWidth + 0.5;
+          for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+            const o = getComputedStyle(a);
+            if (o.overflowX !== "visible" || o.overflowY !== "visible") {
+              const r = a.getBoundingClientRect();
+              if (ring.left < r.left - 0.5 || ring.right > r.right + 0.5 || (!tall && (ring.top < r.top - 0.5 || ring.bottom > r.bottom + 0.5))) clipped = true;
+            }
+          }
+          const inBar = document.querySelector("form > div.sticky").contains(el);
+          return { name: el.getAttribute("aria-label") ?? el.textContent.trim().slice(0, 20), under: !inBar && b.top < bar.bottom - 0.5, clipped, last: key === "Tab" ? el.matches("pre") : el.matches("nav a") };
+        }, key);
+        if (r.body) break;
+        if (r.under) problems.push(`${tag} ${height} high: ${key} reached "${r.name}" under the pinned bar`);
+        if (r.clipped) problems.push(`${tag} ${height} high: the focus ring of "${r.name}" (${key}) is cut`);
+        if (r.last) break;
+      }
+    }
+  }
+  // Cancel in Remove's confirmation, by a click, Enter and Space, with unsaved text in a field: nothing is sent, the focus goes back to Remove.
+  {
+    await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+    const sent = [];
+    const onRequest = (rq) => rq.method() !== "GET" && rq.url().includes("/api/types") && sent.push(`${rq.method()} ${new URL(rq.url()).pathname}`);
+    page.on("request", onRequest);
+    await page.goto(base + "/types/own-2");
+    await page.locator("h1").waitFor();
+    await page.getByLabel(/^Summary/).fill("Unsaved draft");
+    for (const how of ["click", "Enter", "Space"]) {
+      await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+      await page.waitForTimeout(250);
+      if (how === "click") await pointer(page.getByRole("button", { name: "Cancel" }));
+      else await page.keyboard.press(how === "Enter" ? "Enter" : " ");
+      await page.waitForTimeout(400);
+      const where = await active(page);
+      console.log(`Types (${scheme}): Cancel by ${how}: ${sent.length} request(s) sent, the focus is on ${where}.`);
+      if (sent.length > 0) problems.push(`${tag}: Cancel by ${how} sent ${sent.join(", ")}`);
+      if (where !== "Remove") problems.push(`${tag}: after Cancel by ${how} the focus is on ${where}, not Remove`);
+    }
+    // Yes, remove refused (the buttons swap back): only the removal is sent.
+    await page.route((u) => u.pathname === "/api/types/own-2", (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 409, json: { error: "Open tasks have it." } }) : route.fallback()));
+    await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+    await page.getByRole("button", { name: "Yes, remove" }).click();
+    await page.getByRole("alert").waitFor();
+    await page.waitForTimeout(300);
+    if (sent.length !== 1 || !sent[0].startsWith("DELETE")) problems.push(`${tag}: a refused removal sent ${sent.join(", ")}`);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    page.off("request", onRequest);
+  }
+  // A confirmation is never answered by the click that opened it: a double click, and two clicks 150 and 400 ms apart, on Remove at three widths,
+  // send no DELETE and leave the type stored; Enter and Space pressed twice land on Cancel; a double click on Cancel reopens the confirmation.
+  {
+    const deletes = [];
+    const onRequest = (rq) => rq.method() === "DELETE" && deletes.push(rq.url());
+    page.on("request", onRequest);
+    let n = 3;
+    for (const width of [1440, 1024, 700]) {
+      for (const how of ["double click", "clicks 150 ms apart", "clicks 400 ms apart"]) {
+        const name = `own-${n}`;
+        n = n === 8 ? 3 : n + 1;
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(base + `/types/${name}`);
+        await page.locator("h1").waitFor();
+        const b = await page.getByRole("button", { name: "Remove", exact: true }).boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        if (how === "double click") await page.mouse.dblclick(x, y);
+        else {
+          await page.mouse.click(x, y);
+          await page.waitForTimeout(how === "clicks 150 ms apart" ? 150 : 400);
+          await page.mouse.click(x, y);
+        }
+        await page.waitForTimeout(1000);
+        const stored = (await page.request.get(base + `/api/types/${name}`, { headers })).ok();
+        console.log(`Types (${scheme}): ${how} on Remove at ${width} wide: ${deletes.length} DELETE sent, ${name} ${stored ? "still stored" : "REMOVED"}, the focus is on ${await active(page)}.`);
+        if (deletes.length > 0 || !stored) problems.push(`${tag} ${width}: ${how} on Remove removed ${name} (${deletes.length} DELETE)`);
+      }
+    }
+    await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+    for (const key of ["Enter", " "]) {
+      await page.goto(base + "/types/own-3");
+      await page.locator("h1").waitFor();
+      await page.getByRole("button", { name: "Remove", exact: true }).focus();
+      await page.keyboard.press(key);
+      await page.waitForTimeout(150);
+      await page.keyboard.press(key);
+      await page.waitForTimeout(900);
+      console.log(`Types (${scheme}): ${key === " " ? "Space" : key} twice on Remove: ${deletes.length} DELETE sent, the focus is on ${await active(page)}.`);
+      if (deletes.length > 0) problems.push(`${tag}: ${key} twice on Remove sent a DELETE`);
+    }
+    await page.goto(base + "/types/own-3");
+    await page.locator("h1").waitFor();
+    await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+    await page.waitForTimeout(900);
+    const c = await page.getByRole("button", { name: "Cancel" }).boundingBox();
+    await page.mouse.dblclick(c.x + c.width / 2, c.y + c.height / 2);
+    await page.waitForTimeout(400);
+    console.log(`Types (${scheme}): a double click on Cancel: the confirmation is ${(await page.getByRole("group", { name: "Confirm removing own-3" }).count()) === 1 ? "open again" : "closed"}, ${deletes.length} DELETE sent.`);
+    page.off("request", onRequest);
+  }
+  // Doc title keeps room: at every width, with a title at the core's limit typed in, its field is at least 150 px wide.
+  for (const width of [1440, 1280, 1024, 900, 880, 820, 700]) {
+    for (const collapsed of [false, true]) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await page.goto(base + "/types/reviewer");
+      await page.locator("h1").waitFor();
+      if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+      await page.getByLabel("Doc title").fill("d".repeat(200));
+      const w = await page.getByLabel("Doc title").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+      if (width === 1440 || width === 820 || width === 700) console.log(`Types (${scheme}): the Doc title field is ${w} px wide at ${width}${collapsed ? " collapsed" : ""}.`);
+      if (w < 150) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""}: the Doc title field is ${w} px wide`);
+      if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+    }
+  }
+  // A refusal after the wheel and Enter in a field: the focus returns, the window stays.
+  {
+    await page.setViewportSize({ width: WIDTH, height: 600 });
+    await page.goto(base + "/types/many-phases");
+    await page.locator("h1").waitFor();
+    await page.route((u) => u.pathname === "/api/types/many-phases", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: "Not today." } })));
+    await page.getByLabel(/^Summary/).fill("Typed");
+    await page.mouse.move(700, 400);
+    await page.mouse.wheel(0, 900);
+    await page.waitForTimeout(400);
+    await page.getByLabel(/^Summary/).focus({ timeout: 2000 }).catch(() => {});
+    await page.evaluate(() => window.scrollTo(0, 900));
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press("Enter");
+    await page.getByRole("alert").waitFor();
+    await page.waitForTimeout(400);
+    const after = await page.evaluate(() => window.scrollY);
+    console.log(`Types (${scheme}): a refused save by Enter after scrolling: scrollY ${before} -> ${after}, the focus is on ${await active(page)}.`);
+    if (before !== after) problems.push(`${tag}: a refused save by Enter moved the window from ${before} to ${after}`);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  // Where the focus stands after each close, refusal, save and removal.
+  await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+  const report = async (what) => {
+    await page.waitForTimeout(250);
+    console.log(`Types (${scheme}): ${what}, the focus is on ${await active(page)}.`);
+  };
+  await page.goto(base + "/types/own-1");
+  await page.locator("h1").waitFor();
+  const remove = page.getByRole("button", { name: "Remove", exact: true });
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await report("after Enter on Remove");
+  if ((await active(page)) !== "Cancel") problems.push(`${tag}: Enter on Remove did not put the focus on Cancel`);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await report("after Tab leaves the confirmation");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Space");
+  await report("after Space on Cancel");
+  await page.keyboard.press("Enter");
+  await report("after Enter on Remove (again)");
+  await page.keyboard.press("Space");
+  await report("after Space on Cancel (again)");
+  // Holding Enter on Remove: its repeats do not open then cancel the confirmation.
+  await remove.focus();
+  await page.keyboard.down("Enter");
+  for (let i = 0; i < 5; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  const held = (await page.getByRole("group", { name: "Confirm removing own-1" }).count()) === 1;
+  await report("after Enter held on Remove");
+  if (!held) problems.push(`${tag}: a held Enter on Remove closed its confirmation`);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await report("after a click on Cancel");
+  // A refused save, by Enter in a field and by Save; a save that goes through; the instructions' summary.
+  await page.route((u) => u.pathname === "/api/types/own-1", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: "Not today." } })));
+  await page.getByLabel(/^Summary/).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("alert").waitFor();
+  await report("after a refused save by Enter in Summary");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForTimeout(300);
+  await report("after a refused save by Save");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.getByLabel(/^Summary/).fill("Changed");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForTimeout(500);
+  await report("after a save that went through");
+  await page.getByRole("heading", { name: "Instructions its agent gets" }).locator("..").focus();
+  await page.keyboard.press("Enter");
+  await report("after Enter on the instructions' summary");
+  await remove.click();
+  await page.getByRole("button", { name: "Yes, remove" }).click();
+  await page.waitForURL(/\/types$/);
+  await report("after a removal that went through");
+  for (const [name] of stress) await page.request.delete(base + `/api/types/${name}`, { headers, data: {} });
+}
+
 async function main() {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
   const work = join(home, "work");
@@ -931,6 +1253,21 @@ async function main() {
     const phaseFile = join(home, "phase.txt");
     writeFileSync(phaseFile, "Read the diff of the pull request the task names.\n");
     cli("type", "add", "reviewer", "--phase", "Read the change", phaseFile, "--hands-back", "doc", "--doc-title", "Review", "--summary", "Reviews a pull request", "--icon", "\u{1F50E}");
+    // Types: one with three phases, one with a long name, a long summary and long phases handing back a doc, and a task of the first (its removal is refused).
+    const [p1, p2, p3, op] = ["p1", "p2", "p3", "op"].map((n) => join(home, `${n}.txt`));
+    writeFileSync(p1, "List every table the migration touches and what reads each.\nSay which reads break while it runs.\n");
+    writeFileSync(p2, "Write the migration as one step of the store's schema, reversible.\n");
+    writeFileSync(p3, "Run it on a copy of the developer's store and compare the counts before and after.\n");
+    writeFileSync(op, "You change the store's schema. Nothing is lost: every row before is a row after.\n");
+    cli("type", "add", "migrator", "--phase", "Map what it touches", p1, "--phase", "Write the step", p2, "--phase", "Prove it on a copy", p3,
+      "--hands-back", "pull-request", "--summary", "Changes the store's schema, one reversible step", "--icon", "\u{1F9EC}", "--instructions", op);
+    const lp1 = join(home, "lp1.txt"), lp2 = join(home, "lp2.txt");
+    writeFileSync(lp1, "Read the lockfile's diff and list every package whose major version changes, with the changelog's breaking changes for each.\n\nFor each one, find every place in the repository that imports it, and say whether the breaking change reaches that place. Do not stop at the first: a package imported in twenty files is checked in twenty files.\n\n- A package used only in tests counts.\n- A package used only by the build counts, and its build is run.\n");
+    writeFileSync(lp2, "Write the doc: one section per package, the places it reaches, and what to change in each.\n");
+    cli("type", "add", "dependency-upgrade-reviewer", "--phase", "Find what each upgrade breaks, package by package, wherever it is imported", lp1,
+      "--phase", "Write it down", lp2, "--hands-back", "doc", "--doc-title", "Upgrade review",
+      "--summary", "Reviews a pull request that upgrades dependencies, one package at a time, and says what each upgrade breaks and where", "--icon", "\u{1F4E6}");
+    create("Add the column for the task's repository.", "--type", "migrator", "--title", "Repository column");
     // The runs, in RUNS' order.
     const plan = create(LONG, "--type", "builder", "--title", "Theme: light and dark, the header and the shared marks", "--priority", "high");
     await run(plan, (s) => s === "attention");
@@ -1321,6 +1658,78 @@ async function main() {
       ["status-700", "/status", statusData("limit"), undefined, 700],
       ["status-700-real", "/status", statusData("limit", { real: true }), undefined, 700],
       ["status-1440-real", "/status", statusData("near", { real: true })],
+    ];
+    // Types: the list, a type's page with its instructions opened, a long name and phase, a doc type, the form refused, in use, asked to remove, missing.
+    const openInstructions = async (page) => {
+      await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+      await page.waitForTimeout(200);
+    };
+    const refusedAdd = async (page) => {
+      await page.getByLabel(/^Name/).fill("builder");
+      await page.getByRole("button", { name: "Add the type" }).click();
+      await page.getByRole("alert").waitFor();
+    };
+    const scrolledRefused = (width) => async (page) => {
+      await page.getByLabel(/^Summary/).fill("");
+      await page.getByRole("button", { name: "Save" }).click();
+      await page.getByRole("alert").waitFor();
+      await page.evaluate(() => window.scrollTo(0, 900));
+      await page.waitForTimeout(300);
+    };
+    const typeScreens = [
+      ["types", "/types"],
+      ["types-empty", "/types", async (page) => {
+        await page.route((u) => u.pathname === "/api/types", async (route) => {
+          const r = await route.fetch();
+          await route.fulfill({ response: r, json: (await r.json()).filter((t) => t.custom !== true) });
+        });
+        await page.reload();
+        await page.getByRole("table", { name: "Your own types" }).waitFor();
+        await page.waitForTimeout(300);
+        return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+      }],
+      ["type", "/types/migrator", openInstructions, "tall"],
+      ["type-long", "/types/dependency-upgrade-reviewer"],
+      ["type-doc", "/types/reviewer"],
+      ["type-new", "/types/new"],
+      ["type-refused", "/types/new", refusedAdd, "window"],
+      ["type-scrolled-refused", "/types/migrator", scrolledRefused(), "window"],
+      ["type-1680-scrolled-refused", "/types/migrator", scrolledRefused(), "window", 1680],
+      ["type-inuse", "/types/migrator", async (page) => {
+        await page.getByRole("button", { name: "Remove", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, remove" }).click();
+        await page.getByRole("alert").waitFor();
+        console.log(`Types: after a refused removal, the focus is on ${await active(page)}.`);
+      }, "window"],
+      ["type-remove", "/types/reviewer", async (page) => {
+        await page.getByRole("button", { name: "Remove", exact: true }).click();
+        await page.waitForTimeout(200);
+        console.log(`Types: with Remove asked, the focus is on ${await active(page)}.`);
+      }, "window"],
+      ["type-missing", "/types/no-such-type"],
+      ["type-focus", "/types/reviewer", async (page) => {
+        await page.getByRole("radio", { name: "A doc" }).evaluate((el) => el.focus({ focusVisible: true }));
+      }, "window"],
+      ["type-tab", "/types/migrator", async (page) => {
+        await page.getByRole("button", { name: "Add a phase" }).click();
+        await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+        const seen = [];
+        await page.getByRole("button", { name: "Add a phase" }).focus();
+        for (let i = 0; i < 3; i++) {
+          await page.keyboard.press("Tab");
+          seen.push(await page.evaluate(() => {
+            const el = document.activeElement;
+            return `${el.tagName}${el.getAttribute("role") ? `[${el.getAttribute("aria-label")}]` : ""}`;
+          }));
+        }
+        console.log(`Types: the Tab order after Add a phase: ${seen.join(" | ")}.`);
+      }, "window"],
+      ["types-1024", "/types", undefined, undefined, 1024],
+      ["type-1024", "/types/migrator", undefined, undefined, 1024],
+      ["type-820", "/types/migrator", undefined, undefined, 820],
+      ["type-700", "/types/reviewer", undefined, undefined, 700],
+      ["type-new-700", "/types/new", undefined, undefined, 700],
+      ["types-700", "/types", undefined, undefined, 700],
     ];
     // The open ask of a task changed in the browser (its decisions, its kind, its text), then `act`, for the message box's states.
     const asked = (id, fields, act) => async (page) => {
@@ -1968,9 +2377,7 @@ async function main() {
       }, "window"],
       ...projectScreens,
       ...statusScreens,
-      ["types", "/types"],
-      ["type", "/types/reviewer"],
-      ["type-new", "/types/new"],
+      ...typeScreens,
       ...settingScreens,
       ["not-found", "/no-such-page"],
       // New task opened by a click, a little typed in it: the dialog, the project preset, the Create button still disabled for lack of a type.
@@ -2109,10 +2516,15 @@ async function main() {
         await countFields(page);
         await undo?.(page);
       }
-      // ATTN_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, and docs-checks (beside picture names) the Docs screens' checks.
+      // ATTN_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, docs-checks (beside picture names) the Docs screens' checks,
+      // and types-checks the Types screens' (it prints its problems, and exits 0 with them as the other checks do).
       if (ONLY !== undefined) {
         if (DOCS_ROW_ONLY) await docsRowChecks(page, base, scheme);
         if (DOCS_CHECKS_ONLY) await docsChecks(page, base, scheme);
+        if (ONLY.includes("types-checks")) {
+          await typesChecks(page, base, scheme);
+          console.log(problems.length === 0 ? `Types (${scheme}): no problem found.` : `Types (${scheme}) problems:\n${problems.join("\n")}`);
+        }
         await context.close();
         continue;
       }
@@ -2122,6 +2534,7 @@ async function main() {
       if (measuring("projects")) await projectsChecks(page, base, scheme);
       if (measuring("settings")) await settingsChecks(page, base, scheme);
       if (measuring("status")) await statusChecks(page, base, scheme);
+      if (measuring("types")) await typesChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open, screen] of [
         ["attention", "/attention", async () => box(page).locator("textarea").fill("Yes."), "attention"],
@@ -2519,7 +2932,7 @@ async function main() {
     if (CHOSEN !== null) console.log(`--screen ${CHOSEN.join(",")}: the pictures and the measures of ${and(CHOSEN)} only, nothing of the other screens.`);
     if (DOCS_ROW_ONLY) console.log("ATTN_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
     else if (ONLY !== undefined) console.log(`Pictures only (ATTN_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
-    const named = [MEASURED.filter(measuring).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
+    const named = [MEASURED.filter((m) => measuring(screenOf(m))).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
     if (named.length > 0) {
       console.log(`${measured} hover and focus states measured on the screens of ${and(named)}; ${fieldsMeasured} field values and placeholders.`);
     }
