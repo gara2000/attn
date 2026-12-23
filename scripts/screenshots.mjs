@@ -255,7 +255,7 @@ const LONG_ADR = [
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
 const MEASURED = ["projects", "status"];
 // The Docs screens measured the same way: the tree, the list, a doc, a task's doc, Delete's popover open.
-const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow"];
+const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow", "doc-edit", "doc-new", "doc-edit-write", "doc-edit-preview"];
 // The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
 const SETTINGS_MEASURED = ["settings", "settings-project", "settings-repo", "settings-choice", "settings-multi", "settings-onoff", "settings-warn", "settings-refused", "settings-list-add"];
 const lows = [];
@@ -1874,6 +1874,18 @@ async function main() {
       ["doc-long-title", `/docs/${docNumber(LONG_TITLE)}`, undefined, "window"],
       ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, undefined, "window"],
       ["doc-new", "/docs/new?project=attn", undefined, "window"],
+      // The editor (DC-2): by width (the form is side by side from 40 rem), one view alone, a long text typed, hover and focus.
+      ["doc-edit-1024", `/docs/${docNumber("Theme tokens")}/edit`, width(1024), "window"],
+      ["doc-edit-1100", `/docs/${docNumber("Theme tokens")}/edit`, width(1100), "window"],
+      ["doc-edit-1280", `/docs/${docNumber("Theme tokens")}/edit`, width(1280), "window"],
+      ["doc-edit-write", `/docs/${docNumber("Theme tokens")}/edit`, (page) => page.getByRole("button", { name: "Write", exact: true }).click(), "window"],
+      ["doc-edit-preview", `/docs/${docNumber("Theme tokens")}/edit`, (page) => page.getByRole("button", { name: "Preview", exact: true }).click(), "window"],
+      ["doc-edit-long", `/docs/${docId}/edit`, undefined, "window"],
+      ["doc-edit-hover-segment", `/docs/${docNumber("Theme tokens")}/edit`, hover('.segment[aria-pressed="false"]'), "window"],
+      ["doc-edit-hover-cancel", `/docs/${docNumber("Theme tokens")}/edit`, hover("form a.btn-quiet"), "window"],
+      ["doc-edit-focus-title", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("textbox", { name: "Title" })), "window"],
+      ["doc-edit-focus-segment", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("button", { name: "Write", exact: true })), "window"],
+      ["doc-edit-focus-cancel", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("link", { name: "Cancel" })), "window"],
       ["doc-delete", `/docs/${docNumber("Theme tokens")}`, pressDelete, "window"],
       ["doc-delete-long", `/docs/${docNumber(LONG_TITLE)}`, pressDelete, "window"],
       // The longest titles at a low window, Delete's popover open: the bar scrolls with the text there, the popover where it fits.
@@ -2014,9 +2026,40 @@ async function main() {
           for (const m of found) docsReport.push(`${width}x${height} ${scheme} ${name}: ${m}`);
         }
       }
+      // The editor with a long text typed in (a doc of 60 lines more), at each width and at three heights: how it lays out, and that Save
+      // and Cancel are reachable (the page scrolls to them, nothing sideways).
+      for (const [width, height] of [[1024, 900], [1100, 900], [1280, 900], [1440, 900], [1440, 600], [1440, 400], [1024, 600], [1024, 400], [1280, 400]]) {
+        await page.setViewportSize({ width, height });
+        await page.goto(`${base}/docs/${docId}/edit`);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        const box = page.getByRole("textbox", { name: "Text (Markdown)" });
+        await box.focus();
+        await page.keyboard.press("Control+End");
+        await page.keyboard.insertText(`\n\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the text typed, with **bold** words.`).join("\n\n")}`);
+        await page.waitForTimeout(200);
+        const found = [];
+        const laid = await page.evaluate(() => {
+          const rect = (el) => el.getBoundingClientRect();
+          const text = document.querySelector("textarea");
+          const preview = document.querySelector("[data-preview]");
+          const doc = document.documentElement;
+          return { text: rect(text), preview: rect(preview), sideways: doc.scrollWidth > doc.clientWidth, tall: doc.scrollHeight, caret: text.selectionStart === text.value.length };
+        });
+        const side = Math.abs(laid.text.top - laid.preview.top) < 2;
+        if (laid.sideways) found.push("page scrolls sideways");
+        for (const name of ["Save", "Cancel"]) {
+          const control = name === "Save" ? page.getByRole("button", { name }) : page.getByRole("link", { name });
+          await control.scrollIntoViewIfNeeded();
+          const r = await control.boundingBox();
+          if (r === null || r.y < -0.5 || r.y + r.height > height + 0.5) found.push(`${name} out of the window after scrolling to it (${JSON.stringify(r)})`);
+        }
+        editorLines.push(`${width}x${height} ${scheme}: ${side ? "side by side" : "stacked"}, text ${Math.round(laid.text.width)}x${Math.round(laid.text.height)} px, preview ${Math.round(laid.preview.width)}x${Math.round(laid.preview.height)} px${found.length ? `; PROBLEMS: ${found.join("; ")}` : ", Save and Cancel reachable"}`);
+        for (const m of found) docsReport.push(`editor ${width}x${height} ${scheme}: ${m}`);
+      }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       return checked;
     };
+    const editorLines = [];
     mkdirSync(OUT, { recursive: true });
     browser = await chromium.launch();
     let hovered = 0;
@@ -2076,7 +2119,8 @@ async function main() {
           await dialog.getByLabel("Directory").fill(ROOT);
           await dialog.getByLabel("Type").selectOption({ index: 1 });
         }],
-        // Docs: Delete doc in Delete's popover.
+        // Docs: Save in the editor, and Delete doc in Delete's popover.
+        ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, async () => {}],
         ["doc-delete", `/docs/${docNumber("Theme tokens")}`, async () => pressDelete(page)],
       ]) {
         await page.goto(base + path);
@@ -2452,6 +2496,7 @@ async function main() {
       await locked.close();
     }
     console.log(`${measured} hover and focus states measured on the screens of ${MEASURED.join(", ")}, ${SETTINGS_MEASURED.join(", ")} and ${DOCS_MEASURED.join(", ")}; ${fieldsMeasured} field values and placeholders.`);
+    console.log(`The editor with a long text typed:\n${editorLines.join("\n")}`);
     console.log(docsReport.length === 0 ? "Docs: every screen no taller than its content, the tree wholly in the window, Delete's popover in the window without moving it, at 1440x900, 1440x400, 1024x400, 960x400 and 700x400." : `Docs problems:\n${docsReport.join("\n")}`);
     console.log(problems.length === 0 ? "Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.\nProjects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be." : `Projects and Settings problems:\n${problems.join("\n")}`);
     if (problems.length === 0) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
