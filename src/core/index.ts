@@ -1,7 +1,7 @@
 import { DEFAULT_PRIORITY, checkPriority, priorityOfRank, priorityRank, type Priority } from "./priority.js";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { type Stats, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ciNudgeLimit, settingValue } from "./settings.js";
@@ -962,7 +962,19 @@ export class WorkingDirectoryError extends Error {
 
 /** Whether `path` names an existing directory. */
 export function isDirectory(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isDirectory() === true;
+  return statPath(path)?.isDirectory() === true;
+}
+
+// The stat of a path, or undefined when nothing can be there: missing, a name too long
+// for the file system, or a parent that is not a directory.
+function statPath(path: string): Stats | undefined {
+  try {
+    return statSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENAMETOOLONG" || code === "ENOTDIR") return undefined;
+    throw error;
+  }
 }
 
 export class EmptyModelError extends Error {
@@ -1090,7 +1102,7 @@ interface NewTask {
 // refused unless it is an existing directory.
 function checkDirectory(dir: string, base?: string): string {
   const absolute = base === undefined ? resolve(dir) : resolve(base, dir);
-  const stat = statSync(absolute, { throwIfNoEntry: false });
+  const stat = statPath(absolute);
   if (stat === undefined) throw new WorkingDirectoryError(absolute, "does not exist");
   if (!stat.isDirectory()) throw new WorkingDirectoryError(absolute, "is not a directory");
   return absolute;
