@@ -2,10 +2,9 @@ name: dco
 
 # Fails when a commit of a pull request from a fork lacks `Signed-off-by:` (CONTRIBUTING.md), naming the commit.
 # Pull requests from this repository's own branches (attn's agents, the owner) are not checked.
-# Runs on every pull request, and by hand (`gh workflow run dco -f pr=<number>`).
-# Read-only token, no secret used, and never `pull_request_target` (see ci.yml).
+# Runs by hand only (`gh workflow run dco -f pr=<number>`) while the repository is private, like ci.yml (decisions/2026-12-08-ci-by-hand.md).
+# Put the `pull_request` trigger back when the repository is public; the job reads either event.
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
       pr:
@@ -24,7 +23,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          persist-credentials: false
       - name: Find the pull request's commits
         id: range
         env:

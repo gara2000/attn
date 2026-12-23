@@ -29,7 +29,7 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 - Updates ARCHITECTURE.md if the map changed: a component added, what a component owns, or how two components connect.
 - Updates README.md if what a user can do changed.
 - Says how to demonstrate the change.
-- Passes `npm run verify` on the branch with the base branch merged in before review is asked for (GitHub's checks also run on each pull request once the repository is public, decisions/2026-12-23-public-day-ci-and-npm.md).
+- Passes `npm run verify` on the branch with the base branch merged in before review is asked for (GitHub's checks run by hand only, ADR A11).
   The description carries the last lines of that run: the test counts of `npm test` and of the browser flows.
   A known flaky test that fails is rerun alone and named in the description with its triage task; any other failure is fixed.
 
