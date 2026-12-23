@@ -9,7 +9,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { env } from "../core/env.js";
 import { askLabel } from "../core/index.js";
-import { BOT_COMMANDS, handleUpdate, phonePairing, recordTokenRefused, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
+import { BOT_COMMANDS, handleUpdate, phonePairing, recordBot, recordTokenRefused, TOKEN_ACCEPTED_LOG, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
 import { PROMPT_NOT_SENT } from "../core/phone-answers.js";
 import {
   askStillOpen,
@@ -147,7 +147,9 @@ async function call<T>(token: string, method: string, params: Record<string, unk
   if (response.ok && answer.ok === true) return answer.result as T;
   const description = typeof answer.description === "string" ? answer.description : `HTTP ${response.status}`;
   const status = response.status;
-  if (status === 401 || status === 404) throw fail("refused-token", description);
+  // Only Telegram's own answer (its JSON, `ok` false) refuses a token: a 401 or 404 of anything between (a proxy, a captive portal) is an outage.
+  if ((status === 401 || status === 404) && answer.ok === false) throw fail("refused-token", description);
+  if (status === 401 || status === 404) throw fail("unreachable", `HTTP ${status}, not an answer of Telegram`);
   if (status === 409) throw fail("conflict", description);
   if (status === 429) {
     const after = Number(answer.parameters?.retry_after);
@@ -245,6 +247,8 @@ export interface TelegramLoopOptions {
   pollTimeoutS?: number;
   /** Milliseconds between two calls to the paired chat by the sender (Telegram: at most one message a second, F9); tests shorten it. Default 1000. */
   sendGapMs?: number;
+  /** Told once when the token is judged refused (`stopped`), and once when Telegram accepts it again (`working`): the daemon notifies the event `phone` (task 355). */
+  onPhoneState?: (state: "stopped" | "working") => void;
 }
 
 export interface TelegramLoop {
@@ -360,7 +364,24 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     if (again?.kind !== "refused-token") return false;
     if (refused !== t) say(TOKEN_REFUSED_LOG);
     refused = t;
-    recordTokenRefused(db);
+    if (recordTokenRefused(db)) options.onPhoneState?.("stopped");
+    return true;
+  };
+
+  /** A refused token checked again (task 355): accepted by getMe, the refusal is lifted and both loops go on; refused or unreachable, nothing changes and nothing is said. */
+  const acceptedAgain = async (t: string): Promise<boolean> => {
+    let username: string;
+    try {
+      username = (await getMe(t)).username;
+    } catch {
+      return false;
+    }
+    if (closed || token !== t) return false;
+    refused = undefined;
+    recordBot(db, username); // clears token_refused_at
+    say(TOKEN_ACCEPTED_LOG);
+    options.onPhoneState?.("working");
+    kick();
     return true;
   };
 
@@ -468,8 +489,14 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let refusedRequest = false;
     while (!closed) {
       const t = token;
-      if (t === undefined || t === refused) {
+      if (t === undefined) {
         await pollWait.pause(3600_000);
+        continue;
+      }
+      if (t === refused) {
+        // A refusal may not be Telegram's last word (its codes not verified, F12): checked again at the longest back-off.
+        await pollWait.pause(retryMost);
+        if (!closed && token === t && refused === t) await acceptedAgain(t);
         continue;
       }
       // At every poll: with the last update read over 6 days old (or none yet), the next ids may be

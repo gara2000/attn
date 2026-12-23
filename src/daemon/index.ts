@@ -138,7 +138,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -428,7 +428,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   // The phone (ADR 0017): polls Telegram while a bot's token is kept, and makes no call while none is.
   const telegramWatch = openDatabase();
-  telegram = startTelegram({ db, watch: telegramWatch, home, say, ...options.telegram });
+  telegram = startTelegram({
+    db,
+    watch: telegramWatch,
+    home,
+    say,
+    onPhoneState: (state) => notify(plainNotification({ event: "phone", ...phoneNotification(state), pageUrl: page?.url })),
+    ...options.telegram,
+  });
   // The running agents, by task id. `busyDir` is the directory a task without a
   // worktree works in: no other such task may run there until this one ends.
   // `tell` hands a context message to the agent over its channel; `told` holds the

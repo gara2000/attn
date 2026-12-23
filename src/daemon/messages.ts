@@ -174,6 +174,16 @@ export function thresholdNotification(hold: { name: string; until: string }, sha
   };
 }
 
+// The notification of the paired phone stopping (Telegram refused the bot's token) or working again, the event \`phone\` (task 355).
+export function phoneNotification(state: "stopped" | "working"): { title: string; message: string } {
+  return state === "stopped"
+    ? {
+        title: "attn — the phone no longer gets the asks",
+        message: "Telegram refused the bot's token. attn checks it again every 5 minutes; if it was revoked, run attn phone remove, then attn phone pair.",
+      }
+    : { title: "attn — the phone works again", message: "Telegram accepts the bot's token again: the asks reach the phone." };
+}
+
 // The notification of a new hold of the levels 2 and 3 of a window's thresholds, told once (the event \`hold\`).
 export function levelNotification(hold: { kind: "turns" | "stop"; name: string; until: string }, share: number | undefined, now: Date = new Date()): { title: string; message: string } {
   const until = holdTime(hold.until, now);
