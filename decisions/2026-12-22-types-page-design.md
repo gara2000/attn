@@ -1,0 +1,1 @@
+- 2026-12-22 — The Types screen is two tables ("Your own" first, then "Built into attn") and a type's page is one form in sections under a pinned bar with its refusal inside it, the instructions folded at the end, as the developer picked (Types A) in the doc `Decision` of ui-improvement#335.
