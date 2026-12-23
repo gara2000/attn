@@ -14,7 +14,7 @@ const MISSING = "the file is missing";
 /** A line naming an attachment whose file cannot be had, with why. */
 function Missing({ attachment, why = MISSING }: { attachment: AttachmentSummary; why?: string }) {
   return (
-    <span data-missing className="text-sm text-slate-500">
+    <span data-missing className="text-sm text-ink-faint">
       {attachment.name}: {why}
     </span>
   );
@@ -43,11 +43,11 @@ function Picture({ attachment }: { attachment: AttachmentSummary }) {
   return (
     <figure className="flex flex-col gap-1">
       {shown === undefined ? (
-        <span className="text-sm text-slate-500">Loading {attachment.name}…</span>
+        <span className="text-sm text-ink-faint">Loading {attachment.name}…</span>
       ) : (
-        <img src={shown.url} alt={attachment.name} className="max-h-[32rem] max-w-full rounded border border-slate-200 object-contain" />
+        <img src={shown.url} alt={attachment.name} className="max-h-[32rem] max-w-full rounded border border-line object-contain" />
       )}
-      <figcaption className="text-xs text-slate-500">
+      <figcaption className="text-xs text-ink-faint">
         {attachment.name} · {sizeText(attachment.size)}
       </figcaption>
     </figure>
@@ -66,7 +66,7 @@ function Pdf({ attachment }: { attachment: AttachmentSummary }) {
     <span className="text-sm">
       <a
         href={`#attachment-${attachment.id}`}
-        className="font-medium text-sky-700 underline"
+        className="font-medium text-link underline"
         title={`Open ${attachment.name} in a new tab`}
         onClick={(e) => {
           e.preventDefault();
@@ -75,7 +75,7 @@ function Pdf({ attachment }: { attachment: AttachmentSummary }) {
       >
         {attachment.name}
       </a>{" "}
-      <span className="text-xs text-slate-500">PDF · {sizeText(attachment.size)}</span>
+      <span className="text-xs text-ink-faint">PDF · {sizeText(attachment.size)}</span>
     </span>
   );
 }
@@ -90,7 +90,7 @@ export function Download({ attachment, inRow = false }: { attachment: Attachment
     <>
       <button
         type="button"
-        className={inRow ? "rounded-(--radius-control) text-xs font-medium text-link hover:underline" : "text-xs font-medium text-sky-700 underline"}
+        className={inRow ? "rounded-(--radius-control) text-xs font-medium text-link hover:underline" : "text-xs font-medium text-link underline"}
         aria-label={`Download ${attachment.name}`}
         onClick={() => {
           setError(undefined);
@@ -110,7 +110,7 @@ export function Download({ attachment, inRow = false }: { attachment: Attachment
         Download
       </button>
       {error !== undefined && (
-        <span role="alert" className={`ml-1 break-words text-xs ${inRow ? "text-danger-ink" : "text-red-700"}`}>
+        <span role="alert" className="ml-1 break-words text-xs text-danger-ink">
           {error}
         </span>
       )}

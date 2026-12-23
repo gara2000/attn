@@ -263,7 +263,6 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Its right column's panel of what waits is `ask-panel` (edged in Attention's colour, with `ask-failed`, `ask-held` or `ask-lead` for another edge).
   Attention's choice of kind uses `segmented` and `segment` with a `count-pill` in each, and the rule `.segment[aria-pressed="true"] .count-pill` keeps the pressed segment's count on `surface`.
   Screens and marks name its tokens (`bg-surface`, `text-ink-muted`, `bg-state-done`, …) and never a colour, a font or a shadow of their own; one the theme lacks is added there.
-  Its bridge block maps Tailwind's `slate`, `sky` and `white` (and, in dark, mirrors the other scales) for the screens not yet converted, and goes when none names them.
 - Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.
   The key reaches a browser only through the home (`page.key`, `ensurePageKey` in `src/daemon/control.ts`) and the address the CLI prints (`keyedAddress`): never serve it, log it or write it to `daemon.json`.
   A confined run is refused the file by name (`hidden` of `readMachine`, `denyRead` in `src/daemon/confinement.ts`), since the read block hides only the home and the common mount points; a copy of the key anywhere else would not be.
