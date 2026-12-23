@@ -958,6 +958,23 @@ describe("the inbox: the entry picked", () => {
     expect(title().textContent).toBe("Task 3");
   });
 
+  it("caps the box lower for an ask with decisions, and pins its buttons at its bottom (task 356)", async () => {
+    asks = [
+      ask(3),
+      ask(4, { decisions: [{ title: "Colour", options: [{ label: "Red" }, { label: "Blue" }], recommended: 1 }] }),
+    ];
+    open();
+    await waitFor(() => expect(opened()).toBe("3-1"));
+    const frame = () => document.querySelector<HTMLElement>("[data-field=box-frame]")!.classList;
+    expect(frame().contains("lg:max-h-[65%]")).toBe(true);
+    expect(frame().contains("lg:max-h-[40%]")).toBe(false);
+    pick("4-1");
+    await waitFor(() => expect(opened()).toBe("4-1"));
+    expect(frame().contains("lg:max-h-[40%]")).toBe(true);
+    expect(frame().contains("lg:max-h-[65%]")).toBe(false);
+    for (const key of ["3-1", "4-1"]) expect(box(key).querySelector("[data-field=actions]")!.classList.contains("lg:sticky")).toBe(true);
+  });
+
   it("keeps every entry's box, so what is typed or chosen under one ask stays while another is read", async () => {
     asks = [
       ask(3),

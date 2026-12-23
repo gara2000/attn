@@ -1915,8 +1915,11 @@ async function main(only) {
       // The two-decision ask without a doc, then with one (the segments' row is 44 px of the pane's height).
       for (const [label, change] of [["no doc", undefined], ["one doc", (asks) => { asks.find((x) => x.label === `${DECIDE_ID}-1`).docs = [MANY_DOCS[2]]; }]]) {
         const undo = await asksMarks(undefined, change)(page, base + `/attention?ask=${DECIDE_ID}-1`);
-        const h = await page.evaluate(() => Math.round(document.querySelector("[data-box]:not([hidden])").parentElement.getBoundingClientRect().height));
-        docReport.push(`${width}×${height} ${scheme}: the box of the two-decision ask, ${label}: ${h} px`);
+        const [h, t] = await page.evaluate(() => [
+          document.querySelector("[data-box]:not([hidden])").parentElement,
+          document.querySelector("[data-pane] [data-message]").closest(".overflow-y-auto"),
+        ].map((el) => Math.round(el.getBoundingClientRect().height)));
+        docReport.push(`${width}×${height} ${scheme}: the box of the two-decision ask, ${label}: ${h} px, its text ${t} px`);
         await undo(page);
       }
     }
