@@ -73,7 +73,7 @@ test("a type added on the Types screen is offered at once by the New task form, 
   page.on("pageerror", (e) => problems.push(e.message));
   await page.goto(daemon.url);
   await page.getByRole("link", { name: "Types" }).click();
-  await expect(page.getByRole("list", { name: "Built-in types" }).locator("li")).toHaveCount(5);
+  await expect(page.getByRole("table", { name: "Built-in types" }).locator("tbody tr")).toHaveCount(5);
   await page.getByRole("link", { name: "Add a type" }).click();
 
   const form = page.getByRole("form", { name: "Add a type" });
@@ -97,6 +97,8 @@ test("a type added on the Types screen is offered at once by the New task form, 
   await form.getByRole("button", { name: "Add the type" }).click();
 
   await expect(page).toHaveURL(/\/types\/writer$/);
+  // The instructions are folded under their summary: one click shows them.
+  await page.getByText("Instructions its agent gets", { exact: true }).click();
   await expect(page.locator("[data-field=instructions]")).toContainText("2. **Outline.** Outline it first.");
   const shown = await page.locator("[data-field=instructions]").innerText();
   expect(shown.trim()).toBe(daemon.sw("type", "show", "writer", "--instructions").trim());
@@ -104,7 +106,7 @@ test("a type added on the Types screen is offered at once by the New task form, 
 
   // The cached list shows it without a reload.
   await page.getByRole("link", { name: "Types", exact: true }).first().click();
-  await expect(page.getByRole("list", { name: "Your own types" })).toContainText("writer");
+  await expect(page.getByRole("table", { name: "Your own types" })).toContainText("writer");
   await page.getByRole("link", { name: "Board" }).click();
   await page.getByRole("button", { name: "New task" }).click();
   const task = page.getByRole("form", { name: "New task" });

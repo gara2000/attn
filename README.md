@@ -943,9 +943,13 @@ The tree follows changes by itself: a doc written by an agent or from the comman
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
   **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in its popover, closes the viewer.
 - On the Attention queue, a waiting task's doc opens in the same viewer over the queue from **Open in the viewer** (`/attention?ask=12-1&read=4&doc=4`, beside the entry picked, the doc read and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
-- **New doc** writes a project doc: a title, the text as Markdown in a plain box, and **Preview** to see it rendered before saving (the preview is made in the page; nothing is sent).
+- **New doc** writes a project doc: a title and the text as Markdown, opening **Side by side**: the text at the left and its preview at the right, following what you type (the preview is made in the page; nothing is sent).
+  **Write** shows the text alone and **Preview** the rendering alone.
+  The rule is the form's width: when it is narrower than 40 rem the preview goes under the text.
+  With the sidebar and the tree open that is a window under about 1250 px, and under about 1070 px with the sidebar collapsed.
+  From 960 to 1023 px the tree is above the form, which is 40 rem or wider again, so the two sit side by side there.
   **Save** opens the new doc.
-- **Edit** opens the same box with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
+- **Edit** opens the same editor, beside the doc's project's tree, with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
   If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
 - **Delete** asks you to confirm in a small popover under it, on a doc's page and in the viewer alike (**Cancel**, focused, or **Delete doc**; Escape or a click outside cancels), then deletes the doc for good.
 
