@@ -110,7 +110,7 @@ export function Download({ attachment, inRow = false }: { attachment: Attachment
         Download
       </button>
       {error !== undefined && (
-        <span role="alert" className={`ml-1 break-words text-xs ${inRow ? "text-danger-ink" : "text-danger-ink"}`}>
+        <span role="alert" className="ml-1 break-words text-xs text-danger-ink">
           {error}
         </span>
       )}
