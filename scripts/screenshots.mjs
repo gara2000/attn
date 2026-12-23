@@ -144,8 +144,46 @@ async function freePort() {
 // say (the event stream, and a tab's wait for a notification to show) left out.
 const HELD_OPEN = ["/api/events", "/api/notify/next"];
 const pending = new WeakMap();
+// Why the browser went, when it goes before the run's end (task 354): the kind of close, what was under way, and the page's last errors, on stderr
+// as it happens, since the error the run then ends with names neither.
+const underWay = { scheme: "", what: "the start" };
+const pageErrors = [];
+/** The pages, contexts and browser the script closes itself, marked before the close: their close is no failure. */
+const closing = new WeakSet();
+const markClose = (target) => {
+  const close = target.close.bind(target);
+  target.close = (...args) => {
+    closing.add(target);
+    return close(...args);
+  };
+};
+function closedEarly(kind, page) {
+  const at = page === undefined ? "" : ` at ${page.url()}`;
+  const errors = pageErrors.length === 0 ? "No page error before it." : `The last page errors:\n${pageErrors.map((e) => `  ${e}`).join("\n")}`;
+  console.error(`The browser closed early (${underWay.scheme}): ${kind}, during ${underWay.what}${at}.\n${errors}`);
+}
+function watchBrowser(browser) {
+  markClose(browser);
+  browser.on("disconnected", () => {
+    if (!closing.has(browser)) closedEarly("browser disconnected");
+  });
+}
+function watchPage(page) {
+  markClose(page);
+  page.on("pageerror", (err) => {
+    pageErrors.push(`${page.url()}: ${err.message}`);
+    if (pageErrors.length > 5) pageErrors.shift();
+  });
+  page.on("crash", () => closedEarly("page crash", page));
+  page.on("close", () => {
+    const context = page.context();
+    if (!closing.has(page) && !closing.has(context) && !closing.has(context.browser())) closedEarly("page closed, not by the script", page);
+  });
+}
 async function newContext(browser, options) {
   const context = await browser.newContext(options);
+  markClose(context);
+  context.on("page", watchPage);
   const open = new Set();
   pending.set(context, open);
   context.on("request", (r) => {
@@ -2589,7 +2627,9 @@ async function main(only) {
     };
     const editorLines = [];
     mkdirSync(OUT, { recursive: true });
+    underWay.scheme = only;
     browser = await chromium.launch();
+    watchBrowser(browser);
     let hovered = 0;
     let focused = 0;
     const unfocused = [];
@@ -2609,6 +2649,7 @@ async function main(only) {
       await dressDocs(context);
       for (const [name, path, act, size, width] of screens) {
         if (!pictured(name)) continue;
+        underWay.what = `the picture ${name}`;
         if (scheme === "light") pictures++;
         await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
         await page.goto(base + path);
@@ -2628,6 +2669,7 @@ async function main(only) {
       }
       // ATTN_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, docs-checks (beside picture names) the Docs screens' checks,
       // and types-checks the Types screens' (it prints its problems, and exits 0 with them as the other checks do).
+      underWay.what = "the checks after the pictures";
       if (ONLY !== undefined) {
         if (DOCS_ROW_ONLY) await docsRowChecks(page, base, scheme);
         if (DOCS_CHECKS_ONLY) await docsChecks(page, base, scheme);
@@ -2640,10 +2682,15 @@ async function main(only) {
       }
       // Each screen's measures, run only for the screens of this run (none with ATTN_SCREENSHOTS_ONLY).
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+      underWay.what = "docsChecks";
       if (measuring("docs")) await docsChecks(page, base, scheme);
+      underWay.what = "projectsChecks";
       if (measuring("projects")) await projectsChecks(page, base, scheme);
+      underWay.what = "settingsChecks";
       if (measuring("settings")) await settingsChecks(page, base, scheme);
+      underWay.what = "statusChecks";
       if (measuring("status")) await statusChecks(page, base, scheme);
+      underWay.what = "typesChecks";
       if (measuring("types")) await typesChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open, screen] of [
@@ -2660,6 +2707,7 @@ async function main(only) {
         ["doc-delete", `/docs/${docNumber("Theme tokens")}`, async () => pressDelete(page), "docs"],
       ]) {
         if (!measuring(screen)) continue;
+        underWay.what = `the filled buttons of ${name} under the pointer`;
         await page.goto(base + path);
         await settle(page);
         await open();
@@ -2676,6 +2724,7 @@ async function main(only) {
         }
       }
       // The Task page's left column: every control measured under the pointer and walked with the keyboard, each needing a visible focus.
+      underWay.what = "the Task page's left column under the pointer and the keyboard";
       if (measuring("task")) for (const [name, path, open] of [
         ["task", `/tasks/${plan}`, async () => {}],
         ["task-failed", `/tasks/${failing}`, async () => {}],
@@ -2724,6 +2773,7 @@ async function main(only) {
       // The Task page's right column: the switch, the order, Expand all, Edit and what waits, measured under the pointer and walked
       // with the keyboard from the switch, on each kind of panel and on both views.
       const right = "article > :is(div, section) :is(a, button, textarea, input):visible";
+      underWay.what = "the Task page's right column under the pointer and the keyboard";
       if (measuring("task")) for (const [name, path, open] of [
         ["task", `/tasks/${plan}`, async () => enrich(plan)(page)],
         ["task-paused", `/tasks/${paused}`, async () => {}],
@@ -2771,6 +2821,7 @@ async function main(only) {
       }
       // Attention: every control of the header, the list and the pane measured under the pointer and walked with the keyboard
       // from the kind's first segment, each needing a visible focus, on each kind of entry.
+      underWay.what = "Attention's controls under the pointer and the keyboard";
       if (measuring("attention")) for (const [name, path, open] of [
         ["attention", "/attention", async (url) => asksMarks()(page, url)],
         ["attention-decide-one", `/attention?ask=${DECIDE_ID}-1`, async (url) => asksMarks((p) => box(p).getByText("No, they wait on the page").click())(page, url)],
@@ -2818,6 +2869,7 @@ async function main(only) {
         }
         await undo?.(page);
       }
+      underWay.what = "Attention at several window sizes";
       if (measuring("attention")) {
         // Attention at several window sizes, on several boxes (two decisions; files picked, one refused; Close task's confirmation open;
         // six decisions with long details): the list, the text and the box each whole or scrolling by itself, no sideways scroll, and every
@@ -3011,6 +3063,7 @@ async function main(only) {
         await page.setViewportSize({ width: WIDTH, height: HEIGHT });
         await docsRowChecks(page, base, scheme);
       }
+      underWay.what = "the Task page's priority list from the keyboard";
       if (measuring("task")) {
         // A list opened from the keyboard: each choice reached with the arrows shows its focus.
         await page.goto(base + `/tasks/${plan}`);
@@ -3033,6 +3086,7 @@ async function main(only) {
       await context.close();
       // The screen of a browser without the key.
       if (!pictured("locked")) continue;
+      underWay.what = "the picture locked";
       if (scheme === "light") pictures++;
       const locked = await newContext(browser, { viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
       const lockedPage = await locked.newPage();
