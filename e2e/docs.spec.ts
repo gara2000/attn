@@ -20,11 +20,14 @@ test("a doc written in the page is a doc for the CLI, and the page follows a doc
   await page.goto(`${url}/docs?project=demo`);
   await expect(page.getByText("No project docs yet.")).toBeVisible();
 
-  // Write one in the page, through New doc, with a look at the preview first.
+  // Write one in the page, through New doc, with a look at the preview beside it, then alone.
   await page.getByRole("link", { name: "New doc" }).click();
   await page.getByRole("textbox", { name: "Title" }).fill("Notes");
   await page.getByRole("textbox", { name: "Text (Markdown)" }).fill("Some **notes**.\n\n```\nA ──▶ B\n      │\n      ▼\n      C\n```");
+  // Side by side: the preview follows the text; Preview shows it alone.
+  await expect(page.locator("[data-preview] strong")).toHaveText("notes");
   await page.getByRole("button", { name: "Preview" }).click();
+  await expect(page.getByRole("textbox", { name: "Text (Markdown)" })).toHaveCount(0);
   await expect(page.locator("[data-preview] strong")).toHaveText("notes");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Notes" })).toBeVisible();
@@ -185,4 +188,90 @@ test("a doc opened by its address while another project's tree shows names no ot
   release();
   await expect(page.getByRole("heading", { level: 1, name: "Second's doc" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Project" })).toHaveValue("second");
+});
+
+test("the editor puts the preview beside the text from a 40 rem form, and under it below", async ({ page }) => {
+  const { url, sw } = daemon;
+  sw("project", "add", "wide");
+  // The form is the page's content less 80 px of padding; the content is the window less the sidebar (240 px) and, from
+  // 1024 px, the tree (288 px): 1248 px of window is a form of 640 px = 40 rem, and 960 px (the tree above) is 640 px too.
+  const columns = async () =>
+    page.evaluate(() => {
+      const box = document.querySelector("textarea")!.getBoundingClientRect();
+      const preview = document.querySelector("[data-preview]")!.getBoundingClientRect();
+      const form = document.querySelector("form")!.getBoundingClientRect();
+      return { beside: Math.abs(box.top - preview.top) < 2, form: Math.round(form.width), box: Math.round(box.width), sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+    });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${url}/docs/new?project=wide`);
+  await page.getByRole("textbox", { name: "Title" }).fill("Long");
+  const lines = Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of a long text, with **bold** words.`).join("\n\n");
+  const text = page.getByRole("textbox", { name: "Text (Markdown)" });
+  await text.fill(lines);
+  expect(await columns()).toMatchObject({ beside: true, form: 832, box: 408, sideways: false });
+  // Typing at the end of a long text keeps the caret in the box.
+  await text.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+    el.scrollTop = el.scrollHeight;
+  });
+  await page.keyboard.type("\n\nThe last words.");
+  await expect(page.locator("[data-preview]")).toContainText("The last words.");
+  // The switch is at a form of 40 rem: 639 px stacked, 640 px beside, whatever width gives it.
+  for (const [width, form, beside] of [[1247, 639, false], [1248, 640, true], [1100, 492, false], [1023, 703, true], [960, 640, true]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await columns(), `at ${width} px`).toMatchObject({ beside, form, sideways: false });
+  }
+  // Save and Cancel stay reachable at 400 high, stacked.
+  await page.setViewportSize({ width: 1100, height: 400 });
+  await page.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();
+  await expect(page.getByRole("button", { name: "Save" })).toBeInViewport();
+  await expect(page.getByRole("link", { name: "Cancel" })).toBeInViewport();
+});
+
+test("switching between Write and Side by side keeps the caret and the box's scroll", async ({ page }) => {
+  const { url, sw } = daemon;
+  sw("project", "add", "carets");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${url}/docs/new?project=carets`);
+  const text = page.getByRole("textbox", { name: "Text (Markdown)" });
+  await text.fill(Array.from({ length: 200 }, (_, i) => `Line ${i + 1} of a long text.`).join("\n"));
+  const place = () => text.evaluate((el: HTMLTextAreaElement) => ({ caret: el.selectionStart, scroll: el.scrollTop }));
+  await text.evaluate((el: HTMLTextAreaElement) => {
+    el.focus();
+    el.setSelectionRange(2000, 2000);
+    el.scrollTop = 600;
+  });
+  const start = await place();
+  expect(start.scroll).toBeGreaterThan(300);
+  for (const view of ["Write", "Side by side", "Write", "Side by side"]) {
+    await page.getByRole("button", { name: view, exact: true }).click();
+    expect(await place(), `after ${view}`).toEqual(start);
+  }
+  // Through Preview alone and back, the caret and the scroll too.
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(text).toHaveCount(0);
+  await page.getByRole("button", { name: "Side by side", exact: true }).click();
+  expect(await place(), "after Preview").toEqual(start);
+});
+
+test("the editor's preview is a named region, and the segments' ring is whole on every side", async ({ page }) => {
+  const { url, sw } = daemon;
+  sw("project", "add", "rings");
+  await page.goto(`${url}/docs/new?project=rings`);
+  await expect(page.getByRole("region", { name: "Preview of the text" })).toBeVisible();
+  // Each segment focused by the keyboard with each other pressed: its ring is drawn over its neighbours (z-index above them).
+  for (const pressed of ["Write", "Side by side", "Preview"]) {
+    await page.getByRole("button", { name: pressed, exact: true }).click();
+    for (const focused of ["Write", "Side by side", "Preview"]) {
+      await page.getByRole("button", { name: focused, exact: true }).focus();
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      const z = await page.evaluate(() => {
+        const el = document.activeElement!;
+        return { z: getComputedStyle(el).zIndex, outline: getComputedStyle(el).outlineStyle };
+      });
+      expect(z, `${focused} focused, ${pressed} pressed`).toEqual({ z: "10", outline: "solid" });
+    }
+  }
 });

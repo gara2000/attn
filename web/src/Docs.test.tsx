@@ -402,7 +402,7 @@ describe("a doc's page", () => {
 });
 
 describe("writing a doc", () => {
-  it("writes a new project doc: title, Markdown, Preview without a request, Save opens it", async () => {
+  it("writes a new project doc: title, Markdown, its preview beside it and alone without a request, Save opens it", async () => {
     open("/docs?project=demo");
     fireEvent.click(await screen.findByRole("link", { name: "New doc" }));
     expect(address()).toBe("/docs/new?project=demo");
@@ -411,19 +411,61 @@ describe("writing a doc", () => {
     fireEvent.change(textBox(), { target: { value: "Some **notes**.\n\n```\nA ──▶ B\n```" } });
 
     const before = requested();
-    press("Preview");
+    // Side by side (the editor opens so): the preview follows the text, made without a request.
     const preview = document.querySelector("[data-preview]")!;
     expect(preview.querySelector("strong")?.textContent).toBe("notes");
     expect(preview.querySelector("pre code")?.textContent).toBe("A ──▶ B\n");
+    // Preview alone: the box goes, the preview stays, still without a request.
+    press("Preview");
+    expect(screen.queryByRole("textbox", { name: "Text (Markdown)" })).toBeNull();
+    expect(document.querySelector("[data-preview] strong")?.textContent).toBe("notes");
     expect(requested()).toBe(before);
-    // Back to writing, the text is as it was.
+    // Back to writing, the preview hidden, the text is as it was.
     press("Write");
+    expect(document.querySelector("[data-preview]")).toBeNull();
     expect(textBox()).toHaveProperty("value", "Some **notes**.\n\n```\nA ──▶ B\n```");
 
     press("Save");
     await waitFor(() => expect(address()).toBe("/docs/9"));
     expect(posts).toEqual([{ path: "/api/projects/demo/docs", body: { title: "Notes", body: "Some **notes**.\n\n```\nA ──▶ B\n```" } }]);
     expect(await screen.findByRole("heading", { level: 1, name: "Notes" })).toBeTruthy();
+  });
+
+  it("opens side by side, the preview following the text; Write and Preview show one", async () => {
+    open("/docs/new?project=demo");
+    const box = await screen.findByRole("textbox", { name: "Text (Markdown)" });
+    expect(screen.getByRole("button", { name: "Side by side" }).getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-view=both] [data-preview]")).not.toBeNull();
+    // The preview scrolls by itself and so takes a Tab stop: it has a role and a name.
+    expect(screen.getByRole("region", { name: "Preview of the text" })).toBe(document.querySelector("[data-preview]"));
+    fireEvent.change(box, { target: { value: "Some **notes**." } });
+    expect(document.querySelector("[data-preview] strong")?.textContent).toBe("notes");
+    press("Write");
+    expect(screen.getByRole("button", { name: "Write" }).getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-preview]")).toBeNull();
+    press("Preview");
+    expect(screen.queryByRole("textbox", { name: "Text (Markdown)" })).toBeNull();
+    press("Side by side");
+    expect(textBox()).toHaveProperty("value", "Some **notes**.");
+  });
+
+  it("stacks the preview under the text below a 40 rem form, side by side from it", async () => {
+    open("/docs/new?project=demo");
+    await screen.findByRole("textbox", { name: "Text (Markdown)" });
+    // The columns are a container query (jsdom has no layout): the stacking is the classes it applies, one column
+    // by default and two from 40 rem. The browser flow measures it.
+    const grid = document.querySelector("[data-view=both]")!;
+    expect(grid.className).toContain("grid-cols-1");
+    expect(grid.className).toContain("@[40rem]:grid-cols-2");
+    expect(grid.closest("form")!.className).toContain("@container");
+  });
+
+  it("puts Cancel before Save, at the form's end", async () => {
+    open("/docs/new?project=demo");
+    await screen.findByRole("textbox", { name: "Title" });
+    const form = screen.getByRole("form", { name: "New doc in demo" });
+    const ends = [...form.querySelectorAll("a, button[type=submit]")].map((e) => e.textContent);
+    expect(ends.slice(-2)).toEqual(["Cancel", "Save"]);
   });
 
   it("shows a refusal as said and keeps the text in the box", async () => {

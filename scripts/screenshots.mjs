@@ -1,17 +1,18 @@
 #!/usr/bin/env node
 // `npm run screenshots [-- [--screen <name>[,<name>]] [<directory>]]`: pictures of every screen of the page, in light and in dark,
 // 1440 pixels wide, on the same sample data each time, for a change of look shown before it is made.
-// It starts a daemon of its own from dist/ (`npm run build` first) with the fake agent, in a throwaway
-// home, fills it with sample data through the CLI (tasks in each state, an open ask, a long description,
+// Light and dark run at the same time, each in a process of its own with a daemon of its own from dist/ (`npm run build` first) and the
+// fake agent, in a throwaway home (removed, its daemon stopped, however the run ends); each fills it with sample data through the CLI (tasks in each state, an open ask, a long description,
 // a doc, two projects; at least two tasks in each state), saves one PNG per screen and scheme into the directory (default `screenshots/`,
-// ignored by git), names it, and stops its daemon. Not part of `npm test` or `npm run verify`.
+// ignored by git), names it, and stops its daemon; what both printed comes at the end, light's first, then one report. Not part of
+// `npm test` or `npm run verify`.
 // It also measures, on each picture, the contrast of every visible text with its background and names
 // each text below WCAG AA (4.5:1, 3:1 for large text; disabled controls are exempt).
 // `--screen board` (or task, attention, docs, projects, status, settings, types; several comma-separated) takes only that screen's
 // pictures and runs only its measures; the report then names only what was measured. `ATTN_SCREENSHOTS_ONLY=name,name` takes only the
 // pictures of those names, their contrast measured at rest, and runs no other measure.
 import { chromium } from "@playwright/test";
-import { spawn, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -138,6 +139,60 @@ async function freePort() {
   const { port } = server.address();
   await new Promise((r) => server.close(r));
   return port;
+}
+// The page's own requests to the daemon still waiting for their answer, per browser context; those held open until there is something to
+// say (the event stream, and a tab's wait for a notification to show) left out.
+const HELD_OPEN = ["/api/events", "/api/notify/next"];
+const pending = new WeakMap();
+async function newContext(browser, options) {
+  const context = await browser.newContext(options);
+  const open = new Set();
+  pending.set(context, open);
+  context.on("request", (r) => {
+    const { pathname } = new URL(r.url());
+    if (pathname.startsWith("/api/") && !HELD_OPEN.includes(pathname)) open.add(r);
+  });
+  for (const event of ["requestfinished", "requestfailed"]) context.on(event, (r) => open.delete(r));
+  return context;
+}
+/** The next frame drawn after what was just done: a change made by a click or a key, a scroll, a new window size, is on the screen. */
+const frames = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** A scroll ended: no scroll event anywhere in the page for 200 ms (a smooth scroll, or the wheel's, moves a little at each frame). */
+const scrolled = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        let timer;
+        const quiet = () => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            document.removeEventListener("scroll", quiet, true);
+            resolve();
+          }, 200);
+        };
+        document.addEventListener("scroll", quiet, true);
+        quiet();
+      }),
+  );
+/**
+ * The page settled after a load or a reload: every answer it asked the daemon for has come, none for 100 ms (a read started on another's answer
+ * starts within a frame), its fonts loaded, and the result drawn. It replaces a wait for a quiet network (500 ms at the least) and a fixed delay.
+ */
+async function settle(page) {
+  const open = pending.get(page.context());
+  const end = Date.now() + 10_000;
+  let quiet = Date.now();
+  for (;;) {
+    if (open.size > 0) quiet = Date.now();
+    else if (Date.now() - quiet >= 100) break;
+    if (Date.now() > end) {
+      console.error(`Still waiting after 10 s for ${[...open].map((r) => new URL(r.url()).pathname).join(", ")} on ${page.url()}; going on.`);
+      break;
+    }
+    await sleep(20);
+  }
+  await page.evaluate(() => document.fonts.ready);
+  await frames(page);
 }
 async function until(what, check, timeoutMs = 60_000) {
   const end = Date.now() + timeoutMs;
@@ -280,9 +335,9 @@ const LONG_ADR = [
 
 // Measures taken beyond the pictures, which later screens reuse. A screen whose name starts with one of MEASURED has each control of its
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
-const MEASURED = ["projects", "status"];
+const MEASURED = ["projects", "status", "types", "type-"];
 // The Docs screens measured the same way: the tree, the list, a doc, a task's doc, Delete's popover open.
-const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow"];
+const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow", "doc-edit", "doc-new", "doc-edit-write", "doc-edit-preview"];
 // The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
 const SETTINGS_MEASURED = ["settings", "settings-project", "settings-repo", "settings-choice", "settings-multi", "settings-onoff", "settings-warn", "settings-refused", "settings-list-add"];
 const lows = [];
@@ -326,6 +381,7 @@ async function measureHoverAndFocus(page, name, scheme) {
         if (!(await c.hover({ timeout: 800 }).then(() => true, () => false))) continue;
       } else await c.evaluate((el) => el.focus({ focusVisible: true }));
       await c.evaluate((el) => el.setAttribute("data-measure", ""));
+      // The hover and focus colours change with a transition (120 ms in index.css): measured once it has run.
       await page.waitForTimeout(120);
       measured++;
       for (const low of await page.evaluate(lowContrast, { only: true })) lows.push(`${name}-${scheme} (${how} on ${i}): ${low}`);
@@ -359,7 +415,7 @@ async function projectsChecks(page, base, scheme) {
       await page.goto(base + "/projects");
       await page.getByRole("table", { name: "Active projects" }).waitFor();
       if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-      await page.waitForTimeout(250);
+      await frames(page);
       const r = await page.evaluate(() => {
         const out = [];
         const doc = document.documentElement;
@@ -420,7 +476,7 @@ async function projectsChecks(page, base, scheme) {
     await page.getByText("has 1 open task").first().waitFor();
     await page.getByRole("button", { name: "Cancel" }).click();
     await page.keyboard.press("Escape");
-    await page.waitForTimeout(150);
+    await frames(page);
     const after = await places();
     if (before !== after) problems.push(`${tag} ${width}: a kept refusal moved the row's links or ⋯ (${before} → ${after})`);
     const refusal = await page.getByRole("alert").first().boundingBox();
@@ -503,7 +559,7 @@ async function settingsChecks(page, base, scheme) {
         await page.setViewportSize({ width, height: HEIGHT });
         await ready(path);
         if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-        await page.waitForTimeout(250);
+        await frames(page);
         const r = await page.evaluate(() => {
           const out = [];
           const doc = document.documentElement;
@@ -545,7 +601,7 @@ async function settingsChecks(page, base, scheme) {
         await p.goto(base + "/settings");
         await p.getByTestId("notify-browser").waitFor();
         if (collapsed) await p.getByRole("button", { name: "Collapse the sidebar" }).click();
-        await p.waitForTimeout(200);
+        await frames(p);
         const shown = await p.getByTestId("notify-browser").locator("[data-field=permission]").textContent();
         if (shown !== state) problems.push(`${tag} This browser: the permission shows "${shown}", wanted "${state}"`);
         for (const m of await browserRows(p)) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} This browser (${state}): ${m}`);
@@ -570,7 +626,7 @@ async function settingsChecks(page, base, scheme) {
         await page.goto(base + path);
         await page.locator("main select").waitFor();
         if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-        await page.waitForTimeout(250);
+        await frames(page);
         const wide = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
         if (wide[0] > wide[1]) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""} ${path}: a long name scrolls the page sideways (${wide[0]} > ${wide[1]})`);
         if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
@@ -601,11 +657,11 @@ async function settingsChecks(page, base, scheme) {
               const bar = document.querySelector("main .sticky").getBoundingClientRect().height;
               window.scrollTo(0, window.scrollY + (bottom ? r.bottom - window.innerHeight : r.top - bar - 8));
             }, place === "at the bottom");
-            await page.waitForTimeout(150);
+            await frames(page);
           }
           const before = await page.evaluate(() => window.scrollY);
           await row.getByRole("button", { name: button, exact: true }).click();
-          await page.waitForTimeout(400);
+          await settle(page);
           const after = await page.evaluate(() => window.scrollY);
           const where = `${tag} ${height} high, the row ${place}: ${what} (round ${round})`;
           if (button === "Change") {
@@ -644,7 +700,7 @@ async function settingsChecks(page, base, scheme) {
   await page.locator("[data-setting='usage.hold-at']").getByRole("button", { name: "Change" }).focus();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
-  await page.waitForTimeout(300);
+  await frames(page);
   const hidden = await page.evaluate(() => {
     const r = document.activeElement.getBoundingClientRect();
     return { name: document.activeElement.textContent.trim(), top: Math.round(r.top), bar: Math.round(document.querySelector("main .sticky").getBoundingClientRect().bottom) };
@@ -662,7 +718,7 @@ async function settingsChecks(page, base, scheme) {
   await page.keyboard.press("Enter");
   await expect("after Change of agents.max", "New value of agents.max");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
+  await settle(page);
   await expect("after Save by Enter", "Change");
   await row("plan.approval").getByRole("button", { name: "Change" }).focus();
   await page.keyboard.press("Enter");
@@ -693,12 +749,12 @@ async function settingsChecks(page, base, scheme) {
   await page.keyboard.type("files.pythonhosted.org");
   await page.keyboard.press("Enter");
   await page.locator("[data-entry='files.pythonhosted.org']").waitFor();
-  await page.waitForTimeout(300);
+  await settle(page);
   await expect("after Add by Enter", "Add");
   await page.getByRole("button", { name: "Remove files.pythonhosted.org" }).focus();
   await page.keyboard.press("Enter");
   await page.locator("[data-entry='files.pythonhosted.org']").waitFor({ state: "detached" });
-  await page.waitForTimeout(300);
+  await settle(page);
   await expect("after Remove", "Add");
 }
 
@@ -790,11 +846,10 @@ const statusData = (mode, options = {}) => async (page) => {
     await route.fulfill({ response: r, json: j });
   });
   await page.reload();
-  await page.waitForLoadState("networkidle").catch(() => {});
-  await page.waitForTimeout(400);
+  await settle(page);
   if (options.liftFails) {
     await page.getByRole("button", { name: "Lift the hold" }).click();
-    await page.waitForTimeout(600);
+    await settle(page);
   }
   return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
 };
@@ -813,7 +868,7 @@ async function statusChecks(page, base, scheme) {
       await page.getByRole("heading", { name: "Daemon" }).waitFor();
       const undo = await statusData("limit", { real: true })(page);
       if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-      await page.waitForTimeout(250);
+      await frames(page);
       const r = await page.evaluate(() => {
         const out = [];
         const doc = document.documentElement;
@@ -853,7 +908,7 @@ async function statusChecks(page, base, scheme) {
     for (let i = 0; i < 2; i++) {
       const before = await page.evaluate(() => window.scrollY);
       await page.getByRole("button", { name: "Lift the hold" }).click();
-      await page.waitForTimeout(500);
+      await settle(page);
       const after = await page.evaluate(() => window.scrollY);
       if (before !== after) problems.push(`${tag} ${height} high: the page jumped from ${before} to ${after} when a lift was refused`);
     }
@@ -876,8 +931,333 @@ async function statusChecks(page, base, scheme) {
   await undo(page);
 }
 
-async function main() {
+/**
+ * What the Types screen must hold with real-looking data (checked in both schemes): ten types of the developer's own, one named at the core's limit
+ * with no space to break at and one with a summary at its limit, a type with twenty long phases and an opening text of 400 lines; at each width,
+ * the sidebar open and collapsed, no sideways scroll, no text out of its card, the page no longer than its content; the pinned bar with a long
+ * refusal at 900, 600 and 400 high, each action twice with `window.scrollY` still; the keyboard walked, no control under the bar and no ring cut;
+ * and where the focus stands after each close, refusal, save and removal.
+ */
+async function typesChecks(page, base, scheme) {
+  const tag = `types-${scheme}`;
+  const headers = { [PAGE_KEY_HEADER]: KEY, Origin: base };
+  const LONG = "abcdefghijklmnopqrstuvwxyz0123";
+  const noSpaces = "s".repeat(200);
+  const spaced = "word ".repeat(40).trim();
+  const sentence = (n) => `Phase ${n}: read the whole change and say, in order, which files each package reaches and what has to change in every one of them before it can be upgraded.`;
+  const many = {
+    summary: "Twenty phases, each with a long title and a long text",
+    handsBack: "pull-request",
+    opening: Array.from({ length: 400 }, (_, i) => `Line ${i + 1} of the opening.`).join("\n"),
+    phases: Array.from({ length: 20 }, (_, i) => ({ title: sentence(i + 1).slice(0, 80), text: `${sentence(i + 1)}\n\n${"A line of the phase's text, long enough to wrap in a narrow box. ".repeat(8)}\n- one\n- two` })),
+  };
+  const stress = [
+    [LONG, { summary: noSpaces, handsBack: "pull-request", opening: "", phases: [{ title: "One", text: "Do it." }] }],
+    ["spaced-summary", { summary: spaced, handsBack: "pull-request", opening: "", phases: [{ title: "One", text: "Do it." }] }],
+    ["many-phases", many],
+    ...Array.from({ length: 8 }, (_, i) => [`own-${i + 1}`, { summary: `The ${i + 1}th type of your own`, handsBack: "pull-request", opening: "", phases: [{ title: "One", text: "Do it." }] }]),
+  ];
+  for (const [name, body] of stress) {
+    const r = await page.request.post(base + "/api/types", { headers, data: { name, ...body } });
+    if (!r.ok()) problems.push(`${tag}: could not add ${name}: ${await r.text()}`);
+    if (!r.ok()) console.log(problems.at(-1));
+  }
+  // A click as a hand makes it: at the button's place, with no scrolling first (Playwright's own click scrolls a sticky bar's button into view).
+  const pointer = async (locator) => {
+    const b = await locator.boundingBox();
+    await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  };
+  const check = () =>
+    page.evaluate(() => {
+      const out = [];
+      const doc = document.documentElement;
+      if (doc.scrollWidth > doc.clientWidth) out.push(`page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`);
+      for (const card of document.querySelectorAll("main .card, main .rounded-\\(--radius-card\\)")) {
+        const box = card.getBoundingClientRect();
+        const walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (n.textContent.trim() === "" || n.parentElement.closest(".sr-only")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const b = range.getBoundingClientRect();
+          if (b.width > 0 && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`text "${n.textContent.trim().slice(0, 20)}" pokes out of its card`);
+        }
+        for (const el of card.querySelectorAll("table, th, td, input, button, a, span")) {
+          const b = el.getBoundingClientRect();
+          if (b.width > 0 && !el.closest("pre, textarea") && (b.right > box.right + 1 || b.left < box.left - 1)) out.push(`<${el.tagName.toLowerCase()}> "${el.textContent.trim().slice(0, 20)}" pokes out of its card`);
+        }
+      }
+      // The page no longer than its content: nothing of main lies below the last of what it holds, bar the padding.
+      let bottom = 0;
+      for (const el of document.querySelectorAll("main *")) bottom = Math.max(bottom, el.getBoundingClientRect().bottom + window.scrollY);
+      if (doc.scrollHeight > window.innerHeight && doc.scrollHeight > bottom + 40) out.push(`the page is longer than its content (${doc.scrollHeight} > ${Math.round(bottom)} + 40)`);
+      return [...new Set(out)].slice(0, 5);
+    });
+  const pages = ["/types", `/types/${LONG}`, "/types/many-phases", "/types/spaced-summary", "/types/new"];
+  for (const width of process.env.TYPES_QUICK ? [] : [700, 820, 900, 1024, 1280, 1440]) {
+    for (const collapsed of [false, true]) {
+      for (const path of pages) {
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(base + path);
+        await page.locator("h1").waitFor().catch((e) => { throw new Error(`${path} at ${width}: ${e.message.split("\n")[0]}`); });
+        await page.waitForTimeout(150);
+        if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+        if (path.includes("many-phases")) await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+        await page.waitForTimeout(150);
+        for (const m of await check()) problems.push(`${tag} ${path} ${width}${collapsed ? " collapsed" : ""}: ${m}`);
+        if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+      }
+    }
+  }
+  // The pinned bar with a long name and a long refusal, each action twice, the page standing where it was.
+  const longRefusal = "The type could not be saved because " + "a very long reason that goes on and on, ".repeat(12) + "end.";
+  for (const height of [900, 600, 400]) {
+    await page.setViewportSize({ width: WIDTH, height });
+    await page.goto(base + `/types/${LONG}`);
+    await page.locator("h1").waitFor();
+    await page.route((u) => u.pathname === `/api/types/${LONG}` && true, (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: longRefusal } })));
+    await page.evaluate(() => window.scrollTo(0, 40));
+    for (let i = 0; i < 2; i++) {
+      const before = await page.evaluate(() => window.scrollY);
+      await pointer(page.getByRole("button", { name: "Save" }));
+      await page.getByRole("alert").waitFor();
+      await page.waitForTimeout(300);
+      const after = await page.evaluate(() => window.scrollY);
+      if (before !== after) problems.push(`${tag} ${height} high: the page jumped from ${before} to ${after} when a save was refused`);
+    }
+    const share = await page.evaluate(() => Math.round((document.querySelector("form > div").getBoundingClientRect().height / window.innerHeight) * 100));
+    console.log(`Types (${scheme}): the pinned bar with a long name and a 500 character refusal takes ${share}% of a window ${height} high.`);
+    if (share > 60) problems.push(`${tag} ${height} high: the pinned bar takes ${share}% of the window`);
+    for (let i = 0; i < 2; i++) {
+      const before = await page.evaluate(() => window.scrollY);
+      await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+      await page.getByRole("group", { name: `Confirm removing ${LONG}` }).waitFor();
+      const mid = await page.evaluate(() => window.scrollY);
+      await pointer(page.getByRole("button", { name: "Cancel" }));
+      await page.waitForTimeout(200);
+      const after = await page.evaluate(() => window.scrollY);
+      if (before !== mid || before !== after) problems.push(`${tag} ${height} high: the page moved (${before}, ${mid}, ${after}) when Remove asked and was cancelled`);
+    }
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  // The keyboard walked down and back up the whole page at 900, 600 and 400 high: no control stops under the bar, no ring is cut by a scrolling box or the window.
+  for (const height of [900, 600, 400]) {
+    for (const key of ["Tab", "Shift+Tab"]) {
+      await page.setViewportSize({ width: WIDTH, height });
+      await page.goto(base + "/types/many-phases");
+      await page.locator("h1").waitFor();
+      await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+      if (key === "Tab") await page.getByRole("link", { name: "Types", exact: true }).last().focus();
+      else await page.getByRole("region", { name: "Instructions its agent gets" }).focus();
+      for (let steps = 0; steps < 160; steps++) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+        const r = await page.evaluate((key) => {
+          const el = document.activeElement;
+          if (el === document.body) return { body: true };
+          const bar = document.querySelector("form > div.sticky").getBoundingClientRect();
+          const b = el.getBoundingClientRect();
+          const s = getComputedStyle(el);
+          const grow = (parseFloat(s.outlineWidth) || 0) + (parseFloat(s.outlineOffset) || 0);
+          const ring = { top: b.top - grow, bottom: b.bottom + grow, left: b.left - grow, right: b.right + grow };
+          // A box taller than the room under the bar cannot show a ring on both its sides: its own height is not a cut.
+          const tall = ring.bottom - ring.top > window.innerHeight - bar.bottom;
+          let clipped = (!tall && !el.matches("textarea") && ring.bottom > window.innerHeight + 0.5) || ring.left < -0.5 || ring.right > window.innerWidth + 0.5;
+          for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement; a = a.parentElement) {
+            const o = getComputedStyle(a);
+            if (o.overflowX !== "visible" || o.overflowY !== "visible") {
+              const r = a.getBoundingClientRect();
+              if (ring.left < r.left - 0.5 || ring.right > r.right + 0.5 || (!tall && (ring.top < r.top - 0.5 || ring.bottom > r.bottom + 0.5))) clipped = true;
+            }
+          }
+          const inBar = document.querySelector("form > div.sticky").contains(el);
+          return { name: el.getAttribute("aria-label") ?? el.textContent.trim().slice(0, 20), under: !inBar && b.top < bar.bottom - 0.5, clipped, last: key === "Tab" ? el.matches("pre") : el.matches("nav a") };
+        }, key);
+        if (r.body) break;
+        if (r.under) problems.push(`${tag} ${height} high: ${key} reached "${r.name}" under the pinned bar`);
+        if (r.clipped) problems.push(`${tag} ${height} high: the focus ring of "${r.name}" (${key}) is cut`);
+        if (r.last) break;
+      }
+    }
+  }
+  // Cancel in Remove's confirmation, by a click, Enter and Space, with unsaved text in a field: nothing is sent, the focus goes back to Remove.
+  {
+    await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+    const sent = [];
+    const onRequest = (rq) => rq.method() !== "GET" && rq.url().includes("/api/types") && sent.push(`${rq.method()} ${new URL(rq.url()).pathname}`);
+    page.on("request", onRequest);
+    await page.goto(base + "/types/own-2");
+    await page.locator("h1").waitFor();
+    await page.getByLabel(/^Summary/).fill("Unsaved draft");
+    for (const how of ["click", "Enter", "Space"]) {
+      await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+      await page.waitForTimeout(250);
+      if (how === "click") await pointer(page.getByRole("button", { name: "Cancel" }));
+      else await page.keyboard.press(how === "Enter" ? "Enter" : " ");
+      await page.waitForTimeout(400);
+      const where = await active(page);
+      console.log(`Types (${scheme}): Cancel by ${how}: ${sent.length} request(s) sent, the focus is on ${where}.`);
+      if (sent.length > 0) problems.push(`${tag}: Cancel by ${how} sent ${sent.join(", ")}`);
+      if (where !== "Remove") problems.push(`${tag}: after Cancel by ${how} the focus is on ${where}, not Remove`);
+    }
+    // Yes, remove refused (the buttons swap back): only the removal is sent.
+    await page.route((u) => u.pathname === "/api/types/own-2", (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 409, json: { error: "Open tasks have it." } }) : route.fallback()));
+    await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+    await page.getByRole("button", { name: "Yes, remove" }).click();
+    await page.getByRole("alert").waitFor();
+    await page.waitForTimeout(300);
+    if (sent.length !== 1 || !sent[0].startsWith("DELETE")) problems.push(`${tag}: a refused removal sent ${sent.join(", ")}`);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    page.off("request", onRequest);
+  }
+  // A confirmation is never answered by the click that opened it: a double click, and two clicks 150 and 400 ms apart, on Remove at three widths,
+  // send no DELETE and leave the type stored; Enter and Space pressed twice land on Cancel; a double click on Cancel reopens the confirmation.
+  {
+    const deletes = [];
+    const onRequest = (rq) => rq.method() === "DELETE" && deletes.push(rq.url());
+    page.on("request", onRequest);
+    let n = 3;
+    for (const width of [1440, 1024, 700]) {
+      for (const how of ["double click", "clicks 150 ms apart", "clicks 400 ms apart"]) {
+        const name = `own-${n}`;
+        n = n === 8 ? 3 : n + 1;
+        await page.setViewportSize({ width, height: HEIGHT });
+        await page.goto(base + `/types/${name}`);
+        await page.locator("h1").waitFor();
+        const b = await page.getByRole("button", { name: "Remove", exact: true }).boundingBox();
+        const x = b.x + b.width / 2, y = b.y + b.height / 2;
+        if (how === "double click") await page.mouse.dblclick(x, y);
+        else {
+          await page.mouse.click(x, y);
+          await page.waitForTimeout(how === "clicks 150 ms apart" ? 150 : 400);
+          await page.mouse.click(x, y);
+        }
+        await page.waitForTimeout(1000);
+        const stored = (await page.request.get(base + `/api/types/${name}`, { headers })).ok();
+        console.log(`Types (${scheme}): ${how} on Remove at ${width} wide: ${deletes.length} DELETE sent, ${name} ${stored ? "still stored" : "REMOVED"}, the focus is on ${await active(page)}.`);
+        if (deletes.length > 0 || !stored) problems.push(`${tag} ${width}: ${how} on Remove removed ${name} (${deletes.length} DELETE)`);
+      }
+    }
+    await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+    for (const key of ["Enter", " "]) {
+      await page.goto(base + "/types/own-3");
+      await page.locator("h1").waitFor();
+      await page.getByRole("button", { name: "Remove", exact: true }).focus();
+      await page.keyboard.press(key);
+      await page.waitForTimeout(150);
+      await page.keyboard.press(key);
+      await page.waitForTimeout(900);
+      console.log(`Types (${scheme}): ${key === " " ? "Space" : key} twice on Remove: ${deletes.length} DELETE sent, the focus is on ${await active(page)}.`);
+      if (deletes.length > 0) problems.push(`${tag}: ${key} twice on Remove sent a DELETE`);
+    }
+    await page.goto(base + "/types/own-3");
+    await page.locator("h1").waitFor();
+    await pointer(page.getByRole("button", { name: "Remove", exact: true }));
+    await page.waitForTimeout(900);
+    const c = await page.getByRole("button", { name: "Cancel" }).boundingBox();
+    await page.mouse.dblclick(c.x + c.width / 2, c.y + c.height / 2);
+    await page.waitForTimeout(400);
+    console.log(`Types (${scheme}): a double click on Cancel: the confirmation is ${(await page.getByRole("group", { name: "Confirm removing own-3" }).count()) === 1 ? "open again" : "closed"}, ${deletes.length} DELETE sent.`);
+    page.off("request", onRequest);
+  }
+  // Doc title keeps room: at every width, with a title at the core's limit typed in, its field is at least 150 px wide.
+  for (const width of [1440, 1280, 1024, 900, 880, 820, 700]) {
+    for (const collapsed of [false, true]) {
+      await page.setViewportSize({ width, height: HEIGHT });
+      await page.goto(base + "/types/reviewer");
+      await page.locator("h1").waitFor();
+      if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
+      await page.getByLabel("Doc title").fill("d".repeat(200));
+      const w = await page.getByLabel("Doc title").evaluate((el) => Math.round(el.getBoundingClientRect().width));
+      if (width === 1440 || width === 820 || width === 700) console.log(`Types (${scheme}): the Doc title field is ${w} px wide at ${width}${collapsed ? " collapsed" : ""}.`);
+      if (w < 150) problems.push(`${tag} ${width}${collapsed ? " collapsed" : ""}: the Doc title field is ${w} px wide`);
+      if (collapsed) await page.getByRole("button", { name: "Expand the sidebar" }).click();
+    }
+  }
+  // A refusal after the wheel and Enter in a field: the focus returns, the window stays.
+  {
+    await page.setViewportSize({ width: WIDTH, height: 600 });
+    await page.goto(base + "/types/many-phases");
+    await page.locator("h1").waitFor();
+    await page.route((u) => u.pathname === "/api/types/many-phases", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: "Not today." } })));
+    await page.getByLabel(/^Summary/).fill("Typed");
+    await page.mouse.move(700, 400);
+    await page.mouse.wheel(0, 900);
+    await page.waitForTimeout(400);
+    await page.getByLabel(/^Summary/).focus({ timeout: 2000 }).catch(() => {});
+    await page.evaluate(() => window.scrollTo(0, 900));
+    const before = await page.evaluate(() => window.scrollY);
+    await page.keyboard.press("Enter");
+    await page.getByRole("alert").waitFor();
+    await page.waitForTimeout(400);
+    const after = await page.evaluate(() => window.scrollY);
+    console.log(`Types (${scheme}): a refused save by Enter after scrolling: scrollY ${before} -> ${after}, the focus is on ${await active(page)}.`);
+    if (before !== after) problems.push(`${tag}: a refused save by Enter moved the window from ${before} to ${after}`);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
+  // Where the focus stands after each close, refusal, save and removal.
+  await page.setViewportSize({ width: WIDTH, height: HEIGHT });
+  const report = async (what) => {
+    await page.waitForTimeout(250);
+    console.log(`Types (${scheme}): ${what}, the focus is on ${await active(page)}.`);
+  };
+  await page.goto(base + "/types/own-1");
+  await page.locator("h1").waitFor();
+  const remove = page.getByRole("button", { name: "Remove", exact: true });
+  await remove.focus();
+  await page.keyboard.press("Enter");
+  await report("after Enter on Remove");
+  if ((await active(page)) !== "Cancel") problems.push(`${tag}: Enter on Remove did not put the focus on Cancel`);
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await report("after Tab leaves the confirmation");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Space");
+  await report("after Space on Cancel");
+  await page.keyboard.press("Enter");
+  await report("after Enter on Remove (again)");
+  await page.keyboard.press("Space");
+  await report("after Space on Cancel (again)");
+  // Holding Enter on Remove: its repeats do not open then cancel the confirmation.
+  await remove.focus();
+  await page.keyboard.down("Enter");
+  for (let i = 0; i < 5; i++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  const held = (await page.getByRole("group", { name: "Confirm removing own-1" }).count()) === 1;
+  await report("after Enter held on Remove");
+  if (!held) problems.push(`${tag}: a held Enter on Remove closed its confirmation`);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await report("after a click on Cancel");
+  // A refused save, by Enter in a field and by Save; a save that goes through; the instructions' summary.
+  await page.route((u) => u.pathname === "/api/types/own-1", (route) => (route.request().method() === "GET" ? route.fallback() : route.fulfill({ status: 400, json: { error: "Not today." } })));
+  await page.getByLabel(/^Summary/).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("alert").waitFor();
+  await report("after a refused save by Enter in Summary");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForTimeout(300);
+  await report("after a refused save by Save");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.getByLabel(/^Summary/).fill("Changed");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.waitForTimeout(500);
+  await report("after a save that went through");
+  await page.getByRole("heading", { name: "Instructions its agent gets" }).locator("..").focus();
+  await page.keyboard.press("Enter");
+  await report("after Enter on the instructions' summary");
+  await remove.click();
+  await page.getByRole("button", { name: "Yes, remove" }).click();
+  await page.waitForURL(/\/types$/);
+  await report("after a removal that went through");
+  for (const [name] of stress) await page.request.delete(base + `/api/types/${name}`, { headers, data: {} });
+}
+
+/** One scheme's run, in a process of its own: its home, its daemon, its sample data, its browser; its results go to the parent. */
+async function main(only) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
+  // The parent removes the home and stops its daemon if this process ends without doing it.
+  process.send({ home });
   const work = join(home, "work");
   mkdirSync(work);
   const git = (...args) => spawnSync("git", args, { cwd: work, encoding: "utf8" });
@@ -906,11 +1286,30 @@ async function main() {
   };
   const daemon = spawn(process.execPath, [CLI, "daemon", "--skip-checks"], { cwd: work, env, stdio: "ignore" });
   let browser;
+  let cleaned;
+  const cleanup = () =>
+    (cleaned ??= (async () => {
+      await browser?.close().catch(() => {});
+      daemon.kill("SIGTERM");
+      await until("the daemon to stop", () => daemon.exitCode !== null || daemon.signalCode !== null, 20_000).catch(() => daemon.kill("SIGKILL"));
+      rmSync(home, { recursive: true, force: true });
+    })());
+  // Ctrl-C, a kill, or the parent gone: the daemon stopped and the home removed before this process ends.
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => cleanup().finally(() => process.exit(130)));
+  process.once("disconnect", () => cleanup().finally(() => process.exit(1)));
   try {
     await until("the daemon", () => existsSync(join(home, "daemon.json")));
     const { pageUrl } = JSON.parse(readFileSync(join(home, "daemon.json"), "utf8"));
     const base = new URL(pageUrl).origin;
-    const api = async (path) => (await fetch(base + path, { headers: { [PAGE_KEY_HEADER]: KEY } })).json();
+    // A GET, tried again when the daemon closed the kept-alive connection as it was reused (its idle time runs out during a slow CLI call).
+    const api = async (path, tries = 3) => {
+      try {
+        return await (await fetch(base + path, { headers: { [PAGE_KEY_HEADER]: KEY } })).json();
+      } catch (err) {
+        if (tries <= 1) throw err;
+        return api(path, tries - 1);
+      }
+    };
     const state = async (id) => (await api(`/api/tasks/${id}`)).state;
 
     const create = (description, ...flags) => Number(/(\d+)/.exec(cli("task", "create", "--backlog", ...(flags.includes("--project") ? [] : ["--project", "attn"]), ...flags, description))[1]);
@@ -931,6 +1330,21 @@ async function main() {
     const phaseFile = join(home, "phase.txt");
     writeFileSync(phaseFile, "Read the diff of the pull request the task names.\n");
     cli("type", "add", "reviewer", "--phase", "Read the change", phaseFile, "--hands-back", "doc", "--doc-title", "Review", "--summary", "Reviews a pull request", "--icon", "\u{1F50E}");
+    // Types: one with three phases, one with a long name, a long summary and long phases handing back a doc, and a task of the first (its removal is refused).
+    const [p1, p2, p3, op] = ["p1", "p2", "p3", "op"].map((n) => join(home, `${n}.txt`));
+    writeFileSync(p1, "List every table the migration touches and what reads each.\nSay which reads break while it runs.\n");
+    writeFileSync(p2, "Write the migration as one step of the store's schema, reversible.\n");
+    writeFileSync(p3, "Run it on a copy of the developer's store and compare the counts before and after.\n");
+    writeFileSync(op, "You change the store's schema. Nothing is lost: every row before is a row after.\n");
+    cli("type", "add", "migrator", "--phase", "Map what it touches", p1, "--phase", "Write the step", p2, "--phase", "Prove it on a copy", p3,
+      "--hands-back", "pull-request", "--summary", "Changes the store's schema, one reversible step", "--icon", "\u{1F9EC}", "--instructions", op);
+    const lp1 = join(home, "lp1.txt"), lp2 = join(home, "lp2.txt");
+    writeFileSync(lp1, "Read the lockfile's diff and list every package whose major version changes, with the changelog's breaking changes for each.\n\nFor each one, find every place in the repository that imports it, and say whether the breaking change reaches that place. Do not stop at the first: a package imported in twenty files is checked in twenty files.\n\n- A package used only in tests counts.\n- A package used only by the build counts, and its build is run.\n");
+    writeFileSync(lp2, "Write the doc: one section per package, the places it reaches, and what to change in each.\n");
+    cli("type", "add", "dependency-upgrade-reviewer", "--phase", "Find what each upgrade breaks, package by package, wherever it is imported", lp1,
+      "--phase", "Write it down", lp2, "--hands-back", "doc", "--doc-title", "Upgrade review",
+      "--summary", "Reviews a pull request that upgrades dependencies, one package at a time, and says what each upgrade breaks and where", "--icon", "\u{1F4E6}");
+    create("Add the column for the task's repository.", "--type", "migrator", "--title", "Repository column");
     // The runs, in RUNS' order.
     const plan = create(LONG, "--type", "builder", "--title", "Theme: light and dark, the header and the shared marks", "--priority", "high");
     await run(plan, (s) => s === "attention");
@@ -995,32 +1409,31 @@ async function main() {
     // A screen's action runs after it loads, before its picture, and may give back what undoes it.
     const collapse = async (page) => {
       await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-      await page.waitForTimeout(200);
+      await frames(page);
       return (after) => after.getByRole("button", { name: "Expand the sidebar" }).click();
     };
     // The Docs screens' actions: a control pointed at, the keyboard's ring on a control (reached by Shift+Tab then Tab, so that it shows
     // as the keyboard draws it), and the window at another width for the picture, put back after it.
     const hover = (selector) => async (page) => {
       await page.locator(selector).first().hover();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const tabTo = (locate) => async (page) => {
       await locate(page).focus();
       await page.keyboard.press("Shift+Tab");
       await page.keyboard.press("Tab");
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const width = (w) => async (page) => {
       await page.setViewportSize({ width: w, height: HEIGHT });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       return (after) => after.setViewportSize({ width: WIDTH, height: HEIGHT });
     };
     const narrow = width(960);
     const pressDelete = async (page) => {
       await page.locator("article header").getByRole("button", { name: "Delete", exact: true }).click();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     // Pictures only: every mark a card can carry, the sample data lacking most (a hold, a lead and its slices, a task with its lead,
     // full permissions, approvals in the merge queue, a dependency on a dropped task, a triage task seen again, a folder, models),
@@ -1057,8 +1470,7 @@ async function main() {
         await route.fulfill({ response, json: tasks });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       // The answers are put back for the next screens.
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
@@ -1071,8 +1483,7 @@ async function main() {
         await route.fulfill({ response, json: task });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     // The Task page with a fuller conversation (pictures only, put into the API's answer in the browser): two notes, an answered
@@ -1103,11 +1514,10 @@ async function main() {
         await route.fulfill({ response, json: t });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       if (scroll) {
         await page.evaluate((y) => window.scrollTo(0, y), scroll);
-        await page.waitForTimeout(300);
+        await frames(page);
       }
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
@@ -1120,8 +1530,7 @@ async function main() {
         await route.fulfill({ response, json: t });
       });
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     // A lead waiting for its slices with every mark, two dependencies (one on a dropped task), a doc, a PDF attached, and five slices.
@@ -1188,24 +1597,24 @@ async function main() {
     // Projects. The menu of a project's row, by its ⋯.
     const menuOf = (name) => async (page) => {
       await page.getByRole("button", { name: `Menu of ${name}` }).click();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const lastMenu = (table) => async (page) => {
       await page.getByRole("table", { name: table }).locator("button[aria-label^='Menu of']").last().click();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const archiveRefused = async (page) => {
       await menuOf("docs-site")(page);
       await page.getByRole("button", { name: "Archive…" }).click();
       await page.getByRole("button", { name: "Yes, archive" }).click();
       await page.getByText("has 1 open task").first().waitFor();
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const refusalKept = async (page) => {
       await archiveRefused(page);
       await page.getByRole("button", { name: "Cancel" }).click();
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     const newProject = (typed) => async (page) => {
       await page.getByRole("button", { name: "New project" }).click();
@@ -1214,7 +1623,7 @@ async function main() {
         await page.getByRole("button", { name: "Add project" }).click();
         await page.getByRole("alert").waitFor();
       }
-      await page.waitForTimeout(200);
+      await frames(page);
     };
     // Settings at the user's level and two projects', one of each kind, lists with entries, for the Settings screens.
     for (const a of [
@@ -1229,7 +1638,7 @@ async function main() {
       if (at !== undefined) await row.scrollIntoViewIfNeeded();
       await row.getByRole("button", { name: /^(Change|Add)$/ }).click();
       await act?.(row, page);
-      await page.waitForTimeout(250);
+      await settle(page);
     };
     const settingScreens = [
       ["settings", "/settings"],
@@ -1253,11 +1662,11 @@ async function main() {
       // Taken the size of the window: the bar stays pinned at the top of what is seen, the rows passing under it.
       ["settings-scrolled", "/settings", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 700));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window"],
       ["settings-1680-scrolled", "/settings", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 700));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window", 1680],
       ["settings-focus", "/settings", async (page) => {
         await page.getByRole("group", { name: "Level" }).getByRole("button", { name: "Project" }).evaluate((el) => el.focus({ focusVisible: true }));
@@ -1265,16 +1674,16 @@ async function main() {
       // The rows of "This browser", brought into view, at the widths where a panel is under 48 rem.
       ...[700, 820, 1024].map((width) => [`settings-browser-${width}`, "/settings", async (page) => {
         await page.getByRole("list", { name: "This browser" }).evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().top - 260));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window", width]),
       // An editor opened on the last row the window shows, 600 high: the page moves only as far as the editor needs to be whole in view.
       ["settings-editor-bottom-600", "/settings", async (page) => {
         await page.setViewportSize({ width: WIDTH, height: 600 });
         const row = page.locator('[data-setting="notify.events"]');
         await row.evaluate((el) => window.scrollTo(0, window.scrollY + el.getBoundingClientRect().bottom - window.innerHeight));
-        await page.waitForTimeout(200);
+        await frames(page);
         await row.getByRole("button", { name: "Change" }).click();
-        await page.waitForTimeout(400);
+        await settle(page);
       }, "window"],
       ["settings-1024", "/settings", undefined, undefined, 1024],
       ["settings-820", "/settings", undefined, undefined, 820],
@@ -1289,7 +1698,7 @@ async function main() {
       ["projects-archive", "/projects", async (page) => {
         await menuOf("docs-site")(page);
         await page.getByRole("button", { name: "Archive…" }).click();
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       ["projects-archive-refused", "/projects", archiveRefused, "window"],
       ["projects-refusal-kept", "/projects", refusalKept],
@@ -1299,7 +1708,7 @@ async function main() {
       ["projects-rename", "/projects", async (page) => {
         await menuOf("website")(page);
         await page.getByRole("button", { name: "Rename…" }).click();
-        await page.waitForTimeout(200);
+        await frames(page);
       }],
       ["projects-focus", "/projects", async (page) => {
         await page.getByRole("button", { name: "Menu of attn" }).focus({ focusVisible: true }).catch(() => {});
@@ -1321,6 +1730,78 @@ async function main() {
       ["status-700", "/status", statusData("limit"), undefined, 700],
       ["status-700-real", "/status", statusData("limit", { real: true }), undefined, 700],
       ["status-1440-real", "/status", statusData("near", { real: true })],
+    ];
+    // Types: the list, a type's page with its instructions opened, a long name and phase, a doc type, the form refused, in use, asked to remove, missing.
+    const openInstructions = async (page) => {
+      await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+      await page.waitForTimeout(200);
+    };
+    const refusedAdd = async (page) => {
+      await page.getByLabel(/^Name/).fill("builder");
+      await page.getByRole("button", { name: "Add the type" }).click();
+      await page.getByRole("alert").waitFor();
+    };
+    const scrolledRefused = (width) => async (page) => {
+      await page.getByLabel(/^Summary/).fill("");
+      await page.getByRole("button", { name: "Save" }).click();
+      await page.getByRole("alert").waitFor();
+      await page.evaluate(() => window.scrollTo(0, 900));
+      await page.waitForTimeout(300);
+    };
+    const typeScreens = [
+      ["types", "/types"],
+      ["types-empty", "/types", async (page) => {
+        await page.route((u) => u.pathname === "/api/types", async (route) => {
+          const r = await route.fetch();
+          await route.fulfill({ response: r, json: (await r.json()).filter((t) => t.custom !== true) });
+        });
+        await page.reload();
+        await page.getByRole("table", { name: "Your own types" }).waitFor();
+        await page.waitForTimeout(300);
+        return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+      }],
+      ["type", "/types/migrator", openInstructions, "tall"],
+      ["type-long", "/types/dependency-upgrade-reviewer"],
+      ["type-doc", "/types/reviewer"],
+      ["type-new", "/types/new"],
+      ["type-refused", "/types/new", refusedAdd, "window"],
+      ["type-scrolled-refused", "/types/migrator", scrolledRefused(), "window"],
+      ["type-1680-scrolled-refused", "/types/migrator", scrolledRefused(), "window", 1680],
+      ["type-inuse", "/types/migrator", async (page) => {
+        await page.getByRole("button", { name: "Remove", exact: true }).click();
+        await page.getByRole("button", { name: "Yes, remove" }).click();
+        await page.getByRole("alert").waitFor();
+        console.log(`Types: after a refused removal, the focus is on ${await active(page)}.`);
+      }, "window"],
+      ["type-remove", "/types/reviewer", async (page) => {
+        await page.getByRole("button", { name: "Remove", exact: true }).click();
+        await page.waitForTimeout(200);
+        console.log(`Types: with Remove asked, the focus is on ${await active(page)}.`);
+      }, "window"],
+      ["type-missing", "/types/no-such-type"],
+      ["type-focus", "/types/reviewer", async (page) => {
+        await page.getByRole("radio", { name: "A doc" }).evaluate((el) => el.focus({ focusVisible: true }));
+      }, "window"],
+      ["type-tab", "/types/migrator", async (page) => {
+        await page.getByRole("button", { name: "Add a phase" }).click();
+        await page.getByRole("heading", { name: "Instructions its agent gets" }).click();
+        const seen = [];
+        await page.getByRole("button", { name: "Add a phase" }).focus();
+        for (let i = 0; i < 3; i++) {
+          await page.keyboard.press("Tab");
+          seen.push(await page.evaluate(() => {
+            const el = document.activeElement;
+            return `${el.tagName}${el.getAttribute("role") ? `[${el.getAttribute("aria-label")}]` : ""}`;
+          }));
+        }
+        console.log(`Types: the Tab order after Add a phase: ${seen.join(" | ")}.`);
+      }, "window"],
+      ["types-1024", "/types", undefined, undefined, 1024],
+      ["type-1024", "/types/migrator", undefined, undefined, 1024],
+      ["type-820", "/types/migrator", undefined, undefined, 820],
+      ["type-700", "/types/reviewer", undefined, undefined, 700],
+      ["type-new-700", "/types/new", undefined, undefined, 700],
+      ["types-700", "/types", undefined, undefined, 700],
     ];
     // The open ask of a task changed in the browser (its decisions, its kind, its text), then `act`, for the message box's states.
     const asked = (id, fields, act) => async (page) => {
@@ -1369,8 +1850,7 @@ async function main() {
       });
       if (url === undefined) await page.reload();
       else await page.goto(url);
-      await page.waitForLoadState("networkidle").catch(() => {});
-      await page.waitForTimeout(400);
+      await settle(page);
       const undo = await extra?.(page);
       return async (after) => {
         await undo?.(after);
@@ -1380,7 +1860,7 @@ async function main() {
     const emptyAsks = async (page) => {
       await page.route((u) => u.pathname === "/api/asks", (route) => route.fulfill({ json: [] }));
       await page.reload();
-      await page.waitForLoadState("networkidle").catch(() => {});
+      await settle(page);
       return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
     };
     const LONG_DECISIONS = Array.from({ length: 6 }, (_, i) => ({
@@ -1457,7 +1937,7 @@ async function main() {
       await page.keyboard.press("Tab");
       const window0 = await page.evaluate(() => window.scrollY);
       for (let i = 0; i < count; i++) {
-        await page.waitForTimeout(60);
+        await frames(page);
         const seen = await page.evaluate(() => {
           const el = document.activeElement;
           const row = document.querySelector("[data-field=docs-row]");
@@ -1502,7 +1982,7 @@ async function main() {
       const out = [];
       for (const width of [1024, 700, 1440]) {
         await page.setViewportSize({ width, height: HEIGHT });
-        await page.waitForTimeout(250);
+        await frames(page);
         const inside = await page.evaluate(() => {
           const row = document.querySelector("[data-field=docs-row]");
           const p = row.querySelector("[aria-pressed=true]").getBoundingClientRect();
@@ -1515,9 +1995,9 @@ async function main() {
       const box = await page.locator("[data-field=docs-row]").boundingBox();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       for (let i = 0; i < 8; i++) await page.mouse.wheel(-400, 0);
-      await page.waitForTimeout(300);
+      await scrolled(page);
       await page.setViewportSize({ width: 1400, height: HEIGHT });
-      await page.waitForTimeout(250);
+      await frames(page);
       if ((await page.locator("[data-field=docs-row]").evaluate((r) => r.scrollLeft)) > 1) out.push("a row scrolled by hand was moved by a resize");
       docReport.push(`resize with the oldest read, ${scheme}: ${out.length ? `PROBLEMS: ${out.join("; ")}` : "the segment read stays inside the row; a row scrolled by hand stays"}`);
       docProblems += out.length;
@@ -1536,7 +2016,7 @@ async function main() {
     const viewPlan = async (p) => {
       await readPlan(p);
       await p.getByRole("link", { name: "Open in the viewer" }).click();
-      await p.waitForTimeout(300);
+      await settle(p);
     };
     // Projects named as the developer names theirs: 14 characters with three- and four-digit ids, High and Highest, 13 characters,
     // and 33 characters. Each entry of the queue takes one in turn (its id and label with it).
@@ -1628,7 +2108,7 @@ async function main() {
     // A window of another size for one picture, given back after it.
     const sized = (width, height, act) => async (page, url) => {
       await page.setViewportSize({ width, height });
-      await page.waitForTimeout(300);
+      await frames(page);
       const undo = await act?.(page, url);
       return async (after) => {
         await undo?.(after);
@@ -1642,12 +2122,12 @@ async function main() {
       // Taken the size of the window, not the whole page: the bar is pinned at the top of what is seen.
       ["board-scrolled", "/", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 650));
-        await page.waitForTimeout(300);
+        await frames(page);
       }, "window"],
-      // "Show closed" ticked by a click: the Board scrolls to Closed (a moment for the smooth scroll). Ticked off again after.
+      // "Show closed" ticked by a click: the Board scrolls to Closed (its smooth scroll waited for to its end). Ticked off again after.
       ["board-closed-jump", "/", async (page) => {
         await page.getByRole("checkbox", { name: "Show closed" }).click();
-        await page.waitForTimeout(1500);
+        await scrolled(page);
         return async (after) => {
           await after.evaluate(() => window.scrollTo(0, 0));
           await after.getByRole("checkbox", { name: "Show closed" }).click();
@@ -1664,7 +2144,7 @@ async function main() {
         await page.getByRole("button", { name: "Menu of attn#9" }).focus();
         // Shift+Tab out of In flight reaches the cards of Needs you, hidden under the bar before it was cleared by scroll-padding.
         for (let i = 0; i < 16; i++) await page.keyboard.press("Shift+Tab");
-        await page.waitForTimeout(300);
+        await frames(page);
         const box = await page.evaluate(() => {
           const r = document.activeElement.getBoundingClientRect();
           return { top: r.top, bar: document.querySelector("[data-board-bar]").getBoundingClientRect().bottom };
@@ -1676,7 +2156,7 @@ async function main() {
         await page.evaluate(() => window.scrollTo(0, 650));
         await page.getByRole("button", { name: "Menu of attn#11" }).click();
         await page.getByText("Actions for attn#11").waitFor();
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       // Attention, the two-pane inbox: the plan picked, its decision recommended (Accept all recommended the primary).
       ["attention", "/attention", asksMarks()],
@@ -1713,7 +2193,7 @@ async function main() {
         let held;
         await p.route((u) => u.pathname === `/api/tasks/${HANDBACK_ID}/messages`, (route) => void (held = route));
         await box(p).getByRole("button", { name: "Approve" }).click();
-        await p.waitForTimeout(300);
+        await frames(p);
         return async () => {
           await held?.abort().catch(() => {});
         };
@@ -1735,7 +2215,7 @@ async function main() {
       ["attention-1024-600-long-end", `/attention?ask=${DECIDE_ID}-1`, sized(1024, 600, asksMarks(async (p) => {
         await p.mouse.move(500, 60);
         for (let i = 0; i < 30; i++) await p.mouse.wheel(0, 400);
-        await p.waitForTimeout(400);
+        await scrolled(p);
       }, longDecisions)), "window"],
       // The list with the developer's kind of project names, at 1024 (18 rem) and 1280 (23 rem).
       ["attention-long-names-1024", "/attention", sized(1024, HEIGHT, asksMarks(undefined, longNames)), "window"],
@@ -1782,7 +2262,7 @@ async function main() {
         await p.keyboard.press("Shift+Tab");
         await p.keyboard.press("Tab");
         for (let i = 0; i < tabs; i++) await p.keyboard.press("Tab");
-        await p.waitForTimeout(200);
+        await frames(p);
       }, manyDocs)), "window"]),
       ["attention-doc-long", `/attention?ask=${plan}-1`, asksMarks(readPlan, longDoc)],
       ["attention-doc-gone", `/attention?ask=${plan}-1&read=999999`, asksMarks()],
@@ -1791,13 +2271,13 @@ async function main() {
       ["attention-viewer-600", `/attention?ask=${plan}-1`, sized(WIDTH, 600, asksMarks(viewPlan, longDoc)), "window"],
       ["attention-viewer-400", `/attention?ask=${plan}-1`, sized(WIDTH, 400, asksMarks(viewPlan, longDoc)), "window"],
       ["attention-viewer-delete", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await viewPlan(p); await p.locator("dialog[open]").getByRole("button", { name: "Delete" }).click(); }), "window"],
-      ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await p.waitForTimeout(300); }, "window"],
+      ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await settle(p); }, "window"],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
       ["task-cards", `/tasks/${plan}`, async (page) => {
         const undo = await cards(page);
         // Two older asks opened by a click on Show: the lead's answer, and the urgent one under a recommendation.
         for (let i = 0; i < 2; i++) await page.getByRole("button", { name: /^Show ask / }).first().click();
-        await page.waitForTimeout(200);
+        await frames(page);
         return undo;
       }, "tall"],
       ["task-marks", `/tasks/${plan}`, taskMarks],
@@ -1830,8 +2310,7 @@ async function main() {
         const undo = await enrich(plan)(page);
         await page.setViewportSize({ width: 900, height: HEIGHT });
         await page.reload();
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(300);
+        await settle(page);
         return async (after) => {
           await after.setViewportSize({ width: WIDTH, height: HEIGHT });
           await undo(after);
@@ -1855,7 +2334,7 @@ async function main() {
         const undo = await enrich(plan)(page);
         const button = page.getByRole("button", { name: /^Description/ });
         if ((await button.count()) > 0) await button.click();
-        await page.waitForTimeout(200);
+        await frames(page);
         return undo;
       }],
       // A Backlog task nothing has been said on, with a long description: it opens on Description.
@@ -1905,7 +2384,7 @@ async function main() {
         let held;
         await p.route((u) => u.pathname === `/api/tasks/${question}/messages`, (route) => void (held = route));
         await p.locator("form[data-situation]").getByRole("button", { name: "Approve" }).click();
-        await p.waitForTimeout(300);
+        await frames(p);
         return async (after) => {
           await held?.abort().catch(() => {});
           await undo(after);
@@ -1924,27 +2403,38 @@ async function main() {
       ["docs-empty", "/docs?project=website"],
       ["doc-long", `/docs/${docId}`, undefined, "window"],
       ["doc-long-full", `/docs/${docId}`],
-      ["doc-long-scrolled", `/docs/${docId}`, async (page) => { await page.evaluate(() => window.scrollTo(0, 1200)); await page.waitForTimeout(300); }, "window"],
+      ["doc-long-scrolled", `/docs/${docId}`, async (page) => { await page.evaluate(() => window.scrollTo(0, 1200)); await frames(page); }, "window"],
       ["doc-task", `/docs/${taskDocId}`, undefined, "window"],
       ["doc-missing", "/docs/999", undefined, "window"],
       ["doc-long-title", `/docs/${docNumber(LONG_TITLE)}`, undefined, "window"],
       ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, undefined, "window"],
       ["doc-new", "/docs/new?project=attn", undefined, "window"],
+      // The editor (DC-2): by width (the form is side by side from 40 rem), one view alone, a long text typed, hover and focus.
+      ["doc-edit-1024", `/docs/${docNumber("Theme tokens")}/edit`, width(1024), "window"],
+      ["doc-edit-1100", `/docs/${docNumber("Theme tokens")}/edit`, width(1100), "window"],
+      ["doc-edit-1280", `/docs/${docNumber("Theme tokens")}/edit`, width(1280), "window"],
+      ["doc-edit-write", `/docs/${docNumber("Theme tokens")}/edit`, (page) => page.getByRole("button", { name: "Write", exact: true }).click(), "window"],
+      ["doc-edit-preview", `/docs/${docNumber("Theme tokens")}/edit`, (page) => page.getByRole("button", { name: "Preview", exact: true }).click(), "window"],
+      ["doc-edit-long", `/docs/${docId}/edit`, undefined, "window"],
+      ["doc-edit-hover-segment", `/docs/${docNumber("Theme tokens")}/edit`, hover('.segment[aria-pressed="false"]'), "window"],
+      ["doc-edit-hover-cancel", `/docs/${docNumber("Theme tokens")}/edit`, hover("form a.btn-quiet"), "window"],
+      ["doc-edit-focus-title", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("textbox", { name: "Title" })), "window"],
+      ["doc-edit-focus-segment", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("button", { name: "Write", exact: true })), "window"],
+      ["doc-edit-focus-cancel", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("link", { name: "Cancel" })), "window"],
       ["doc-delete", `/docs/${docNumber("Theme tokens")}`, pressDelete, "window"],
       ["doc-delete-long", `/docs/${docNumber(LONG_TITLE)}`, pressDelete, "window"],
       // The longest titles at a low window, Delete's popover open: the bar scrolls with the text there, the popover where it fits.
       ...[[1024, 400], [700, 400]].flatMap(([w, h]) => [LONG_TITLE, LONG_WORD].map((title, i) => [`doc-delete-${i === 0 ? "long" : "word"}-${w}x${h}`, `/docs/${docNumber(title)}`, async (page) => {
         await page.setViewportSize({ width: w, height: h });
         await page.reload();
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(300);
+        await settle(page);
         await pressDelete(page);
         return (after) => after.setViewportSize({ width: WIDTH, height: HEIGHT });
       }, "window"])),
       // The doc viewer over the task page, its Delete clicked: the confirmation shared with the Docs screen.
       ["viewer-delete", `/tasks/${plan}?doc=${taskDocId}`, async (page) => {
         await page.locator("dialog[data-viewer]").getByRole("button", { name: "Delete", exact: true }).click();
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       ["docs-narrow", "/docs?project=attn", narrow, "window"],
       ["doc-narrow", `/docs/${docId}`, narrow, "window"],
@@ -1967,13 +2457,11 @@ async function main() {
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Tab");
         await page.keyboard.press("Tab");
-        await page.waitForTimeout(200);
+        await frames(page);
       }, "window"],
       ...projectScreens,
       ...statusScreens,
-      ["types", "/types"],
-      ["type", "/types/reviewer"],
-      ["type-new", "/types/new"],
+      ...typeScreens,
       ...settingScreens,
       ["not-found", "/no-such-page"],
       // New task opened by a click, a little typed in it: the dialog, the project preset, the Create button still disabled for lack of a type.
@@ -1982,7 +2470,7 @@ async function main() {
         const dialog = page.locator("dialog[data-new-task]");
         await dialog.getByLabel("Title (optional)").fill("Show the board's load time");
         await dialog.locator("textarea").fill("Measure how long the board takes to draw with 200 tasks, and say where the time goes.");
-        await page.waitForTimeout(400);
+        await frames(page);
         return async (after) => {
           await after.keyboard.press("Escape");
         };
@@ -2003,7 +2491,7 @@ async function main() {
         await page.getByRole("button", { name: "Add dependency" }).click();
         await page.getByRole("combobox", { name: "Depends on" }).pressSequentially("1");
         await page.getByRole("listbox", { name: "Suggested tasks" }).waitFor();
-        await page.waitForTimeout(300);
+        await settle(page);
       }, "window"],
       ["board-project", "/?project=attn"],
       ["board-website", "/?project=website"],
@@ -2039,8 +2527,7 @@ async function main() {
         await page.setViewportSize({ width, height });
         for (const [name, path] of paths) {
           await page.goto(base + path);
-          await page.waitForLoadState("networkidle").catch(() => {});
-          await page.waitForTimeout(200);
+          await settle(page);
           const found = await page.evaluate(() => {
             const out = [];
             const layout = document.querySelector("main > div");
@@ -2070,9 +2557,40 @@ async function main() {
           for (const m of found) docsReport.push(`${width}x${height} ${scheme} ${name}: ${m}`);
         }
       }
+      // The editor with a long text typed in (a doc of 60 lines more), at each width and at three heights: how it lays out, and that Save
+      // and Cancel are reachable (the page scrolls to them, nothing sideways).
+      for (const [width, height] of [[1024, 900], [1100, 900], [1280, 900], [1440, 900], [1440, 600], [1440, 400], [1024, 600], [1024, 400], [1280, 400]]) {
+        await page.setViewportSize({ width, height });
+        await page.goto(`${base}/docs/${docId}/edit`);
+        await page.waitForLoadState("networkidle").catch(() => {});
+        const box = page.getByRole("textbox", { name: "Text (Markdown)" });
+        await box.focus();
+        await page.keyboard.press("Control+End");
+        await page.keyboard.insertText(`\n\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the text typed, with **bold** words.`).join("\n\n")}`);
+        await page.waitForTimeout(200);
+        const found = [];
+        const laid = await page.evaluate(() => {
+          const rect = (el) => el.getBoundingClientRect();
+          const text = document.querySelector("textarea");
+          const preview = document.querySelector("[data-preview]");
+          const doc = document.documentElement;
+          return { text: rect(text), preview: rect(preview), sideways: doc.scrollWidth > doc.clientWidth, tall: doc.scrollHeight, caret: text.selectionStart === text.value.length };
+        });
+        const side = Math.abs(laid.text.top - laid.preview.top) < 2;
+        if (laid.sideways) found.push("page scrolls sideways");
+        for (const name of ["Save", "Cancel"]) {
+          const control = name === "Save" ? page.getByRole("button", { name }) : page.getByRole("link", { name });
+          await control.scrollIntoViewIfNeeded();
+          const r = await control.boundingBox();
+          if (r === null || r.y < -0.5 || r.y + r.height > height + 0.5) found.push(`${name} out of the window after scrolling to it (${JSON.stringify(r)})`);
+        }
+        editorLines.push(`${width}x${height} ${scheme}: ${side ? "side by side" : "stacked"}, text ${Math.round(laid.text.width)}x${Math.round(laid.text.height)} px, preview ${Math.round(laid.preview.width)}x${Math.round(laid.preview.height)} px${found.length ? `; PROBLEMS: ${found.join("; ")}` : ", Save and Cancel reachable"}`);
+        for (const m of found) docsReport.push(`editor ${width}x${height} ${scheme}: ${m}`);
+      }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       return checked;
     };
+    const editorLines = [];
     mkdirSync(OUT, { recursive: true });
     browser = await chromium.launch();
     let hovered = 0;
@@ -2088,8 +2606,8 @@ async function main() {
     const docReport = [];
     let docProblems = 0;
     let pictures = 0;
-    for (const scheme of ["light", "dark"]) {
-      const context = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
+    for (const scheme of [only]) {
+      const context = await newContext(browser, { viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme, extraHTTPHeaders: { [PAGE_KEY_HEADER]: KEY } });
       const page = await context.newPage();
       await dressDocs(context);
       for (const [name, path, act, size, width] of screens) {
@@ -2097,12 +2615,11 @@ async function main() {
         if (scheme === "light") pictures++;
         await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
-        await page.waitForTimeout(400);
+        await settle(page);
         // "tall": the window made tall enough that the left column, which scrolls by itself when taller than the window, shows whole.
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: TALL });
         const undo = act === undefined ? undefined : await act(page, base + path);
-        // What the action changed settles first (a button's colours change with a short transition).
+        // What the action changed settles first: a button's colours change with a transition (120 ms in index.css), a delay since nothing says it ended.
         if (act !== undefined) await page.waitForTimeout(250);
         await page.screenshot({ path: join(OUT, `${name}-${scheme}.png`), fullPage: size !== "window" });
         if (size === "tall") await page.setViewportSize({ width: width ?? WIDTH, height: HEIGHT });
@@ -2112,10 +2629,15 @@ async function main() {
         await countFields(page);
         await undo?.(page);
       }
-      // ATTN_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, and docs-checks (beside picture names) the Docs screens' checks.
+      // ATTN_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, docs-checks (beside picture names) the Docs screens' checks,
+      // and types-checks the Types screens' (it prints its problems, and exits 0 with them as the other checks do).
       if (ONLY !== undefined) {
         if (DOCS_ROW_ONLY) await docsRowChecks(page, base, scheme);
         if (DOCS_CHECKS_ONLY) await docsChecks(page, base, scheme);
+        if (ONLY.includes("types-checks")) {
+          await typesChecks(page, base, scheme);
+          console.log(problems.length === 0 ? `Types (${scheme}): no problem found.` : `Types (${scheme}) problems:\n${problems.join("\n")}`);
+        }
         await context.close();
         continue;
       }
@@ -2125,6 +2647,7 @@ async function main() {
       if (measuring("projects")) await projectsChecks(page, base, scheme);
       if (measuring("settings")) await settingsChecks(page, base, scheme);
       if (measuring("status")) await statusChecks(page, base, scheme);
+      if (measuring("types")) await typesChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open, screen] of [
         ["attention", "/attention", async () => box(page).locator("textarea").fill("Yes."), "attention"],
@@ -2135,20 +2658,22 @@ async function main() {
           await dialog.getByLabel("Directory").fill(ROOT);
           await dialog.getByLabel("Type").selectOption({ index: 1 });
         }, "board"],
-        // Docs: Delete doc in Delete's popover.
+        // Docs: Save in the editor, and Delete doc in Delete's popover.
+        ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, async () => {}, "docs"],
         ["doc-delete", `/docs/${docNumber("Theme tokens")}`, async () => pressDelete(page), "docs"],
       ]) {
         if (!measuring(screen)) continue;
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         await open();
-        await page.waitForTimeout(300);
+        await settle(page);
         const buttons = page.locator("button.btn-primary:not(:disabled), button.btn-danger-fill:not(:disabled), a.btn-primary, button[class*=\"bg-sky-700\"]:not(:disabled), button[class*=\"bg-red-700\"]:not(:disabled)");
         for (let i = 0; i < (await buttons.count()); i++) {
           if (!(await buttons.nth(i).isVisible())) continue;
           // A button behind an open dialog cannot be pointed at.
           if (!(await buttons.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(200);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on button ${i}): ${low}`);
         }
@@ -2167,13 +2692,14 @@ async function main() {
         }],
       ]) {
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         const undo = await open();
-        await page.waitForTimeout(300);
+        await settle(page);
         const controls = page.locator("aside[aria-label='Task rail'] :is(a, button, [role=option]):visible");
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(150);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on control ${i}): ${low}`);
         }
@@ -2216,13 +2742,14 @@ async function main() {
         ["task-box-close", `/tasks/${question}`, async () => page.locator("form[data-situation]").getByRole("button", { name: "Close task" }).click()],
       ]) {
         await page.goto(base + path);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         const undo = await open();
-        await page.waitForTimeout(300);
+        await settle(page);
         const controls = page.locator(right);
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(150);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on right column control ${i}): ${low}`);
         }
@@ -2261,12 +2788,13 @@ async function main() {
         ["attention-viewer", `/attention?ask=${plan}-1`, async (url) => asksMarks(viewPlan)(page, url)],
       ]) {
         const undo = await open(base + path);
-        await page.waitForTimeout(300);
+        await settle(page);
         const viewer = name.endsWith("viewer");
         const controls = page.locator(viewer ? "dialog[open] :is(a, button):visible" : "main section :is(a, button, textarea, input[type=radio], label.btn):visible");
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
+          // Its colours change with a transition (120 ms in index.css): measured once it has run.
           await page.waitForTimeout(150);
           for (const low of await page.evaluate(lowContrast)) lows.push(`${name}-${scheme} (hover on Attention control ${i}): ${low}`);
         }
@@ -2332,7 +2860,7 @@ async function main() {
           for (const [what, change, act] of variants) {
             await page.setViewportSize({ width, height });
             const undo = await asksMarks(act, change)(page, base + `/attention?ask=${DECIDE_ID}-1`);
-            await page.waitForTimeout(200);
+            await frames(page);
             const report = await page.evaluate(() => {
               const scrolls = (el) => ["auto", "scroll"].includes(getComputedStyle(el).overflowY);
               const list = document.querySelector("ol[aria-label='Asks waiting for you']");
@@ -2401,7 +2929,7 @@ async function main() {
                 await target().scrollIntoViewIfNeeded();
                 const before = await positions();
                 await step();
-                await page.waitForTimeout(100);
+                await frames(page);
                 const after = await positions();
                 const { most: _b, ...was } = before;
                 const { most: _a, ...is } = after;
@@ -2413,7 +2941,7 @@ async function main() {
                 await page.getByRole("button", { name }).scrollIntoViewIfNeeded();
                 const before = await positions();
                 await page.getByRole("button", { name }).click();
-                await page.waitForTimeout(100);
+                await settle(page);
                 const after = await positions();
                 // A shorter entry makes the page shorter: the window then stands at its new end, which the browser does, not the page.
                 // Only in one column, where the page follows the entry's height; at 1024 and wider the card fixes it.
@@ -2428,7 +2956,7 @@ async function main() {
               await close.scrollIntoViewIfNeeded();
               const before = await positions();
               await close.click();
-              await page.waitForTimeout(150);
+              await frames(page);
               const after = await positions();
               // Only in one column, where the page follows the entry's height; at 1024 and wider the card fixes it.
               const clamped = width < 1024 && after.window === after.most && after.most < before.window;
@@ -2448,7 +2976,7 @@ async function main() {
             await page.setViewportSize({ width, height: HEIGHT });
             const undo = await asksMarks(undefined, longNames)(page, base + "/attention");
             if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-            await page.waitForTimeout(150);
+            await frames(page);
             const problems = await page.evaluate(countsLine);
             const rows = await page.evaluate(() => {
               const r = document.querySelector("[data-field=counts]").getBoundingClientRect();
@@ -2489,7 +3017,7 @@ async function main() {
       if (measuring("task")) {
         // A list opened from the keyboard: each choice reached with the arrows shows its focus.
         await page.goto(base + `/tasks/${plan}`);
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await settle(page);
         await page.getByRole("button", { name: "Change the priority" }).focus();
         await page.keyboard.press("Enter");
         for (let i = 0; i < 5; i++) {
@@ -2509,7 +3037,7 @@ async function main() {
       // The screen of a browser without the key.
       if (!pictured("locked")) continue;
       if (scheme === "light") pictures++;
-      const locked = await browser.newContext({ viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
+      const locked = await newContext(browser, { viewport: { width: WIDTH, height: HEIGHT }, colorScheme: scheme });
       const lockedPage = await locked.newPage();
       await lockedPage.goto(base + "/");
       await lockedPage.locator('[data-screen="locked"]').waitFor();
@@ -2517,57 +3045,116 @@ async function main() {
       for (const low of await lockedPage.evaluate(lowContrast)) lows.push(`locked-${scheme}: ${low}`);
       await locked.close();
     }
-    // The report names only what this run measured: a full run prints every line, a run of some screens only theirs.
-    const and = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
-    if (CHOSEN !== null) console.log(`--screen ${CHOSEN.join(",")}: the pictures and the measures of ${and(CHOSEN)} only, nothing of the other screens.`);
-    if (DOCS_ROW_ONLY) console.log("ATTN_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
-    else if (ONLY !== undefined) console.log(`Pictures only (ATTN_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
-    const named = [MEASURED.filter(measuring).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
-    if (named.length > 0) {
-      console.log(`${measured} hover and focus states measured on the screens of ${and(named)}; ${fieldsMeasured} field values and placeholders.`);
-    }
-    if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(docsReport.length === 0 ? "Docs: every screen no taller than its content, the tree wholly in the window, Delete's popover in the window without moving it, at 1440x900, 1440x400, 1024x400, 960x400 and 700x400." : `Docs problems:\n${docsReport.join("\n")}`);
-    // A full run heads the problems of all three "Projects and Settings", as it always has; a run of some screens names those that ran.
-    const checked = [measuring("projects") ? "Projects" : "", measuring("settings") ? "Settings" : "", measuring("status") ? "Status" : ""].filter((w) => w !== "");
-    if (problems.length > 0) console.log(`${CHOSEN === null ? "Projects and Settings" : and(checked)} problems:\n${problems.join("\n")}`);
-    else {
-      if (measuring("status")) console.log("Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.");
-      if (measuring("projects")) console.log("Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be.");
-      if (measuring("settings")) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
-    }
-    console.log(`Pictures of ${pictures} screens, light and dark, in ${OUT}`);
-    // Who was measured under the pointer and with the keyboard: the filled buttons (Board's New task dialog, Attention, Docs' Delete), the Task page's
-    // columns and Attention's controls.
-    const pointed = [measuring("board") || measuring("attention") || measuring("docs") ? "filled buttons" : "", measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
-    const walked = [measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
-    if (pointed.length > 0) {
-      const under = `${hovered} ${and(pointed)}${pointed.at(-1) === "filled buttons" ? "" : " controls"} measured under the pointer`;
-      console.log(walked.length > 0 ? `${under}; ${focused} ${and(walked)} controls reached with Tab.` : `${under}.`);
-    }
-    if (walked.length > 0) console.log(unfocused.length === 0 ? `Every ${and(walked)} control shows its keyboard focus.` : `Controls without a visible focus:\n${unfocused.join("\n")}`);
-    if (measuring("attention")) {
-      console.log(`Attention at several window sizes:\n${sizes.join("\n")}`);
-      console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
-      console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
-      console.log(`Attention's list, first lines:\n${lineReport.join("\n")}`);
-      console.log(`Attention's header, the count line:\n${headerReport.join("\n")}`);
-      console.log(headerProblems === 0 ? "Attention's header: the count line never squeezed nor broken, at every width." : `Attention's header: ${headerProblems} problems in the count line.`);
-      console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
-    }
-    if (measuring("attention") || DOCS_ROW_ONLY) {
-      console.log(`Attention's docs row:\n${docReport.join("\n")}`);
-      console.log(docProblems === 0 ? "Attention's docs row: the doc read is always in view in its row." : `Attention's docs row: ${docProblems} problems.`);
-    }
-    console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
+    return { lows, problems, measured, fieldsMeasured, docsReport, pictures, hovered, focused, unfocused, sizes, unreachableAll, shortened, lineReport, headerReport, headerProblems, lineProblems, docReport, docProblems, editorLines };
   } finally {
-    await browser?.close();
-    daemon.kill("SIGTERM");
-    await until("the daemon to stop", () => daemon.exitCode !== null || daemon.signalCode !== null, 20_000).catch(() => daemon.kill("SIGKILL"));
-    rmSync(home, { recursive: true, force: true });
+    await cleanup();
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+/** The report, from both schemes' results joined: it names only what this run measured, a full run every line, a run of some screens only theirs. */
+function printReport({ lows, problems, measured, fieldsMeasured, docsReport, pictures, hovered, focused, unfocused, sizes, unreachableAll, shortened, lineReport, headerReport, headerProblems, lineProblems, docReport, docProblems, editorLines }) {
+  const and = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
+  if (CHOSEN !== null) console.log(`--screen ${CHOSEN.join(",")}: the pictures and the measures of ${and(CHOSEN)} only, nothing of the other screens.`);
+  if (DOCS_ROW_ONLY) console.log("ATTN_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
+  else if (ONLY !== undefined) console.log(`Pictures only (ATTN_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
+  const named = [MEASURED.filter((m) => measuring(screenOf(m))).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
+  if (named.length > 0) {
+    console.log(`${measured} hover and focus states measured on the screens of ${and(named)}; ${fieldsMeasured} field values and placeholders.`);
+  }
+  if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(`The editor with a long text typed:\n${editorLines.join("\n")}`);
+  if (measuring("docs") || DOCS_CHECKS_ONLY) console.log(docsReport.length === 0 ? "Docs: every screen no taller than its content, the tree wholly in the window, Delete's popover in the window without moving it, at 1440x900, 1440x400, 1024x400, 960x400 and 700x400." : `Docs problems:\n${docsReport.join("\n")}`);
+  // A full run heads the problems of all three "Projects and Settings", as it always has; a run of some screens names those that ran.
+  const checked = [measuring("projects") ? "Projects" : "", measuring("settings") ? "Settings" : "", measuring("status") ? "Status" : ""].filter((w) => w !== "");
+  if (problems.length > 0) console.log(`${CHOSEN === null ? "Projects and Settings" : and(checked)} problems:\n${problems.join("\n")}`);
+  else {
+    if (measuring("status")) console.log("Status: no sideways scroll, nothing out of its card, no jump when a lift is refused, the ring on Lift the hold.");
+    if (measuring("projects")) console.log("Projects: no sideways scroll, nothing out of its card, menus inside the content, refusals moving nothing, focus where it should be.");
+    if (measuring("settings")) console.log("Settings: no sideways scroll, nothing out of its panel, the bar's line across, rows stacked when narrow, no jump under the pinned bar, focus where it should be.");
+  }
+  console.log(`Pictures of ${pictures} screens, light and dark, in ${OUT}`);
+  // Who was measured under the pointer and with the keyboard: the filled buttons (Board's New task dialog, Attention, Docs' Delete), the Task page's
+  // columns and Attention's controls.
+  const pointed = [measuring("board") || measuring("attention") || measuring("docs") ? "filled buttons" : "", measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
+  const walked = [measuring("task") ? "Task page" : "", measuring("attention") ? "Attention" : ""].filter((w) => w !== "");
+  if (pointed.length > 0) {
+    const under = `${hovered} ${and(pointed)}${pointed.at(-1) === "filled buttons" ? "" : " controls"} measured under the pointer`;
+    console.log(walked.length > 0 ? `${under}; ${focused} ${and(walked)} controls reached with Tab.` : `${under}.`);
+  }
+  if (walked.length > 0) console.log(unfocused.length === 0 ? `Every ${and(walked)} control shows its keyboard focus.` : `Controls without a visible focus:\n${unfocused.join("\n")}`);
+  if (measuring("attention")) {
+    console.log(`Attention at several window sizes:\n${sizes.join("\n")}`);
+    console.log(unreachableAll.length === 0 ? "Attention: every control of the box reachable at every size, and nothing jumps." : `Attention problems:\n${unreachableAll.join("\n")}`);
+    console.log(`Attention: ${shortened} picks made the page shorter, the window standing at its new end.`);
+    console.log(`Attention's list, first lines:\n${lineReport.join("\n")}`);
+    console.log(`Attention's header, the count line:\n${headerReport.join("\n")}`);
+    console.log(headerProblems === 0 ? "Attention's header: the count line never squeezed nor broken, at every width." : `Attention's header: ${headerProblems} problems in the count line.`);
+    console.log(lineProblems === 0 ? "Attention's list: every first line whole, on one row, at every width." : `Attention's list: ${lineProblems} problems in the first lines.`);
+  }
+  if (measuring("attention") || DOCS_ROW_ONLY) {
+    console.log(`Attention's docs row:\n${docReport.join("\n")}`);
+    console.log(docProblems === 0 ? "Attention's docs row: the doc read is always in view in its row." : `Attention's docs row: ${docProblems} problems.`);
+  }
+  console.log(lows.length === 0 ? "Every text meets WCAG AA contrast." : `Texts below WCAG AA contrast:\n${lows.join("\n")}`);
+}
+
+/** Both schemes' results as one: the lists light's then dark's, as when one ran after the other; the counts added (pictures are counted by light's run). */
+const joined = (light, dark) => Object.fromEntries(Object.entries(light).map(([key, value]) => [key, Array.isArray(value) ? [...value, ...dark[key]] : value + dark[key]]));
+
+/** A home a scheme's process left behind (killed before its own cleanup): its daemon stopped, then the home removed. */
+function removeHome(home) {
+  if (home === null || !existsSync(home)) return;
+  if (existsSync(join(home, "daemon.json"))) spawnSync(process.execPath, [CLI, "stop"], { env: { ...process.env, ATTN_HOME: home, ATTN_DAEMONS_DIR: join(home, "daemons") }, stdio: "ignore", timeout: 30_000 });
+  rmSync(home, { recursive: true, force: true });
+}
+
+/**
+ * The run: light and dark at the same time, each in a process of its own (`main`) with its own daemon and sample data, since several screens change
+ * the data and undo it. What each prints during its run is held and printed when both are done, light's first, then the report.
+ */
+async function run() {
+  const runs = ["light", "dark"].map((scheme) => {
+    const child = fork(import.meta.filename, process.argv.slice(2), { silent: true });
+    const one = { scheme, child, out: [], home: null, result: null };
+    child.stdout.on("data", (d) => one.out.push(d));
+    child.stderr.on("data", (d) => process.stderr.write(d));
+    child.on("message", (m) => {
+      if (m.home !== undefined) one.home = m.home;
+      if (m.result !== undefined) one.result = m.result;
+    });
+    one.ended = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
+    child.send({ scheme });
+    return one;
+  });
+  // One that fails stops the other; Ctrl-C or a kill of the run stops both (each stops its daemon and removes its home).
+  const stopAll = () => {
+    for (const r of runs) if (r.child.exitCode === null && r.child.signalCode === null) r.child.kill("SIGTERM");
+  };
+  let interrupted = false;
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.on(signal, () => {
+      interrupted = true;
+      stopAll();
+    });
+  for (const r of runs) r.ended.then((code) => code !== 0 && stopAll());
+  const codes = await Promise.all(runs.map((r) => r.ended));
+  for (const r of runs) removeHome(r.home);
+  if (interrupted || codes.some((code) => code !== 0) || runs.some((r) => r.result === null)) {
+    for (const r of runs) if (r.out.length > 0) process.stdout.write(Buffer.concat(r.out));
+    process.exit(interrupted ? 130 : 1);
+  }
+  for (const r of runs) process.stdout.write(Buffer.concat(r.out));
+  printReport(joined(runs[0].result, runs[1].result));
+}
+
+if (process.send === undefined) run();
+else
+  process.once("message", ({ scheme }) =>
+    main(scheme).then(
+      // Ended once its printed lines have reached the parent, through a pipe written asynchronously.
+      (result) => process.send({ result }, () => process.stdout.write("", () => process.exit(0))),
+      (err) => {
+        console.error(err);
+        process.stdout.write("", () => process.exit(1));
+      },
+    ),
+  );
