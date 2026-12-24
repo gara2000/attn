@@ -138,6 +138,7 @@ ATTN_MODEL=haiku attn start   # Started (pid 4242). Log: ~/.attn/daemon.log
 attn status                     # Home: /Users/you/.attn   (where this shell's tasks go)
                                   # Running (pid 4242) since 2026-11-26 14:02, attn 0.1.0 (0d2c00e), up to 10 agents
                                   # doing 1 of 10, attention 2   (open tasks in each state)
+                                  # doing by you 1   (your own tasks in Doing, not counted against the agents' 10)
 attn stop                       # Stopped.
 attn restart                    # Stopped. Started (pid 4243). ...   (after an upgrade)
 attn status --all               # every daemon of yours on this machine, one line each
@@ -357,10 +358,15 @@ Each move (start, back to Ready, close, reopen) writes a line in the task's conv
 Dependencies work both ways: an agent's task that depends on yours is held until yours is Done, and yours, made Ready while it depends on an open task, is shown held in `task list` and `task show` and cannot be started.
 `task pause`, `task retry`, `task watch` and `task approve` refuse a human task: it has no agent.
 `task tell` still keeps a message on it, as on any task not running.
+On the page, the New task form offers `human`: with it chosen there is no Model field, and Ready means you start it.
+A human task's page shows no Model, Permissions or usage and no box for telling an agent, and its buttons are Start (Ready; disabled while it is held, the page saying what it waits for), Put back to Ready (Doing) and Close as done or Drop (from any open state), each the same move as the command.
 `task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
-An agent's tools neither offer nor accept the type `human`: `create_task` and `file_triage` refuse it, and `edit_task` refuses a change of type to or from it.
+An agent's `create_task` can create a human task for you, in the Backlog with no model, and a lead is told when you close its human slice, as for any slice.
+`file_triage` refuses the type `human`, and `edit_task` refuses a change of type to or from it.
 An agent's `ready_task` and `close_task` treat a human task as any task, and refuse one you are working on (Doing): only you put it back to Ready or close it from there.
 `task edit --type` changes a task never started to or from `human`, as any type; a human task you started still counts as never started, since no agent ran it.
+`attn status` and the Status screen count a human task in Doing as `doing by you`, apart from `doing`, so that `doing 2 of 10` counts only agents.
+On the board, a human task's card is edged in its own colour with its type marked (🙋 human), and shows no model and no permissions; **Mine / Agents / All** shows yours, the agents' or both (see The board, below).
 
 ### Types of your own
 
@@ -611,6 +617,8 @@ After an upgrade an open page reloads itself.
 The page's first screen shows every open task as a card, in three sections laid out by what needs you.
 Its heading names the project picked in the sidebar, or **All projects**, with the count of the tasks it shows under it (`Board, 14 open tasks`).
 **Needs you** holds the tasks in Attention, then those in Failed, as wide cards edged in their state's colour, each saying how long it has waited (`Attention for 5 min`); with none, it says `Nothing waits for you.`
+A third part, **Agents wait for you**, shown only when it has a card, holds your own tasks (type `human`), Ready or Doing, that an agent's task waits for: a Ready, held task of another type that depends on it directly.
+Such a card leaves its lane, says `waited for by demo#2`, and counts in Needs you's count; the sidebar's count and the Attention screen stay about asks.
 **In flight** holds a lane per state of the work under way: Backlog, Ready, Doing, With lead (only when it has a card) and Merging; an empty lane says `No tasks`.
 A card moves by itself as its task goes on.
 It shows the task's name (`demo#12`), its title (or, when it has none, the first line of its description, cut at 80 characters), its type, the last folder name of its directory, its model when one was given, and how long it has been in its state (`5 min`, `3 h`, `2 d`).
@@ -624,12 +632,15 @@ Every lane and each part of Needs you lists its cards highest priority first, th
 - The project is picked in the sidebar's **Projects** (see above): all projects (the default) or one of them.
   Archived projects are not offered, and their tasks are not shown.
 - The bar with the title, **New task** and these controls stays in view while the board scrolls.
+- **Mine / Agents / All** chooses whose tasks show: yours (type `human`), the agents', or both (the default).
+  It combines with the other controls; with **Agents** and the type `human` chosen, the board is empty.
 - **Type** chooses between all types (the default) and one type.
 - **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
 - **Show closed** adds a third section, **Closed**, with a lane for Done and one for Dropped.
   Turning it on scrolls the board to Closed.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
   The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
+  Mine and Agents are part of it as `who=mine` and `who=agents`, absent for All.
 
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `attn task create` takes:
 
@@ -1823,6 +1834,17 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Answered by attn:** an ask attn answered itself (CI failed, a resolution of conflicts) was not waiting on you: it is in no count, and its time is in the agent's.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
+
+Below it, the section "Your tasks" is about the tasks of the type `human`, the ones you work yourself, which the table above leaves out.
+It lists each one closed as Done in the same period, with three times and their sums:
+- **Total:** from the task's creation to Done.
+- **Not started:** from its creation to the first time you started it (`task start`); all of its time when you closed it without starting it.
+- **In Doing:** the sum of its times in Doing, each from a start to the put back to Ready or to the close, so a task started, put back and started again adds both.
+  The times are read from the lines attn writes at each move (`Started by you`, `Put back to Ready by you`, `Closed as Done by you`), and a reopened task by its last close.
+
+With no such task the section says so in a line.
+A Dropped human task is not counted, and a human task has no cost: the usage tables never list it.
+`--project` and `--days` apply to both.
 
 #### A lead's figures
 

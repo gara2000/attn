@@ -93,6 +93,7 @@ import {
   listTaskDirs,
   listTasks,
   listHeld,
+  waitedForBy,
   listDependencies,
   listDependents,
   heldBy,
@@ -101,6 +102,14 @@ import {
   ProjectArchivedError,
   removeDoc,
   readyTask,
+  startTask,
+  NotHumanTaskError,
+  TaskNotReadyError,
+  TaskHeldError,
+  HumanTaskNoAgentError,
+  DeveloperWorkingError,
+  HumanTaskModelError,
+  HumanTaskHasModelError,
   requestPause,
   retryTask,
   TaskAlreadyClosedError,
@@ -193,6 +202,7 @@ import {
   removeCustomType,
   UnknownCustomTypeError,
 } from "../core/custom-types.js";
+import { isHuman } from "../core/task-types.js";
 import { previewInstructions } from "./instructions.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
@@ -210,7 +220,10 @@ export interface StatusResponse {
   startedAt: string;
   /** How many agents it runs at the same time. */
   maxAgents: number;
-  /** Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out. */
+  /**
+   * Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out.
+   * `doing` counts only agents' tasks; `doing by you` the human tasks in Doing (ADR 0018).
+   */
   counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
@@ -335,6 +348,8 @@ export interface TaskTypeSummary {
   summary?: string | null;
   /** Whether it is one of the developer's own (ADR 0016) and not built into attn. */
   custom?: boolean;
+  /** Whether the developer works its tasks themselves (ADR 0018): no agent, model or usage. Read from the type's entry, never its name. */
+  developer?: boolean;
 }
 
 /** One phase of a custom type, as the page's form reads and writes it. */
@@ -423,6 +438,13 @@ export interface TaskCard {
   modelFrom: string | null;
   /** The task's type (`GET /api/types`). */
   type: string;
+  /** Whether it is a human task, the developer's to work and no agent's (ADR 0018): read from its type's entry. */
+  developer: boolean;
+  /**
+   * The agents' tasks that wait for this human task (`waitedForBy` in the core, m6 of ADR 0018): held, depending on it
+   * directly; empty for any other task. A task with some is shown under Needs you.
+   */
+  waitedForBy: TaskRef[];
   /** Its priority, a level's name in lower case (`PRIORITIES` in the core). */
   priority: Priority;
   /** When the task entered its state, as an ISO timestamp (UTC). */
@@ -606,6 +628,8 @@ export interface TaskDetail {
   stateSince: string;
   /** The task's type. */
   type: string;
+  /** Whether the developer works it themselves (ADR 0018, `isHuman`): the page shows no agent's controls for it. */
+  developer: boolean;
   /** Its priority, a level's name in lower case. */
   priority: Priority;
   /** Filed by an agent with `file_triage`. */
@@ -908,6 +932,9 @@ export type CreateRequest = z.infer<typeof CreateRequest>;
 export const ReadyRequest = z.object({});
 export type ReadyRequest = z.infer<typeof ReadyRequest>;
 
+/** The body of `POST /api/tasks/<number>/start`: nothing to say. */
+export const StartRequest = z.object({});
+export type StartRequest = z.infer<typeof StartRequest>;
 /** The body of `POST /api/tasks/<number>/pause`: nothing to say. */
 export const PauseRequest = z.object({});
 export type PauseRequest = z.infer<typeof PauseRequest>;
@@ -1184,7 +1211,12 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof DependencyCircleError ||
     err instanceof TaskTypeFixedError ||
     err instanceof CustomTypeInUseError ||
-    err instanceof TaskDirFixedError
+    err instanceof TaskDirFixedError ||
+    err instanceof NotHumanTaskError ||
+    err instanceof TaskNotReadyError ||
+    err instanceof TaskHeldError ||
+    err instanceof HumanTaskNoAgentError ||
+    err instanceof DeveloperWorkingError
   ) {
     return 409;
   }
@@ -1214,7 +1246,9 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof EntryPresentError ||
     err instanceof EntryAbsentError ||
     err instanceof RepositoryNameError ||
-    err instanceof TaskNameError
+    err instanceof TaskNameError ||
+    err instanceof HumanTaskModelError ||
+    err instanceof HumanTaskHasModelError
   ) {
     return 400;
   }
@@ -1367,7 +1401,7 @@ export function pageApp(
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
-    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom })) satisfies TaskTypeSummary[]),
+    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom, developer: isHuman(t.name) })) satisfies TaskTypeSummary[]),
   );
 
   // The developer's own types (ADR 0016), written by the page as `attn type …` does: the core's rules and refusals, nothing else.
@@ -1447,6 +1481,7 @@ export function pageApp(
       const leads = leadsOfSlices(db);
       const counts = sliceCounts(db);
       const queued = nearestByTask(mergeQueuePlaces(db));
+      const waited = waitedForBy(db);
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -1455,8 +1490,11 @@ export function pageApp(
           title: taskName(t),
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
-          ...modelShown(t),
+          // A human task has no agent: no model it runs on, no level it runs at (criterion 5 of slice D).
+          ...(isHuman(t.type) ? { modelUsed: null, modelFrom: null } : modelShown(t)),
           type: t.type,
+          developer: isHuman(t.type),
+          waitedForBy: waited.get(t.id) ?? [],
           priority: t.priority,
           stateSince: t.stateSince,
           triage: t.triage,
@@ -1498,6 +1536,7 @@ export function pageApp(
         state: t.state,
         stateSince: t.stateSince,
         type: t.type,
+        developer: isHuman(t.type),
         priority: t.priority,
         triage: t.triage,
         filedBy: filedBy(db, t),
@@ -1851,6 +1890,8 @@ export function pageApp(
 
   // Release a Backlog task, as `attn task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
+  // Start a Ready human task, as `attn task start` does: the developer's own task goes to Doing.
+  taskAction("start", StartRequest, (id) => startTask(db, id));
   // Pause a working task, as `attn task pause` does: the daemon stops its agent on its next poll.
   taskAction("pause", PauseRequest, (id) => requestPause(db, id));
   // Close a task as Done, or Dropped with `drop`, as `attn task close [--drop]` does.
