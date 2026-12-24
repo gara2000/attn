@@ -1983,6 +1983,7 @@ describe("the actions' API", () => {
           { name: "investigator", icon: "🕵️", handsBack: "a doc titled Findings", summary: null, custom: false },
           { name: "designer", icon: "🧙", handsBack: "a doc titled Decision (or one whose title starts with ADR)", summary: null, custom: false },
           { name: "lead", icon: "🧑‍✈️", handsBack: "a doc titled Brief", summary: null, custom: false },
+          { name: "human", icon: "🙋", handsBack: "nothing: you work it yourself", summary: null, custom: false },
         ],
       });
     });
@@ -2057,13 +2058,13 @@ describe("the actions' API", () => {
 
     it("lists the custom types after the built-in ones, marked, and one added while it serves at once", async () => {
       const url = await serve();
-      expect((await get(`${url}/api/types`)).body).toHaveLength(5);
+      expect((await get(`${url}/api/types`)).body).toHaveLength(6);
       const db = openDatabase();
       addReviewer(db);
       db.close();
       const types = (await get(`${url}/api/types`)).body;
-      expect(types).toHaveLength(6);
-      expect(types[5]).toEqual({ name: "reviewer", icon: "🔎", handsBack: "a doc titled Review", summary: "Reviews a pull request", custom: true });
+      expect(types).toHaveLength(7);
+      expect(types[6]).toEqual({ name: "reviewer", icon: "🔎", handsBack: "a doc titled Review", summary: "Reviews a pull request", custom: true });
       // A task of it is created like any other.
       expect((await post(`${url}/api/tasks`, { description: "look", dir: work, type: "reviewer" })).status).toBe(200);
       expect((await get(`${url}/api/tasks/1`)).body.type).toBe("reviewer");
@@ -2116,11 +2117,11 @@ describe("the actions' API", () => {
       const url = await serve();
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work })).toEqual({
         status: 400,
-        body: { error: "A task needs a type. The types are: builder, fixer, investigator, designer, lead." },
+        body: { error: "A task needs a type. The types are: builder, fixer, investigator, designer, lead, human." },
       });
       expect(await post(`${url}/api/tasks`, { description: "x", dir: work, type: "nonsense" })).toEqual({
         status: 400,
-        body: { error: '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.' },
+        body: { error: '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.' },
       });
       expect((await post(`${url}/api/tasks`, { description: "x", dir: work, type: "builder" })).body.error).toMatch(
         /is not in a git repository/,

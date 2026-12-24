@@ -1,5 +1,5 @@
 import type { CustomType } from "../core/custom-types.js";
-import { taskType, type TaskType } from "../core/task-types.js";
+import { agentType, isHuman, taskType, type AgentType } from "../core/task-types.js";
 import { assembleRoutine, type Routine } from "./instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "./instructions/base.js";
 import { BUGFIX_ROUTINE } from "./instructions/routines/bugfix.js";
@@ -11,7 +11,7 @@ import { PLAN } from "./instructions/blocks/plan.js";
 import { customRoutine } from "./instructions/routines/custom.js";
 
 /** Each routine a type can name, by its key. */
-const ROUTINES: Record<TaskType["routine"], Routine> = {
+const ROUTINES: Record<AgentType["routine"], Routine> = {
   code: CODE_ROUTINE,
   bugfix: BUGFIX_ROUTINE,
   investigation: INVESTIGATION_ROUTINE,
@@ -34,13 +34,15 @@ export function agentInstructions(
   worktree: boolean = Boolean(branch),
   custom?: CustomType,
 ): string {
+  // A human task (ADR 0018) has no agent: the daemon never claims one, so it never gets here.
+  if (isHuman(type)) throw new Error(`a ${type} task has no agent, so no instructions`);
   if (custom !== undefined && custom.name === type && taskType(type) === undefined) {
     if (custom.handsBack === "doc") {
       return `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(customRoutine(custom), { worktree, branch: null })}`;
     }
     return branch ? `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(customRoutine(custom), branch)}` : AGENT_INSTRUCTIONS;
   }
-  const known = taskType(type);
+  const known = agentType(type);
   if (known?.worktree === "detached") {
     return `${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(ROUTINES[known.routine], { worktree, branch: null })}`;
   }
@@ -50,17 +52,17 @@ export function agentInstructions(
 
 /** Whether the routine of the type named has the plan step, which the `plan.approval` setting speaks to. */
 export function hasPlanStep(type: string): boolean {
-  const known = taskType(type);
+  const known = agentType(type);
   return known !== undefined && ROUTINES[known.routine].steps.includes(PLAN);
 }
 
 /**
  * The instructions an agent of the type named gets, as `type show <name> --instructions` and the
  * page's Types screen show them: in a worktree, a type on a branch with its branch written as a
- * placeholder. Undefined for a name no type has.
+ * placeholder. Undefined for a name no type has, and for a human type, which has no agent (ADR 0018).
  */
 export function previewInstructions(type: string, custom: CustomType | undefined): string | undefined {
-  const known = taskType(type);
+  const known = agentType(type);
   if (custom === undefined && known === undefined) return undefined;
   const onBranch = custom !== undefined ? custom.handsBack === "pull-request" : known!.worktree === "branch";
   return agentInstructions(type, onBranch ? "attn/task-<id>" : null, true, custom);

@@ -1,0 +1,520 @@
+// Human tasks (ADR 0018, slice A of human-tasks#362): the built-in type `human`, a task the
+// developer works themselves. Created, started, put back, closed and reopened from the CLI;
+// never started by the daemon; depended on both ways; refused to agents' tools.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  addProject,
+  approvePullRequest,
+  claimNextReadyTask,
+  closeTask,
+  createTask,
+  editTask,
+  getTask,
+  HumanTaskHasModelError,
+  HumanTaskModelError,
+  HumanTaskNoAgentError,
+  interruptDoingTasks,
+  listConversation,
+  listHeld,
+  NotHumanTaskError,
+  openDatabase,
+  PUT_BACK_LINE,
+  readyTask,
+  reopenTask,
+  REOPENED_LINE,
+  requestPause,
+  retryTask,
+  startTask,
+  STARTED_LINE,
+  TaskDoingError,
+  TaskHeldError,
+  TaskNotInBacklogError,
+  TaskNotReadyError,
+  closedLine,
+  flowStats,
+  usageSummary,
+  claudeUsage,
+} from "../src/core/index.js";
+import { AGENT_TYPES, HUMAN_TYPES, isHuman, SLICE_TYPES, TASK_TYPES, typeLabel } from "../src/core/task-types.js";
+import { listTypes, typeRules } from "../src/core/custom-types.js";
+import { SETTING_OPTIONS } from "../src/core/settings.js";
+import { startToolEndpoint, type ToolEndpoint } from "../src/daemon/endpoint.js";
+import { startDaemon, type Daemon } from "../src/daemon/index.js";
+import { agentInstructions, previewInstructions } from "../src/daemon/instructions.js";
+import { RUN_HOME } from "./run-home.js";
+import { removeHome } from "./remove-home.js";
+
+const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
+const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
+
+let home: string;
+let work: string;
+let db: DatabaseSync;
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-human-")));
+  work = join(home, "work");
+  mkdirSync(work);
+  process.env.ATTN_HOME = home;
+  db = openDatabase();
+});
+afterEach(() => {
+  db.close();
+  process.env.ATTN_HOME = RUN_HOME;
+  removeHome(home);
+});
+
+const human = (description = "Rotate the deploy key", state: "ready" | "backlog" = "ready", dependsOn: number[] = []) =>
+  createTask(db, description, work, "human", undefined, state, undefined, dependsOn).id;
+const agent = (description = "Say hello", state: "ready" | "backlog" = "ready", dependsOn: number[] = []) =>
+  createTask(db, description, work, "investigator", undefined, state, undefined, dependsOn).id;
+const systemLines = (id: number) => listConversation(db, id).filter((m) => m.kind === "system").map((m) => m.body);
+
+function cli(...args: string[]) {
+  const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+  return { out: r.stdout, err: r.stderr, code: r.status };
+}
+
+describe("the type's entry", () => {
+  it("is built in, last, with its icon, and says in one field that the developer works it", () => {
+    expect(TASK_TYPES.map((t) => t.name)).toEqual(["builder", "fixer", "investigator", "designer", "lead", "human"]);
+    expect(HUMAN_TYPES).toEqual(["human"]);
+    expect(TASK_TYPES.find((t) => t.name === "human")).toEqual({ name: "human", icon: "🙋", developer: true });
+    expect(typeLabel("human")).toBe("🙋 human");
+    expect(isHuman("human")).toBe(true);
+    expect(isHuman("builder")).toBe(false);
+    expect(isHuman(null)).toBe(false);
+  });
+
+  it("is no agent's type: not a slice type, no model setting, no instructions, no worktree and no hand-back", () => {
+    expect(AGENT_TYPES.map((t) => t.name)).toEqual(["builder", "fixer", "investigator", "designer", "lead"]);
+    expect(SLICE_TYPES.map((t) => t.name)).toEqual(["builder", "fixer", "investigator", "designer"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).not.toContain("model.human");
+    expect(typeRules(db, "human")).toEqual({ name: "human", worktree: null, handsBack: null });
+    expect(previewInstructions("human", undefined)).toBeUndefined();
+    expect(() => agentInstructions("human", null)).toThrow("a human task has no agent");
+    expect(listTypes(db).at(-1)).toEqual({ name: "human", icon: "🙋", handsBack: "nothing: you work it yourself", summary: null, custom: false });
+  });
+});
+
+// Criterion 1.
+describe("creating a human task from the CLI", () => {
+  it("creates it in the state task.start says, and task show and task list name its type with its icon", () => {
+    const created = cli("task", "create", "--type", "human", "--title", "Rotate the key", "Rotate the deploy key");
+    expect(created.code).toBe(0);
+    expect(created.out).toBe(`Created task default#1 (ready, human) in ${work}\n`);
+    const shown = cli("task", "show", "1");
+    expect(shown.out).toContain("Type: 🙋 human\n");
+    expect(shown.out).toContain("Worked by: you (no agent starts it)\n");
+    // No agent's lines: it has no model, permissions or usage.
+    expect(shown.out).not.toMatch(/^Model:|^Permissions:|^Usage:/m);
+    expect(cli("task", "list").out).toBe("default#1  ready  [🙋 human] Rotate the key\n");
+    expect(cli("config", "set", "task.start", "backlog").code).toBe(0);
+    expect(cli("task", "create", "--type", "human", "x").out).toContain("(backlog, human)");
+  });
+});
+
+// Criterion 7.
+describe("a model", () => {
+  it("is refused for a human task at task create and task edit", () => {
+    expect(() => createTask(db, "x", work, "human", "haiku")).toThrow(HumanTaskModelError);
+    const r = cli("task", "create", "--type", "human", "--model", "haiku", "x");
+    expect(r.code).toBe(1);
+    expect(r.err).toBe("A human task has no model: you work it yourself, no agent runs it. Give it no model.\n");
+    const id = human();
+    expect(() => editTask(db, id, { model: "haiku" })).toThrow(HumanTaskModelError);
+    const edited = cli("task", "edit", String(id), "--model", "haiku");
+    expect(edited.code).toBe(1);
+    expect(edited.err).toBe("A human task has no model: you work it yourself, no agent runs it. Give it no model.\n");
+    expect(getTask(db, id).model).toBeNull();
+  });
+
+  it("of an agent's task is refused when it becomes a human task, unless removed in the same change", () => {
+    const id = createTask(db, "x", work, "investigator", "opus").id;
+    expect(() => editTask(db, id, { type: "human" })).toThrow(HumanTaskHasModelError);
+    const r = cli("task", "edit", String(id), "--type", "human");
+    expect(r.err).toBe(
+      `Task ${id} runs on the model opus, and a human task has none: remove its model in the same change (--default-model) to make it a human task.\n`,
+    );
+    expect(cli("task", "edit", String(id), "--type", "human", "--default-model").code).toBe(0);
+    expect(getTask(db, id)).toMatchObject({ type: "human", model: null });
+  });
+});
+
+// Criterion 10.
+describe("task edit --type", () => {
+  it("changes a task never started to or from human, and a human task started by the developer is still never started", () => {
+    const a = agent();
+    expect(cli("task", "edit", String(a), "--type", "human").out).toBe(`Task ${a} is a human task now.\n`);
+    expect(getTask(db, a).type).toBe("human");
+    const h = human("mine");
+    startTask(db, h);
+    readyTask(db, h);
+    expect(cli("task", "edit", String(h), "--type", "investigator").out).toBe(`Task ${h} is an investigator task now.\n`);
+    expect(getTask(db, h)).toMatchObject({ type: "investigator", started: false, sessionId: null });
+  });
+});
+
+// Criteria 3, 4 and 8.
+describe("moving a human task", () => {
+  it("starts a Ready one, puts it back to Ready, starts it again and closes it from Doing, each with its line", () => {
+    const id = human();
+    expect(startTask(db, id)).toMatchObject({ state: "doing", started: false, sessionId: null });
+    expect(readyTask(db, id).state).toBe("ready");
+    startTask(db, id);
+    expect(closeTask(db, id, "done").state).toBe("done");
+    expect(systemLines(id)).toEqual([STARTED_LINE, PUT_BACK_LINE, STARTED_LINE, closedLine("done", "you")]);
+    expect(reopenTask(db, id).task.state).toBe("backlog");
+    expect(systemLines(id).at(-1)).toBe(REOPENED_LINE);
+    expect([STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE]).toEqual(["Started by you", "Put back to Ready by you", "Reopened by you"]);
+  });
+
+  it("closes as Done or Dropped from the Backlog, Ready or Doing", () => {
+    expect(closeTask(db, human("a", "backlog"), "done").state).toBe("done");
+    expect(closeTask(db, human("b", "backlog"), "dropped").state).toBe("dropped");
+    expect(closeTask(db, human("c"), "dropped").state).toBe("dropped");
+    const d = human("d");
+    startTask(db, d);
+    expect(closeTask(db, d, "dropped").state).toBe("dropped");
+    expect(systemLines(d)).toEqual([STARTED_LINE, closedLine("dropped", "you")]);
+  });
+
+  it("from the CLI: start, ready, close and reopen, each line in task show", () => {
+    human();
+    expect(cli("task", "start", "1").out).toBe("Started default#1: it is Doing. Close it with attn task close 1, or put it back with attn task ready 1.\n");
+    expect(cli("task", "ready", "1").out).toBe("Task 1 is ready.\n");
+    cli("task", "start", "1");
+    expect(cli("task", "close", "1").out).toBe("Closed task 1 (done).\n");
+    expect(cli("task", "reopen", "1").out).toBe("Task 1 is reopened, in the Backlog. Release it with attn task ready 1.\n");
+    const shown = cli("task", "show", "1").out;
+    const order = ["Started by you", "Put back to Ready by you", "Started by you", "Closed as Done by you", "Reopened by you"];
+    let at = 0;
+    for (const line of order) {
+      at = shown.indexOf(line, at);
+      expect(at).toBeGreaterThan(-1);
+      at += line.length;
+    }
+  });
+
+  it("refuses to start a task of another type, naming that the daemon starts it", () => {
+    const a = agent();
+    expect(() => startTask(db, a)).toThrow(NotHumanTaskError);
+    const r = cli("task", "start", String(a));
+    expect(r.code).toBe(1);
+    expect(r.err).toBe(`default#${a} is an investigator task: the daemon starts it when it is Ready. attn task start is for a task you work yourself.\n`);
+    expect(getTask(db, a).state).toBe("ready");
+  });
+
+  it("refuses to start a held one, naming what it waits for, and one not Ready", () => {
+    const a = agent("first", "backlog");
+    const h = human("after", "ready", [a]);
+    expect(() => startTask(db, h)).toThrow(TaskHeldError);
+    const r = cli("task", "start", String(h));
+    expect(r.err).toBe(`default#${h} is held: it waits for default#${a} to be Done.\n`);
+    const b = human("in the backlog", "backlog");
+    expect(() => startTask(db, b)).toThrow(TaskNotReadyError);
+    expect(cli("task", "start", String(b)).err).toBe(`default#${b} is in backlog, not Ready: only a Ready task can be started.\n`);
+    expect(systemLines(h)).toEqual([]);
+  });
+
+  it("says a human task already Ready is so when task ready is asked again", () => {
+    const id = human();
+    expect(() => readyTask(db, id)).toThrow(TaskNotInBacklogError);
+    const r = cli("task", "ready", String(id));
+    expect(r.code).toBe(1);
+    expect(r.err).toBe(`Task ${id} is already Ready: a human task is made Ready from the Backlog, or put back to Ready from Doing.\n`);
+    // An agent's Ready task keeps today's refusal.
+    const a = agent();
+    expect(cli("task", "ready", String(a)).err).toBe(`Task ${a} is ready, not in the backlog; only a backlog task can be made ready.\n`);
+  });
+
+  it("keeps an agent's Doing task refused by task close and by task ready", () => {
+    const a = agent();
+    claimNextReadyTask(db);
+    expect(() => closeTask(db, a, "done")).toThrow(TaskDoingError);
+    expect(cli("task", "close", String(a)).err).toBe(`An agent is working on task ${a}; it can be closed once the agent hands it back.\n`);
+    expect(() => readyTask(db, a)).toThrow(TaskNotInBacklogError);
+  });
+
+  it("refuses pause, retry, watch and approve: it has no agent", () => {
+    const id = human();
+    startTask(db, id);
+    expect(() => requestPause(db, id)).toThrow(HumanTaskNoAgentError);
+    expect(() => retryTask(db, id)).toThrow(HumanTaskNoAgentError);
+    expect(() => approvePullRequest(db, id)).toThrow(HumanTaskNoAgentError);
+    expect(cli("task", "pause", "1").err).toBe("default#1 is a human task: it has no agent to pause; you work it yourself.\n");
+    expect(cli("task", "retry", "1").err).toBe("default#1 is a human task: it has no agent to retry; you work it yourself.\n");
+    expect(cli("task", "watch", "1").err).toBe("default#1 is a human task: it has no agent to watch; you work it yourself.\n");
+    expect(cli("task", "approve", "1").err).toBe("default#1 is a human task: it has no agent whose pull request to approve; you work it yourself.\n");
+    expect(getTask(db, id).state).toBe("doing");
+  });
+});
+
+// Criterion 2, in the core: the claim and a daemon start leave it alone.
+describe("the claim", () => {
+  it("never takes a Ready human task, and takes the agent's task behind it", () => {
+    const h = human();
+    const a = agent();
+    expect(claimNextReadyTask(db)?.id).toBe(a);
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    expect(getTask(db, h)).toMatchObject({ state: "ready", sessionId: null, started: false });
+  });
+
+  it("leaves a Doing human task Doing, with no line, when the daemon starts", () => {
+    const h = human();
+    startTask(db, h);
+    agent();
+    claimNextReadyTask(db);
+    expect(interruptDoingTasks(db)).toBe(1);
+    expect(getTask(db, h).state).toBe("doing");
+    expect(systemLines(h)).toEqual([STARTED_LINE]);
+  });
+});
+
+// Criterion 6.
+describe("task list --mine and --agents", () => {
+  it("lists only human tasks, or only the others, refuses both, and combines with the other options", () => {
+    addProject(db, "other");
+    human("Rotate the key");
+    agent("Say hello", "ready", [1]);
+    createTask(db, "Publish", work, "human", undefined, "backlog", "other", [], undefined, "high");
+    createTask(db, "Review", work, "investigator", undefined, "backlog", "other", [], undefined, "high");
+    closeTask(db, human("Done one"), "done");
+    expect(cli("task", "list", "--mine").out).toBe(
+      "default#1  ready    [🙋 human] Rotate the key\nother#3    backlog  High  [🙋 human] Publish\n",
+    );
+    expect(cli("task", "list", "--agents").out).toBe(
+      "default#2  ready    [🕵️ investigator] Say hello  (depends on default#1)\nother#4    backlog  High  [🕵️ investigator] Review\n",
+    );
+    const both = cli("task", "list", "--mine", "--agents");
+    expect(both.code).toBe(1);
+    expect(both.err).toBe("Give --mine or --agents, not both: without either, every task is listed.\n");
+    expect(cli("task", "list", "--mine", "--project", "other").out).toBe("other#3  backlog  High  [🙋 human] Publish\n");
+    expect(cli("task", "list", "--mine", "--min-priority", "high").out).toBe("other#3  backlog  High  [🙋 human] Publish\n");
+    expect(cli("task", "list", "--agents", "--sort", "priority").out.split("\n")[0]).toContain("other#4");
+    expect(cli("task", "list", "--mine", "--all").out).toContain("default#5  done");
+    expect(cli("task", "list", "--agents", "--project", "default", "--min-priority", "highest").out).toBe("No task matches.\n");
+  });
+});
+
+// Criterion 5, in the lists: a Ready human task that depends on an open task is held.
+describe("a held human task", () => {
+  it("is shown held in task list and task show", () => {
+    const a = agent("first", "backlog");
+    const h = human("mine after", "ready", [a]);
+    expect([...listHeld(db).keys()]).toEqual([h]);
+    expect(cli("task", "list").out).toBe(`default#1  backlog  [🕵️ investigator] first\ndefault#2  ready    [🙋 human] mine after  (depends on default#1)\n`);
+    expect(cli("task", "show", String(h)).out).toContain("Held: waiting for default#1 to be Done.\n");
+  });
+});
+
+// Criterion 12.
+describe("stats and usage", () => {
+  it("still run with human tasks in the store, open and Done", () => {
+    human("open one");
+    const d = human("done one");
+    startTask(db, d);
+    closeTask(db, d, "done");
+    const b = human("dropped one", "backlog");
+    closeTask(db, b, "dropped");
+    expect(() => flowStats(db, { days: 7 })).not.toThrow();
+    expect(() => usageSummary(db)).not.toThrow();
+    expect(() => claudeUsage(db)).not.toThrow();
+    const stats = cli("stats");
+    expect(stats.code).toBe(0);
+    expect(stats.err).toBe("");
+    const usage = cli("usage");
+    expect(usage.code).toBe(0);
+    expect(usage.err).toBe("");
+  });
+});
+
+// Criterion 9: the agents' tools.
+describe("the agents' tools", () => {
+  let endpoint: ToolEndpoint;
+  let client: Client;
+  const text = (r: Awaited<ReturnType<Client["callTool"]>>) => (r.content as { text: string }[])[0]!.text;
+
+  beforeEach(async () => {
+    endpoint = await startToolEndpoint(db, { onAsk: () => {}, onPassed: () => {}, onAnswered: () => {}, onPullRequest: () => {}, replyTimeLimitMs: 1000 });
+    mkdirSync(join(home, "repo"));
+    addProject(db, "demo");
+    createTask(db, "caller", join(home, "repo"), "investigator", undefined, "ready", "demo");
+    const token = endpoint.issueToken(claimNextReadyTask(db)!.id);
+    client = new Client({ name: "test", version: "0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${endpoint.port}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }));
+  });
+  afterEach(async () => {
+    await client.close();
+    await endpoint.close();
+  });
+
+  it("are described byte for byte as before human tasks: no tool offers the type human", async () => {
+    const { tools } = await client.listTools();
+    const before = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "agent-tools-before-human.json"), "utf8"));
+    expect(JSON.parse(JSON.stringify(tools))).toEqual(before);
+    expect(JSON.stringify(tools)).not.toContain("human");
+  });
+
+  it("create_task and file_triage refuse the type human, creating nothing", async () => {
+    const created = await client.callTool({ name: "create_task", arguments: { type: "human", title: "T", description: "d" } });
+    expect(created.isError).toBe(true);
+    expect(text(created)).toBe('"human" is the developer\'s own type of task: an agent cannot create one.');
+    const filed = await client.callTool({ name: "file_triage", arguments: { type: "human", title: "T", description: "d" } });
+    expect(filed.isError).toBe(true);
+    expect(text(filed)).toBe('"human" is the developer\'s own type of task: an agent cannot create one.');
+    expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
+  });
+
+  it("refusals that list the types do not offer human to an agent", async () => {
+    const unknown = await client.callTool({ name: "create_task", arguments: { type: "reviewer", title: "T", description: "d" } });
+    expect(text(unknown)).toBe('"reviewer" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
+    const renamed = await client.callTool({ name: "file_triage", arguments: { type: "feature", title: "T", description: "d" } });
+    expect(text(renamed)).toBe('"feature" is no longer a type of task: it was renamed "builder". The types are: builder, fixer, investigator, designer, lead.');
+    const blank = await client.callTool({ name: "create_task", arguments: { type: " ", title: "T", description: "d" } });
+    expect(text(blank)).toBe("A task needs a type. The types are: builder, fixer, investigator, designer, lead.");
+    createTask(db, "x", join(home, "repo"), "investigator", undefined, "backlog", "demo");
+    const edited = await client.callTool({ name: "edit_task", arguments: { task: 2, type: "nope" } });
+    expect(text(edited)).toBe('"nope" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
+    // The developer's CLI names it.
+    expect(cli("task", "create", "--type", "nope", "x").err).toBe('"nope" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.\n');
+  });
+
+  it("ready_task refuses a human task the developer is working on, and makes a Backlog one Ready as any task", async () => {
+    createTask(db, "in the backlog", join(home, "repo"), "human", undefined, "backlog", "demo");
+    createTask(db, "at work", join(home, "repo"), "human", undefined, "ready", "demo");
+    startTask(db, 3);
+    const doing = await client.callTool({ name: "ready_task", arguments: { task: 3 } });
+    expect(doing.isError).toBe(true);
+    expect(text(doing)).toBe("demo#3 is the developer's own task and they are working on it (Doing): only the developer can put it back to Ready.");
+    expect(getTask(db, 3).state).toBe("doing");
+    expect(systemLines(3)).toEqual([STARTED_LINE]);
+    const backlog = await client.callTool({ name: "ready_task", arguments: { task: 2 } });
+    expect(backlog.isError).toBeFalsy();
+    expect(getTask(db, 2).state).toBe("ready");
+  });
+
+  it("close_task refuses a human task the developer is working on, and closes one in the Backlog or Ready as any task", async () => {
+    createTask(db, "in the backlog", join(home, "repo"), "human", undefined, "backlog", "demo");
+    createTask(db, "at work", join(home, "repo"), "human", undefined, "ready", "demo");
+    startTask(db, 3);
+    const doing = await client.callTool({ name: "close_task", arguments: { task: 3 } });
+    expect(doing.isError).toBe(true);
+    expect(text(doing)).toBe("demo#3 is the developer's own task and they are working on it (Doing): only the developer can close it.");
+    const dropped = await client.callTool({ name: "close_task", arguments: { task: 3, drop: true } });
+    expect(text(dropped)).toBe("demo#3 is the developer's own task and they are working on it (Doing): only the developer can close it.");
+    expect(getTask(db, 3).state).toBe("doing");
+    const backlog = await client.callTool({ name: "close_task", arguments: { task: 2 } });
+    expect(backlog.isError).toBeFalsy();
+    expect(getTask(db, 2).state).toBe("done");
+  });
+
+  it("edit_task refuses a change of type to or from human, and edits a human task otherwise", async () => {
+    createTask(db, "an agent's", join(home, "repo"), "investigator", undefined, "backlog", "demo");
+    createTask(db, "the developer's", join(home, "repo"), "human", undefined, "backlog", "demo");
+    const to = await client.callTool({ name: "edit_task", arguments: { task: 2, type: "human" } });
+    expect(to.isError).toBe(true);
+    expect(text(to)).toBe('A change of type to or from "human" is the developer\'s to make: an agent cannot make it.');
+    const from = await client.callTool({ name: "edit_task", arguments: { task: 3, type: "investigator" } });
+    expect(from.isError).toBe(true);
+    expect(text(from)).toBe('A change of type to or from "human" is the developer\'s to make: an agent cannot make it.');
+    expect([getTask(db, 2).type, getTask(db, 3).type]).toEqual(["investigator", "human"]);
+    const model = await client.callTool({ name: "edit_task", arguments: { task: 3, model: "haiku" } });
+    expect(text(model)).toBe("A human task has no model: you work it yourself, no agent runs it. Give it no model.");
+    const titled = await client.callTool({ name: "edit_task", arguments: { task: 3, title: "Mine" } });
+    expect(titled.isError).toBeFalsy();
+    expect(getTask(db, 3).title).toBe("Mine");
+  });
+});
+
+// Criteria 2 and 5, with a daemon and the fake agent.
+describe("the daemon", () => {
+  let daemon: Daemon | undefined;
+  const saved = { bin: process.env.ATTN_CLAUDE_BIN, record: process.env.FAKE_AGENT_RECORD, ask: process.env.FAKE_AGENT_ASK };
+  let record: string;
+  beforeEach(() => {
+    record = join(home, "record.jsonl");
+    process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+    process.env.FAKE_AGENT_RECORD = record;
+    process.env.FAKE_AGENT_ASK = "q";
+  });
+  afterEach(async () => {
+    await daemon?.stop();
+    daemon = undefined;
+    for (const [k, v] of [["ATTN_CLAUDE_BIN", saved.bin], ["FAKE_AGENT_RECORD", saved.record], ["FAKE_AGENT_ASK", saved.ask]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+  async function start(): Promise<void> {
+    const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 20, print: () => {}, maxAgents: 1, noAskRetries: 0 });
+    if ("alreadyRunning" in started) throw new Error("daemon already running");
+    daemon = started.daemon;
+  }
+  async function until(check: () => boolean, what: string): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+  const starts = () => (existsSync(record) ? readFileSync(record, "utf8").split("\n").filter((l) => l.includes('"event":"start"')).length : 0);
+  const fresh = () => {
+    const d = openDatabase();
+    return { state: (id: number) => getTask(d, id), close: () => d.close() };
+  };
+  const stateOf = (id: number) => {
+    const d = fresh();
+    try {
+      return d.state(id);
+    } finally {
+      d.close();
+    }
+  };
+
+  it("never starts a Ready human task: no worktree, session or log, while it runs the agent's task beside it", async () => {
+    const h = human();
+    const a = agent();
+    await start();
+    await until(() => stateOf(a).state === "attention", "the agent's task to ask");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(stateOf(h)).toMatchObject({ state: "ready", sessionId: null, worktree: null, started: false });
+    expect(starts()).toBe(1);
+    expect(existsSync(join(home, "logs", `task-${h}.log`))).toBe(false);
+    expect(existsSync(join(home, "worktrees")) ? readdirSync(join(home, "worktrees")) : []).not.toContain(`task-${h}`);
+    expect(existsSync(join(home, "runs", `task-${h}.home`))).toBe(false);
+  });
+
+  it("holds a Ready agent's task that depends on a human task, and starts it once the human task is Done", async () => {
+    const h = human();
+    const a = agent("after the key", "ready", [h]);
+    await start();
+    await new Promise((r) => setTimeout(r, 200));
+    expect(stateOf(a)).toMatchObject({ state: "ready", sessionId: null });
+    expect(starts()).toBe(0);
+    startTask(db, h);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(starts()).toBe(0);
+    closeTask(db, h, "done");
+    await until(() => stateOf(a).state === "attention", "the agent's task to start and ask");
+    expect(starts()).toBe(1);
+  });
+
+  it("leaves a Doing human task Doing across a stop and a start, with no line written", async () => {
+    const h = human();
+    startTask(db, h);
+    await start();
+    await daemon!.stop();
+    daemon = undefined;
+    await start();
+    expect(stateOf(h).state).toBe("doing");
+    expect(systemLines(h)).toEqual([STARTED_LINE]);
+  });
+});

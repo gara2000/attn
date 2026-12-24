@@ -30,6 +30,9 @@ Core owns:
 - Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` only, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
 - The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `attn status`, and `attn move-store`, refused while a daemon runs or a task has a worktree in the old home.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
+  A type may have no routine (ADR 0018): `human`, whose entry says `developer`, has no routine, deliverable, worktree or model, and is read through that one field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES`), never its name.
+  Its tasks are moved by the developer (`startTask`, `readyTask` from Doing, `closeTask` from Doing), each move a `system` line (`STARTED_LINE`, `PUT_BACK_LINE`, `closedLine`, `REOPENED_LINE`); the claim and `interruptDoingTasks` leave them out, so the daemon never starts one.
+  The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`).
 - The developer's own types of task (`src/core/custom-types.ts`, ADR 0016): the table `custom_types`, one row each (name, icon, summary, hand-back, doc title, opening text, phases as JSON), and their rules and limits, there and nowhere else.
   The CLI (`attn type …`) and the page's Types screen write them, through the same functions; no agent tool reaches them.
   What a task's type decides, built in or custom (its hand-back and its kind of worktree), is read through `typeRules` there, by the core's type check, hand-back check and `pull_request` refusal and by the daemon's choice of worktree.

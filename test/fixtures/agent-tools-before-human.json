@@ -1,0 +1,636 @@
+[
+  {
+    "name": "ask",
+    "description": "Ask the developer a question, or tell them the work is finished and ready to check. This is the only way to reach the developer. Your turn must end right after calling it. kind says what you want from them: question (a decision or information; the default), plan (a plan waits for their approval) or handback (the work is finished, please check it). decisions (optional) are choices the developer can answer by picking: use them for a real choice between named alternatives, with the one you recommend. The developer can always answer in their own words instead. You get the answer as plain text.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "question: you need a decision or information (the default, so a plain question needs no kind). plan: a plan waits for the developer's approval. handback: the work is finished, please check it. waiting: only for a lead task, which waits for its slices; it is not for the developer, and attn answers it itself when a slice asks.",
+          "type": "string",
+          "enum": [
+            "question",
+            "plan",
+            "handback",
+            "waiting"
+          ]
+        },
+        "decisions": {
+          "description": "At most 5 decisions. Each has a title (one line), 2 to 4 options (a label of one line, different from the others', and optionally a detail of at most 5 lines), and optionally recommended: the number of the option you recommend, counted from 1.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "recommended": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "title",
+              "options"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "impossible": {
+          "description": "Only with kind handback, and only when this task's type requires a deliverable (such as a pull request) that cannot be delivered: say why. Attn refuses a hand-back that lacks the deliverable unless this says why; the developer reads it with your hand-back.",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Files to attach to this entry, shown with it in the conversation: paths relative to your working directory, or absolute, each inside it (the worktree or the task's directory). Pictures (PNG, JPEG, GIF, WebP) of at most 5 MB and PDFs of at most 10 MB, judged by their content; at most 5 per entry, each named by its file's name (at most 255 characters). If one is refused, the whole call is, and nothing is recorded.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "pull_request",
+    "description": "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Attn then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "doc_write",
+    "description": "Write a doc: a titled Markdown text kept by attn, for anything too long for an ask (a plan, findings, a report). scope \"task\" (the default) attaches it to this task; scope \"project\" puts it among the project's own docs, for every task of the project; use it only when the developer or the task explicitly asks. A project doc can be put in a folder (folder: one name of lower case letters, digits and dashes, such as \"adr\" for decisions; a task doc has none); omitted when replacing, the doc keeps its folder. A doc with the same title in that place is replaced, titles being unique across the project's folders. At most 200000 characters. It does not reach the developer: name the doc in your ask when they should read it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "task",
+            "project"
+          ]
+        },
+        "folder": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "doc_read",
+    "description": "Read a doc of this task's project by its number (from doc_list): this task's docs, the project's own docs, and other tasks' docs of the project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "number"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "doc_list",
+    "description": "List the docs of this task's project: number, folder/title, where each belongs (this task, the project, or another task, which you can read but not write), and when it was last written. A project's own docs can be sorted into folders (for example adr for decisions); give folder to list only that folder's docs, without reading every doc.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "create_task",
+    "description": "Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: give model, the one best suited to the new task's work, rather than leaving the default: haiku for small, mechanical work (a typo, a rename, a one-line fix), sonnet for ordinary features and bug fixes, opus for hard design, investigation or changes across many parts. Any name Claude Code accepts works (an alias or a full id); left out, the task runs on the default model. depends_on (optional) lists the numbers of existing tasks, this one (number 1) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of builder, fixer, investigator, designer, lead; it chooses the new task's routine and what it hands back (builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc). priority (optional) is one of highest, high, medium, low, lowest; left out, a task created by a lead gets the lead's priority as it is now, and any other task is medium. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most 20 tasks per task (the setting agents.tasks-per-task, closed and dropped ones counted). It does not reach the developer: report with ask as usual.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The new task's title: a short name for the board and the lists, on one line, at most 80 characters. It names the task; the description says the rest."
+        },
+        "description": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "model": {
+          "description": "The model the new task's agent runs on, chosen for its work: haiku (small, mechanical), sonnet (ordinary features and fixes), opus (hard design, investigation, wide changes), or a full model id. Left out: the default model.",
+          "type": "string"
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "type": {
+          "type": "string",
+          "description": "The new task's type, required: one of builder, fixer, investigator, designer, lead (builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc)."
+        },
+        "priority": {
+          "description": "highest, high, medium, low or lowest; see the tool's description for what it is when left out.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "type"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "file_triage",
+    "description": "File a problem you noticed that is outside your task (a bug, a wrong doc, something worth a look), for the developer to triage, instead of fixing it yourself. Look first: list the open triage tasks with triage_list, and when the problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to it with triage_seen instead of filing it again. Give the title, the problem in a few words, and the description: what is wrong, where, and how you saw it, written for someone without your context. Give its type, the kind of work it calls for: fixer for a bug, builder for something to build, investigator when the cause or the answer is still to be found, designer for a choice to weigh. Choose its model: give model, the one best suited to the new task's work, rather than leaving the default: haiku for small, mechanical work (a typo, a rename, a one-line fix), sonnet for ordinary features and bug fixes, opus for hard design, investigation or changes across many parts. Any name Claude Code accepts works (an alias or a full id); left out, the task runs on the default model. priority (optional) is one of highest, high, medium, low, lowest; left out, it is medium. Attn does the rest: the task is created in the developer's backlog, marked as triage filed by this task, in this task's project and directory, and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. When the description is close to an open triage task, nothing is filed and the reply names that task: add a sighting with triage_seen if it is the same problem, or call file_triage again with confirm true if it is not. Counts towards the 20 tasks one task may create (the setting agents.tasks-per-task). It does not reach the developer: report with ask as usual.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "The new task's title: a short name for the board and the lists, on one line, at most 80 characters. It names the task; the description says the rest."
+        },
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string",
+          "description": "The new task's type, required: one of builder, fixer, investigator, designer, lead (builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc)."
+        },
+        "model": {
+          "description": "The model the new task's agent runs on, chosen for its work: haiku (small, mechanical), sonnet (ordinary features and fixes), opus (hard design, investigation, wide changes), or a full model id. Left out: the default model.",
+          "type": "string"
+        },
+        "priority": {
+          "description": "highest, high, medium, low or lowest; see the tool's description for what it is when left out.",
+          "type": "string"
+        },
+        "confirm": {
+          "description": "true: file it even though an open triage task looks close, because you checked and it is a different problem. Leave it out otherwise.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "type"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "triage_list",
+    "description": "List the open triage tasks of every project (problems agents filed with file_triage; the same problem may have been filed from any project): for each, its number, its title, when it was filed and how many times it was seen. Read one in full with triage_read. Call it before file_triage, to see whether your problem is already filed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "triage_read",
+    "description": "Read one open triage task in full by its number (from triage_list): its whole description and every sighting added to it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "triage_seen",
+    "description": "Say that you saw the problem of an open triage task again, instead of filing it a second time: the same cause, or the same symptom in the same place, not merely the same file. text is a short note: what you saw, where, on which commit, and anything new (a reproduction, a cause, a count), at most 2000 characters. It is added to that task's conversation and counted as a sighting, which the developer sees. It starts nothing, notifies nobody and does not count towards the tasks this task may create. Once per triage task; not for a task this task filed. It does not reach the developer: mention it in your ask or pull request when it matters.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "task_list",
+    "description": "List the tasks of this task's project, oldest first, one per line: its number, its state, its type and its name, and when it is held, the tasks it waits for. Only open tasks (Backlog, Ready, Doing, Attention, Failed) unless closed is true, which adds Done and Dropped ones. Read one in full with task_read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "closed": {
+          "type": "boolean"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "task_read",
+    "description": "Read one task of this task's project, this one included, by its number (from task_list), in any state. Without part or after: its state, title, type, model, who created it, what it depends on and what needs it, its directory, worktree and branch, its pull requests, its docs (read them with doc_read), its description and its whole conversation (questions, answers, the developer's messages, notes, sightings, attn's lines), each entry numbered, the reply ending with the number of the last one. Use it when you need the task whole. With part \"ask\": only its state, title, type, pull requests and its open ask (kind and text), or that it has none; use it to answer or judge an ask. With after (an entry's number from an earlier read): the same heading and only the entries after that number, or that there is none; use it to read what is new since your last read. part \"ask\" given with after wins: after is ignored. Any other value of part is refused. Nothing is remembered of what you read. Tasks of other projects cannot be read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "part": {
+          "type": "string",
+          "enum": [
+            "ask"
+          ]
+        },
+        "after": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "edit_task",
+    "description": "Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type, priority and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most 80 characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of builder, fixer, investigator, designer, lead (a task always has one), and can change only until the task first starts. priority is one of highest, high, medium, low, lowest. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "description": {
+          "type": "string"
+        },
+        "title": {
+          "description": "The task's new title, or null to remove it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "description": "The model its agent runs on, or null for the default.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "type": {
+          "description": "Its new type; only until it first starts.",
+          "type": "string"
+        },
+        "depends_on": {
+          "description": "The numbers of the tasks it is to depend on, replacing the list; [] clears it.",
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "priority": {
+          "description": "Its new priority: highest, high, medium, low or lowest.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "ready_task",
+    "description": "Make a Backlog task of this task's project Ready, by its number, as the developer does with attn task ready: the daemon then starts its agent, or holds it until each task it depends on is Done. Only a task in the Backlog, and never this task itself. Use it only when the developer asked for it, in this task's description or in an answer to one of your asks; never on your own initiative. It does not reach the developer: mention it in your ask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "close_task",
+    "description": "Close a task of this task's project, by its number, as the developer does with attn task close: as Done (the work is accepted, or not needed any more), or with drop true as Dropped (abandoned). A task an agent is working on (Doing) is refused, and so is one already closed, and this task itself: hand it back with ask instead. Closing cannot be undone. Use it only when the developer asked for it, in this task's description or in an answer to one of your asks; never on your own initiative. It does not reach the developer: mention it in your ask.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "drop": {
+          "description": "true: close it as Dropped (abandoned). Left out: as Done.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "task"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "note",
+    "description": "Add a line to this task's conversation and carry on working: to acknowledge a message the developer sent while you worked, or for a milestone the task asked to be told about. It notifies nobody and does not end your turn; it is not an ask, and you must still call ask before you stop. Never for a question or the final report: those go through ask. At most 2000 characters, and at most 50 notes per task (500 for a lead).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Files to attach to this entry, shown with it in the conversation: paths relative to your working directory, or absolute, each inside it (the worktree or the task's directory). Pictures (PNG, JPEG, GIF, WebP) of at most 5 MB and PDFs of at most 10 MB, judged by their content; at most 5 per entry, each named by its file's name (at most 255 characters). If one is refused, the whole call is, and nothing is recorded.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "answer_task",
+    "description": "Only for a lead task: answer the open ask of a task you created, by its number, in the developer's place. text is your whole answer, written for that task's agent: it gets it marked as its lead's, not the developer's, and resumes. Use it for what the Brief settles, for a detail that stays inside the slice and is cheap to undo, to approve a plan that fits its contract, or to send a hand-back back when a criterion is unmet or unproved. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting (the developer or attn answered it meanwhile), and when you already passed the ask on. It does not reach the developer.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "pass_to_developer",
+    "description": "Only for a lead task: pass the open ask of a task you created, by its number, on to the developer, instead of answering it. recommendation says what you recommend and why you did not answer yourself (for a hand-back you checked: what you checked, criterion by criterion); the developer reads it above the ask. The ask then appears in the developer's queue and they are notified; they answer the task directly, and you are told their answer with a later event. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting, and when the ask was already passed on.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "recommendation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "recommendation"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "check_log",
+    "description": "The logs of the checks that failed on this task's pull request, fetched by attn with gh: use it instead of `gh run view --log-failed`, whose logs are on a host you cannot reach when you run confined. Without url, every open pull request registered for this task; with url, that one, which must be registered for it. For each failed check: its name, its link, and the failed steps' log, cut to its last 200 lines (at most 20000 characters) with a line saying so when it is longer; or one line saying why its log could not be fetched. It reads the checks of the pull request's head commit as GitHub has them now: checks still running are named, not waited for.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string"
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "doc_edit",
+    "description": "Change part of a doc without sending the rest: replace an exact text of it, as Claude Code's Edit tool does in a file. Give the doc's title, the old_text (exactly as it is in the doc, with its spaces and line breaks) and the new_text. It is refused, and nothing changes, when there is no doc of that title in that place, when old_text is not in it or is found more than once (give more text around it), when the two texts are the same, when the result would pass 200000 characters, or when the doc is another task's. scope \"task\" (the default) is this task's docs; scope \"project\" the project's own. Use doc_write to write a doc whole or when most of it changes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "old_text": {
+          "type": "string"
+        },
+        "new_text": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "task",
+            "project"
+          ]
+        }
+      },
+      "required": [
+        "title",
+        "old_text",
+        "new_text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "reply_comment",
+    "description": "Reply in the thread of a comment left on a line or a file of this task's pull request on GitHub, one attn sent you in an automatic answer: comment is its number as that answer gives it, text your reply, one or two sentences, at most 500 characters. Attn posts it under the developer's GitHub login, adds a blank line and the line `🤖 AI generated` under it, and returns the reply's link. Use it for every comment you were sent, addressed or not, once each: a comment that already has attn's reply after it is refused. Never post on GitHub with gh yourself.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "comment": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "comment",
+        "text"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

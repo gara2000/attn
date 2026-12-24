@@ -278,7 +278,7 @@ attn task edit 3 --priority low                      # Task 3 has priority Low n
 
 A task can have a **type**, which says what kind of work it is: it chooses the routine its agent follows and what the agent must hand back.
 Types are built into attn, the same for every project.
-There are five:
+There are six, five for agents and one for you:
 
 - `builder`: plan, build with tests, open a pull request, make it green and mergeable; it hands back a pull request and works in a worktree on its own branch, so it is refused in a directory that is not in a git repository.
 - `fixer` reproduces the bug with a failing test before fixing it (or, when a test is not possible, with exact steps and what they print), diagnoses the cause, plans, fixes as small as the cause allows, and hands back a pull request that names the reproducing test and shows it failed before the fix and passes after; if it cannot reproduce the bug it asks instead of guessing.
@@ -295,6 +295,7 @@ There are five:
   Once you approve the Brief, it creates the slices, makes Ready those that depend on nothing (the others wait in the Backlog), then hands back naming them.
   Then it stays: each ask of a slice's agent reaches the lead before you, and it answers it or passes it on to you with a recommendation (below, "A lead answers its slices first").
   After each merge it revises the slices left and releases those the merge unblocked, and once every slice is Done it hands back (below, "A lead follows its slices to the end").
+- `human`: a task you work yourself (ADR 0018), beside the agents' tasks; no agent starts it, and it has no routine, no hand-back, no worktree and no model (below, "Tasks you work yourself").
 
 Each type has its emoji, a person doing its job, shown before its name in `task list`, `task show` and on the page (its card, its screen, the board's Type filter and the new-task form):
 
@@ -303,11 +304,12 @@ Each type has its emoji, a person doing its job, shown before its name in `task 
 - 🕵️ `investigator`, the detective who finds out
 - 🧙 `designer`, the mage who weighs and decides
 - 🧑‍✈️ `lead`, the captain who leads the crew without owning the ship
+- 🙋 `human`, a raised hand: yours
 
 The types were named after the work until 6 Dec 2026: `feature`, `bugfix`, `investigation` and `design` are now `builder`, `fixer`, `investigator` and `designer`.
 Tasks stored under the old names were renamed when the store was upgraded, and an old name given for a task (`--type`, the agents' tools, the page) is refused with its new name.
 
-Every task has a type: `task create` without `--type` is refused with the list of types (`A task needs a type. The types are: builder, fixer, investigator, designer, lead.`), and so are the New task form, the page's API and an agent's `create_task` and `file_triage`.
+Every task has a type: `task create` without `--type` is refused with the list of types (`A task needs a type. The types are: builder, fixer, investigator, designer, lead, human.`), and so are the New task form, the page's API and an agent's `create_task` and `file_triage`.
 There is no default and no "None".
 
 ```bash
@@ -315,7 +317,7 @@ attn task create --type builder "Add a --json option"  # Created task default#5 
 attn task create --type investigator "Why is the test suite slow?"  # Created task default#6 (ready, investigator) in /work/app
 attn task create --type designer "Design tags for tasks"  # Created task default#7 (ready, designer) in /work/app
 attn task create --type lead "Add a --json option to task list"  # Created task default#8 (ready, lead) in /work/app
-attn task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.
+attn task create --type nonsense "x"                   # "nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.
 attn task create --type feature "x"                    # "feature" is no longer a type of task: it was renamed "builder". The types are: …
 attn task list                                         # default#5  ready  [👷 builder] Add a --json option
 attn task show 5                                       # Type: 👷 builder
@@ -332,6 +334,33 @@ An investigator's or a designer's agent that registers a pull request is refused
 A lead's is refused too.
 An agent that cannot deliver says why (the `ask` tool's `impossible`), and its reason is shown with the hand-back, `Handed back without a pull request: <why>`.
 Questions and plans are never refused.
+
+### Tasks you work yourself
+
+A task of type `human` is yours to do (ADR 0018): review this, publish that, decide something.
+It sits beside the agents' tasks, in the same states, and you move it yourself; the daemon never starts it, and it takes no `--model`.
+It starts where `task.start` says, as any task you create, and records its directory, as any task does.
+
+```bash
+attn task create --type human --title "Rotate the key" "Rotate the deploy key"  # Created task default#1 (ready, human) in /work/app
+attn task create --type investigator --depends-on 1 "Say hello"                # held until default#1 is Done
+attn task start 1      # Started default#1: it is Doing. …
+attn task ready 1      # back from Doing to Ready
+attn task close 1      # Done (--drop: Dropped), from the Backlog, Ready or Doing
+attn task reopen 1     # back to the Backlog
+attn task list --mine  # only your tasks; --agents: only the agents'
+```
+
+`task start` takes a Ready human task to Doing.
+It is refused on a task of another type (`default#2 is an investigator task: the daemon starts it when it is Ready. …`), and on a held one (`default#3 is held: it waits for default#2 to be Done.`).
+Each move (start, back to Ready, close, reopen) writes a line in the task's conversation: `Started by you`, `Put back to Ready by you`, `Closed as Done by you`, `Reopened by you`.
+Dependencies work both ways: an agent's task that depends on yours is held until yours is Done, and yours, made Ready while it depends on an open task, is shown held in `task list` and `task show` and cannot be started.
+`task pause`, `task retry`, `task watch` and `task approve` refuse a human task: it has no agent.
+`task tell` still keeps a message on it, as on any task not running.
+`task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
+An agent's tools neither offer nor accept the type `human`: `create_task` and `file_triage` refuse it, and `edit_task` refuses a change of type to or from it.
+An agent's `ready_task` and `close_task` treat a human task as any task, and refuse one you are working on (Doing): only you put it back to Ready or close it from there.
+`task edit --type` changes a task never started to or from `human`, as any type; a human task you started still counts as never started, since no agent ran it.
 
 ### Types of your own
 
