@@ -543,7 +543,7 @@ describe("task docs on the task page", () => {
     scheduler.late = true;
     fireEvent.click(within(viewer).getByRole("button", { name: "Delete" }));
     fireEvent.click(within(screen.getByRole("group", { name: "Delete Plan" })).getByRole("button", { name: "Delete doc" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Docs" })).toBeNull());
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Docs" })).getByText("No docs yet.")).toBeTruthy());
     expect(posts).toEqual([{ path: "/api/docs/3/delete", body: {} }]);
     // The router changes the address in a render of its own, which can come after the section has gone.
     await waitFor(() => expect(address()).toBe("/tasks/12"));

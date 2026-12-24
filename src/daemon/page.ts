@@ -69,6 +69,9 @@ import {
   DocChangedError,
   DocTitleError,
   DocTitleTakenError,
+  DocOtherProjectError,
+  HandBackDocMoveError,
+  TaskDocFolderError,
   editDoc,
   createTask,
   EmptyMessageError,
@@ -869,6 +872,14 @@ export type NewDocRequest = z.infer<typeof NewDocRequest>;
 export const EditDocRequest = z.object({ title: z.string(), body: z.string(), since: z.string() });
 export type EditDocRequest = z.infer<typeof EditDocRequest>;
 
+/** The body of `POST /api/tasks/<number>/docs`: a new doc on that task. */
+export const NewTaskDocRequest = z.object({ title: z.string(), body: z.string() });
+export type NewTaskDocRequest = z.infer<typeof NewTaskDocRequest>;
+
+/** The body of `POST /api/docs/<number>/move`: the task it goes onto, or null for the project's own docs. */
+export const MoveDocRequest = z.object({ task: z.number().int().positive().nullable() });
+export type MoveDocRequest = z.infer<typeof MoveDocRequest>;
+
 /** The body of `POST /api/docs/<number>/delete`: nothing to say. */
 export const DeleteDocRequest = z.object({});
 export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
@@ -1128,6 +1139,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskAlreadyClosedError ||
     err instanceof DocChangedError ||
     err instanceof DocTitleTakenError ||
+    err instanceof DocOtherProjectError ||
+    err instanceof HandBackDocMoveError ||
     err instanceof TaskNotInBacklogError ||
     err instanceof TaskNotFailedError ||
     err instanceof TaskNotClosedError ||
@@ -1159,6 +1172,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof RelativeDirectoryError ||
     err instanceof DocTitleError ||
     err instanceof DocBodyError ||
+    err instanceof TaskDocFolderError ||
     err instanceof ProjectNameError ||
     err instanceof SelfDependencyError ||
     err instanceof UnknownTaskTypeError ||
@@ -1840,6 +1854,35 @@ export function pageApp(
     try {
       const doc = addDoc(db, { project: c.req.param("name") }, parsed.data.title, parsed.data.body);
       return c.json(docDetail(doc) satisfies DocDetail);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // Add a doc to a task, as `attn doc add --task <number>` does, in any state of the task.
+  app.post("/api/tasks/:id/docs", async (c) => {
+    const parsed = NewTaskDocRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const text = c.req.param("id");
+    const id = taskNumber(text);
+    if (id === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    try {
+      const doc = addDoc(db, { task: id }, parsed.data.title, parsed.data.body);
+      return c.json(docDetail(doc) satisfies DocDetail);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // Move a doc onto a task of its project, or back among the project's own docs, as `attn doc edit --task / --no-task` does.
+  app.post("/api/docs/:id/move", async (c) => {
+    const parsed = MoveDocRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const text = c.req.param("id");
+    const id = taskNumber(text);
+    try {
+      if (id === undefined) throw new UnknownDocError(text);
+      return c.json(docDetail(editDoc(db, id, { task: parsed.data.task })) satisfies DocDetail);
     } catch (err) {
       return refused(err);
     }

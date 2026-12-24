@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
-import { ChevronRight, Pencil, Trash2 } from "lucide-react";
-import { deleteDoc, docQuery, isNotFound, type DocDetail } from "./api.js";
+import { ArrowRightLeft, ChevronRight, Pencil, Trash2 } from "lucide-react";
+import { deleteDoc, docQuery, isNotFound, moveDoc, tasksQuery, type DocDetail } from "./api.js";
+import { PlaceSelect } from "./DocEditor.js";
 import { agoText, DocsLayout, writer } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 
@@ -142,6 +143,121 @@ export function DeleteDoc({ doc, onDeleted }: { doc: { id: number; title: string
 }
 
 /**
+ * Move a doc, from a popover by the button (as Delete's, the same keys): Move to, a choice of the places of its project
+ * other than its own (the project's own docs, each of its tasks, open and closed, newest first), then Cancel and Move doc.
+ * Escape and a click outside close it, the focus going back to Move. A refusal (a title taken there, the doc a task hands
+ * back) is shown as the core says it, beside Move. Moved, the doc stays open, in its new place.
+ */
+export function MoveDoc({ doc }: { doc: DocDetail }) {
+  const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [choice, setChoice] = useState<string>();
+  const root = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const select = useRef<HTMLSpanElement>(null);
+  const tasks = useQuery({ ...tasksQuery({ project: doc.project, closed: true }), enabled: open });
+  const others = (tasks.data ?? []).filter((t) => t.id !== doc.taskId).sort((a, b) => b.id - a.id);
+  // The first place offered: the project's own docs for a task doc, else the newest task.
+  const value = choice ?? (doc.taskId !== null ? "" : others[0] === undefined ? "" : String(others[0].id));
+  const nowhere = doc.taskId === null && tasks.data !== undefined && others.length === 0;
+  const move = useMutation({
+    mutationFn: () => moveDoc(doc.id, value === "" ? null : Number(value)),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries();
+    },
+  });
+  const back = () => trigger.current?.focus({ preventScroll: true });
+  const close = () => {
+    setOpen(false);
+    back();
+  };
+  useLayoutEffect(() => {
+    if (open) select.current?.querySelector("select")?.focus({ preventScroll: true });
+  }, [open, tasks.data]);
+  useEffect(() => {
+    if (move.isError) back();
+  }, [move.isError]);
+  useEffect(() => {
+    if (!open) return;
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    };
+    const outside = (e: MouseEvent) => {
+      if (root.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
+    document.addEventListener("keydown", escape, true);
+    document.addEventListener("mousedown", outside);
+    return () => {
+      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("mousedown", outside);
+    };
+  }, [open]);
+  return (
+    <span ref={root} className="relative inline-flex flex-wrap items-center gap-2">
+      <button
+        ref={trigger}
+        type="button"
+        className="btn"
+        aria-expanded={open}
+        disabled={move.isPending}
+        onClick={() => {
+          if (open) return close();
+          move.reset();
+          setChoice(undefined);
+          setOpen(true);
+        }}
+      >
+        <ArrowRightLeft aria-hidden="true" className="size-4" />
+        Move
+      </button>
+      {open && (
+        <span
+          ref={select}
+          role="group"
+          aria-label={`Move ${doc.title}`}
+          tabIndex={-1}
+          className="popover absolute right-0 top-full z-30 mt-1 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 text-left outline-none"
+        >
+          <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
+            Move to
+            {nowhere ? (
+              <span className="font-normal text-ink-muted">{doc.project} has no task to move it to.</span>
+            ) : (
+              <PlaceSelect project={doc.project} value={value} onChange={setChoice} except={doc.taskId} label="Move to" className="field" />
+            )}
+          </label>
+          <span className="flex justify-end gap-2">
+            <button type="button" className="btn btn-quiet h-8" onClick={close}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary h-8"
+              disabled={move.isPending || nowhere || tasks.data === undefined}
+              onClick={() => {
+                setOpen(false);
+                move.mutate();
+              }}
+            >
+              Move doc
+            </button>
+          </span>
+        </span>
+      )}
+      {move.error !== null && (
+        <span role="alert" className="text-[13px] text-danger-ink">
+          {move.error.message}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
  * One doc: a bar that stays at the top while the text scrolls (where it belongs, its title, Edit and Delete), except in a
  * window under 500 px high, where a long title would leave little of the text: there it scrolls away with the text;
  * then the line of where it belongs, who wrote it last and when, and its text rendered.
@@ -180,6 +296,7 @@ export function Doc({ doc, now, onDeleted }: { doc: DocDetail; now: number; onDe
             <Pencil aria-hidden="true" className="size-4" />
             Edit
           </Link>
+          <MoveDoc doc={doc} />
           <DeleteDoc doc={doc} onDeleted={onDeleted} />
         </div>
       </header>

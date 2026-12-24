@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { Columns2, Eye, Pencil } from "lucide-react";
-import { addDoc, docQuery, editDoc, isNotFound, type DocDetail } from "./api.js";
+import { addDoc, addTaskDoc, docQuery, editDoc, isNotFound, tasksQuery, type DocDetail, type TaskCard } from "./api.js";
 import { DocsLayout } from "./DocsView.js";
 import { Markdown } from "./Markdown.js";
 
@@ -21,6 +21,8 @@ export function DocEditor(props: {
   cancelTo: string;
   /** Shown above the box, e.g. that the doc changed since it was opened. */
   notice?: string;
+  /** Shown first in the form, above the title: where a new doc goes. */
+  place?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(props.initial.title);
@@ -86,6 +88,7 @@ export function DocEditor(props: {
           {props.notice}
         </p>
       )}
+      {props.place}
       <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
         Title
         <input className="field text-base" value={title} disabled={save.isPending} onChange={(e) => setTitle(e.target.value)} />
@@ -131,23 +134,79 @@ const VIEWS: [View, string, typeof Pencil][] = [
   ["preview", "Preview", Eye],
 ];
 
-/** The New doc screen, at `/docs/new?project=<name>`: a project doc, beside the project's tree (the default project's without a name). */
+/** A task as the Place and Move choices name it: `demo#12 Its title`. */
+export const placeLabel = (project: string, task: Pick<TaskCard, "id" | "title">) => `${project}#${task.id} ${task.title}`;
+
+/**
+ * The places a doc of `project` can go, as a select: the project's own docs (value ""), then each of its tasks, open
+ * and closed, newest first; `except` is left out (the doc's own place, when moving it).
+ */
+export function PlaceSelect(props: {
+  project: string;
+  value: string;
+  onChange: (value: string) => void;
+  except?: number | null;
+  disabled?: boolean;
+  label: string;
+  className?: string;
+}) {
+  const tasks = useQuery(tasksQuery({ project: props.project, closed: true }));
+  const list = [...(tasks.data ?? [])].filter((t) => t.id !== props.except).sort((a, b) => b.id - a.id);
+  return (
+    <select
+      aria-label={props.label}
+      className={props.className ?? "field text-base"}
+      value={props.value}
+      disabled={props.disabled}
+      onChange={(e) => props.onChange(e.target.value)}
+    >
+      {props.except !== null && <option value="">Project {props.project}</option>}
+      {/* A task named in the address is offered before the list is read, so the choice holds. */}
+      {props.value !== "" && !list.some((t) => String(t.id) === props.value) && (
+        <option value={props.value}>
+          {props.project}#{props.value}
+        </option>
+      )}
+      {list.map((t) => (
+        <option key={t.id} value={String(t.id)}>
+          {placeLabel(props.project, t)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/**
+ * The New doc screen, at `/docs/new?project=<name>[&task=<number>]`, beside the project's tree (the default project's
+ * without a name): its Place says where the doc goes, the project's own docs or one of its tasks, preset from the address.
+ * Saved, it returns where it was opened from (the task page passes it along), else opens the doc.
+ */
 export function NewDocView() {
   const [params] = useSearchParams();
   const project = params.get("project") ?? "";
+  const { state } = useLocation() as { state: { back?: string } | null };
+  const preset = params.get("task") ?? "";
+  const [place, setPlace] = useState(preset);
   const navigate = useNavigate();
   const list = `/docs?project=${encodeURIComponent(project)}`;
+  const task = place === "" ? null : Number(place);
   return (
     <DocsLayout>
       {() => (
         <section className="px-10 py-8">
           <DocEditor
-            heading={`New doc in ${project}`}
-            line="A doc of the project, in no folder"
+            heading={task === null ? `New doc in ${project}` : `New doc on ${project}#${task}`}
+            line={task === null ? "A doc of the project, in no folder" : `A doc of task ${project}#${task}`}
+            place={
+              <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
+                Place
+                <PlaceSelect project={project} value={place} onChange={setPlace} label="Place" />
+              </label>
+            }
             initial={{ title: "", body: "" }}
-            save={(title, body) => addDoc(project, title, body)}
-            onSaved={(doc) => void navigate(`/docs/${doc.id}`, { replace: true })}
-            cancelTo={list}
+            save={(title, body) => (task === null ? addDoc(project, title, body) : addTaskDoc(task, title, body))}
+            onSaved={(doc) => void navigate(state?.back !== undefined && place === preset ? state.back : `/docs/${doc.id}`, { replace: true })}
+            cancelTo={state?.back ?? list}
           />
         </section>
       )}

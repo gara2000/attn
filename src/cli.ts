@@ -23,6 +23,8 @@ import {
   removeDoc,
   UnknownDocError,
   TaskDocFolderError,
+  DocOtherProjectError,
+  HandBackDocMoveError,
   BackupFailedError,
   NewerStoreError,
   SchemaStepRefusedError,
@@ -358,9 +360,11 @@ const helpText = (types: string): string => `Usage:
                                   folder (--folder: that folder's only)
   attn doc show <doc-id>        Show a doc: its title, where it belongs, who
                                   last wrote it, and its text
-  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder]
+  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder] [--task <task-id> | --no-task]
                                   Change a doc's title, its text, its folder
-                                  (--no-folder: out of its folder), or several
+                                  (--no-folder: out of its folder), or several;
+                                  --task moves it onto a task of its project,
+                                  --no-task back among the project's own docs
   attn doc remove <doc-id>      Delete a doc
   attn type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
                                   Define a type of task of your own: its opening
@@ -486,7 +490,7 @@ const DOC_USAGE = `Usage:
   attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
   attn doc list [--project <name> | --task <task-id>] [--folder <name>]
   attn doc show <doc-id>
-  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder]
+  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder] [--task <task-id> | --no-task]
   attn doc remove <doc-id>
 `;
 const TASK_USAGE = `Usage:
@@ -1307,6 +1311,7 @@ async function main(argv: string[]): Promise<number> {
   let title: string | undefined;
   let folder: string | undefined;
   let noFolder: true | undefined;
+  let noTask: true | undefined;
   let taskOption: string | undefined;
   let maxAgentsOption: string | undefined;
   let daysOption: string | undefined;
@@ -1355,6 +1360,7 @@ async function main(argv: string[]): Promise<number> {
         title: { type: "string" },
         folder: { type: "string" },
         "no-folder": { type: "boolean" },
+        "no-task": { type: "boolean" },
         task: { type: "string" },
         "max-agents": { type: "string" },
         days: { type: "string" },
@@ -1399,6 +1405,7 @@ async function main(argv: string[]): Promise<number> {
     title = parsed.values.title;
     folder = parsed.values.folder;
     noFolder = parsed.values["no-folder"] === true ? true : undefined;
+    noTask = parsed.values["no-task"] === true ? true : undefined;
     taskOption = parsed.values.task;
     maxAgentsOption = parsed.values["max-agents"];
     skipChecks = parsed.values["skip-checks"] === true;
@@ -2298,7 +2305,7 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (command === "doc") {
-    return docCommand(rest, { title, file, project, task: taskOption, folder, noFolder });
+    return docCommand(rest, { title, file, project, task: taskOption, folder, noFolder, noTask });
   }
 
   if (command === "usage") {
@@ -2685,14 +2692,14 @@ const ID = /^[1-9]\d*$/;
 // `attn doc <subcommand> ...`.
 async function docCommand(
   args: string[],
-  options: { title?: string; file?: string; project?: string; task?: string; folder?: string; noFolder?: true },
+  options: { title?: string; file?: string; project?: string; task?: string; folder?: string; noFolder?: true; noTask?: true },
 ): Promise<number> {
   const [sub, ...ids] = args;
   const fail = (message: string) => {
     process.stderr.write(message);
     return 1;
   };
-  const { title, file, project, task, folder, noFolder } = options;
+  const { title, file, project, task, folder, noFolder, noTask } = options;
   const arity: Record<string, number> = { add: 0, list: 0, show: 1, edit: 1, remove: 1 };
   if (sub === undefined || !(sub in arity) || ids.length !== arity[sub]) return fail(DOC_USAGE);
   const [id] = ids;
@@ -2702,7 +2709,7 @@ async function docCommand(
     add: ["title", "file", "project", "task", "folder"],
     list: ["project", "task", "folder"],
     show: [],
-    edit: ["title", "file", "folder", "noFolder"],
+    edit: ["title", "file", "folder", "noFolder", "task", "noTask"],
     remove: [],
   };
   for (const [name, value] of Object.entries(options)) {
@@ -2714,6 +2721,7 @@ async function docCommand(
     return fail("A task doc has no folder; folders are for a project's own docs. Give --folder with --project, or no --task.\n");
   }
   if (folder !== undefined && noFolder !== undefined) return fail("Give either --folder or --no-folder, not both.\n");
+  if (task !== undefined && noTask !== undefined) return fail("Give either --task or --no-task, not both.\n");
   let body: string | undefined;
   if (file !== undefined) {
     const read = await readSource(file);
@@ -2724,8 +2732,16 @@ async function docCommand(
   if (sub === "add" && (title === undefined || body === undefined)) {
     return fail(`A doc needs a title and a text: attn doc add --title "<title>" --file <path>\n`);
   }
-  if (sub === "edit" && title === undefined && body === undefined && folder === undefined && noFolder === undefined) {
-    return fail(`Nothing to change: give --title, --file, --folder or --no-folder.\n`);
+  if (
+    sub === "edit" &&
+    title === undefined &&
+    body === undefined &&
+    folder === undefined &&
+    noFolder === undefined &&
+    task === undefined &&
+    noTask === undefined
+  ) {
+    return fail(`Nothing to change: give --title, --file, --folder, --no-folder, --task or --no-task.\n`);
   }
   const taskId = task === undefined ? undefined : Number(task);
   const db = openDatabase();
@@ -2754,8 +2770,18 @@ async function docCommand(
         `${docName(doc)}\nDoc ${doc.id} · ${where} · last written by ${doc.writtenBy}, ${localMinute(doc.updatedAt)}\n\n${doc.body}\n`,
       );
     } else if (sub === "edit") {
-      const doc = editDoc(db, Number(id), { title, body, folder: noFolder ? null : folder });
-      process.stdout.write(`Edited doc ${doc.id}.\n`);
+      const before = getDoc(db, Number(id));
+      const doc = editDoc(db, Number(id), {
+        title,
+        body,
+        folder: noFolder ? null : folder,
+        task: noTask ? null : taskId,
+      });
+      process.stdout.write(
+        doc.taskId === before.taskId
+          ? `Edited doc ${doc.id}.\n`
+          : `Moved doc ${doc.id} to ${doc.taskId === null ? `project ${doc.project}` : `task ${docPlace(doc)}`}.\n`,
+      );
     } else {
       const doc = removeDoc(db, Number(id));
       process.stdout.write(`Removed doc ${doc.id} (${doc.title}).\n`);
@@ -2768,6 +2794,8 @@ async function docCommand(
       err instanceof DocTitleTakenError ||
       err instanceof DocFolderError ||
       err instanceof TaskDocFolderError ||
+      err instanceof DocOtherProjectError ||
+      err instanceof HandBackDocMoveError ||
       err instanceof UnknownDocError ||
       err instanceof UnknownTaskError ||
       err instanceof UnknownProjectError ||

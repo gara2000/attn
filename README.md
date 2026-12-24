@@ -647,7 +647,7 @@ Clicking a card opens its task at an address of its own (`http://127.0.0.1:4747/
 On a window at least 1024px wide the page has two columns.
 The left one, about 23rem wide, stays in view while the page scrolls (and scrolls by itself when taller than the window).
 It holds the heading: the breadcrumb **Board › demo › demo#12**, the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it, then the state's pill and the time in that state on one line, then the task's conditions (the mark **✓ Approved** when its pull requests are approved, **leading** while a lead waits for its slices, **slice of** its lead, the triage badge, **full permissions**).
-Under the heading come the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests and the docs (each when it has any).
+Under the heading come the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests (when it has any) and the docs.
 The right column starts with a switch, **Conversation (n) | Description** (n counts the conversation's messages), with **Expand all** and **Newest first ↓** in its row while the conversation is shown.
 The page opens on the conversation, except a Backlog or Ready task nothing has been said on yet (no ask, no pause), which opens on its description; the view then changes only by the switch, is not remembered, and what you typed, chose or attached in the message box (or typed in the description's box) stays across a switch.
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
@@ -675,6 +675,7 @@ The pull requests show as `owner/repo#91`, a row with an icon in its state's col
 An open one has at its right the toggle **Approve** (see Approving a pull request, below); an approved one says **Open, approved at 1a2b3c4** and has the green pill **Approved**, which asks before withdrawing (below).
 An approved open one also says where it is in its merge queue, **Open, approved at 1a2b3c4, 2nd to merge** or **waiting for CI**, and the words change by themselves as the queue moves (see The merge queue, below).
 The docs are rows with a file icon, their title and who wrote last (the agent or you) and when, newest first (`you, 20 min ago`); a click on a row opens the doc in a viewer over the page (see Docs in the page, below).
+Under them, in any state of the task, **+ New doc** writes a doc on the task in the editor and comes back to the task page once saved; with none yet the section says "No docs yet.".
 Under the switch, on the conversation's side, what waits is one panel with a header, edged in the colour of its state, when there is something to say:
 
 - in Attention, a panel headed "Waiting for you", the ask's label, its kind and its age, then the open question, the docs to read and the message box that answers it (amber; the question is not shown a second time in the conversation)
@@ -884,8 +885,14 @@ attn doc list --project demo     # 1  House rules  demo    2026-11-27 14:02
                                    # 2  Notes        demo#4  2026-11-27 14:05
 attn doc show 1                  # the title, where it belongs, who last wrote it, then the text
 attn doc edit 1 --title "Rules" --file rules-v2.md                  # either option, or both
+attn doc edit 1 --task 4         # Moved doc 1 to task demo#4.
+attn doc edit 1 --no-task        # Moved doc 1 to project demo.
 attn doc remove 2
 ```
+
+- `doc edit --task <task-id>` moves a doc onto a task of its project (a project doc leaves its folder), from the project's own docs or from another task; `--no-task` puts it back among the project's own docs, in no folder.
+  A task of another project is refused, and so is a title already taken where it goes.
+  The doc a task's type hands back (an investigator's `Findings`, a designer's `Decision` or `ADR…`, a lead's `Brief`, a type of yours' doc) stays on its task while the task is open, and moves once it is Done or Dropped.
 
 A project's own docs can be sorted into folders, so that decisions, a roadmap and notes are not one flat list:
 
@@ -924,7 +931,7 @@ Agents are told to put long material in a doc and keep their asks short, and to 
 ### Docs in the page
 
 **Docs** in the sidebar shows a project's docs as a tree at the left of every Docs screen (`http://127.0.0.1:4747/docs?project=demo`; without a project, the default project's).
-At its top, **Project: demo** chooses another project, and the pencil beside it, named **New doc**, writes a project doc.
+At its top, **Project: demo** chooses another project, and the pencil beside it, named **New doc**, writes a doc of the project or of one of its tasks.
 **Project docs**, its own, come first with their count: those in no folder, then each folder in alphabetical order, as `attn doc list` orders them, each folder a row with its count that folds and unfolds.
 **Task docs** follow with their count: each task heads its docs as a link straight to it (`demo#12` and its title).
 Each doc is a row with its title, an icon for whether you or an agent wrote it last, and how long ago (the full date on hover), most recently written first; the doc you read is marked.
@@ -949,12 +956,16 @@ The tree follows changes by itself: a doc written by an agent or from the comman
   With the sidebar and the tree open that is a window under about 1250 px, and under about 1070 px with the sidebar collapsed.
   From 960 to 1023 px the tree is above the form, which is 40 rem or wider again, so the two sit side by side there.
   **Save** opens the new doc.
+  Its **Place**, above the title, says where the doc goes: **Project demo** (the default) or one of the project's tasks, open or closed, newest first (`demo#12 Its title`).
+  From a task page's **New doc** it is that task, and **Save** goes back to the task page, the doc in its Docs.
 - **Edit** opens the same editor, beside the doc's project's tree, with the doc's title and text, a doc an agent wrote included; saving makes you its last writer.
   If the doc was written by anyone else after you opened it (an agent, the command line, another tab), the page says so, and **Save** is refused rather than overwriting it: your text stays in the box to copy.
+- **Move**, on a doc's page beside **Edit**, opens a small popover: **Move to** chooses among the project's own docs and the project's tasks (the doc's own place left out), and **Move doc** moves it, as `attn doc edit --task` and `--no-task` do; the doc stays open, in its new place in the tree.
+  A refusal (a title already taken there, the doc its task hands back while the task is open) is shown beside **Move** in the core's words.
 - **Delete** asks you to confirm in a small popover under it, on a doc's page and in the viewer alike (**Cancel**, focused, or **Delete doc**; Escape or a click outside cancels), then deletes the doc for good.
 
 The page refuses the same things as `attn doc` (an empty title or text, a title already taken in the same place, a project that is archived), in the same words, and keeps what you typed.
-Docs are added to tasks from the command line or by agents; the page edits and deletes them.
+Docs are added to tasks from a task's page, the Docs screen, the command line or agents; the page edits, moves and deletes them.
 Folders are set from the command line or by agents; editing a doc in the page keeps its folder.
 
 ### Tasks in a git repository
