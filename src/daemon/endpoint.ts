@@ -1,4 +1,4 @@
-import { customHandsBackText, customTypes, typeNames } from "../core/custom-types.js";
+import { customHandsBackText, customTypes } from "../core/custom-types.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
@@ -141,7 +141,12 @@ import {
   ReplyTextError,
   replyTarget,
   type ReplyTarget,
+  agentTypeNames,
+  HumanTaskHasModelError,
+  HumanTaskModelError,
+  HumanTypeForAgentError,
 } from "../core/index.js";
+import { isHuman } from "../core/task-types.js";
 
 export const ASK_DESCRIPTION =
   "Ask the developer a question, or tell them the work is finished and ready to check. This is the only way to reach the developer. Your turn must end right after calling it. kind says what you want from them: question (a decision or information; the default), plan (a plan waits for their approval) or handback (the work is finished, please check it). decisions (optional) are choices the developer can answer by picking: use them for a real choice between named alternatives, with the one you recommend. The developer can always answer in their own words instead. You get the answer as plain text.";
@@ -269,8 +274,11 @@ export const TITLE_ARGUMENT_DESCRIPTION = `The new task's title: a short name fo
 const BUILT_IN_TYPE_GUIDE =
   "builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc";
 
-/** The names of every type, built in and the developer's, as the store has them now: read each time a server is built, so a type added meanwhile is offered. */
-const typeList = (db: DatabaseSync): string => typeNames(db).join(", ");
+/**
+ * The names of every type, built in and the developer's, as the store has them now: read each time a server is built, so a type added meanwhile is offered.
+ * The human type (ADR 0018) is left out: agents are not offered it yet (slice H of human-tasks#362).
+ */
+const typeList = (db: DatabaseSync): string => agentTypeNames(db).join(", ");
 
 /** The developer's own types, each with its summary and what it hands back; "" when there is none. */
 const customGuide = (db: DatabaseSync): string =>
@@ -844,6 +852,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof TaskTypeRequiredError ||
           err instanceof TypeNeedsRepositoryError ||
           err instanceof TaskTitleError ||
+          err instanceof HumanTypeForAgentError ||
           err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };
@@ -871,6 +880,8 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     async ({ title, description, type, model, priority, confirm }) => {
       // The safety net: a description close to an open triage task files nothing
       // until the agent confirms it is a different problem.
+      // The developer's own type is refused before the safety net, so the refusal is not hidden behind it.
+      if (isHuman(type.trim())) return { content: [{ type: "text", text: refusalText(new HumanTypeForAgentError(type.trim(), "create")) }], isError: true };
       if (confirm !== true && description.trim() !== "") {
         const close = findCloseTriage(db, `${title}\n${description}`);
         if (close.length > 0) return { content: [{ type: "text", text: closeTriageReply(close) }] };
@@ -889,6 +900,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof ProjectArchivedError ||
           err instanceof TaskLimitError ||
           err instanceof TaskTitleError ||
+          err instanceof HumanTypeForAgentError ||
           err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };
@@ -1015,6 +1027,9 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof UnknownTaskError ||
           err instanceof TaskNotInProjectError ||
           err instanceof TaskAlreadyClosedError ||
+          err instanceof HumanTypeForAgentError ||
+          err instanceof HumanTaskModelError ||
+          err instanceof HumanTaskHasModelError ||
           err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };

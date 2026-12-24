@@ -12,7 +12,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { statSync } from "node:fs";
 import { posix } from "node:path";
-import { TASK_TYPES } from "./task-types.js";
+import { AGENT_TYPES } from "./task-types.js";
 import { env } from "./env.js";
 import { UnknownProjectError } from "./index.js";
 import { claudeConfigPath, namedServers, packageRunner, runnerRefusal } from "./claude-servers.js";
@@ -114,7 +114,8 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     about: "The model of a task created without one",
     group: "Agents",
   },
-  ...TASK_TYPES.map(
+  // One per agent's type: a human task has no model (ADR 0018).
+  ...AGENT_TYPES.map(
     (t): SettingOption => ({
       key: `model.${t.name}`,
       kind: "text",

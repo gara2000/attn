@@ -173,6 +173,13 @@ import {
   entriesText,
   EntryPresentError,
   EntryAbsentError,
+  HumanTaskModelError,
+  HumanTaskHasModelError,
+  HumanTaskNoAgentError,
+  NotHumanTaskError,
+  startTask,
+  TaskHeldError,
+  TaskNotReadyError,
 } from "./core/index.js";
 import {
   daemonLogPath,
@@ -215,7 +222,7 @@ import {
   type CustomTypeChange,
   type Phase,
 } from "./core/custom-types.js";
-import { deliverableName, taskType } from "./core/task-types.js";
+import { deliverableName, HUMAN_HANDS_BACK, isHuman, taskType } from "./core/task-types.js";
 
 const WELCOME = `attn runs coding agents on your tasks and asks you only when it needs you.
   attn try       in a git repository: a first task, and the page it runs on
@@ -250,17 +257,21 @@ const helpText = (types: string): string => `Usage:
                                   --type gives it its type, required, which
                                   chooses its agent's routine and what it hands
                                   back (${types}; builder: a pull request,
-                                  in a git repository).
+                                  in a git repository; human: a task you work
+                                  yourself, which no agent starts and which
+                                  takes no --model).
                                   --title names it on the board and in lists
                                   (one line, at most ${MAX_TASK_TITLE} characters); default:
                                   the first line of its description, cut
-  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority]
+  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]
                                   List open tasks of every active project, shown
                                   as <project>#<number> (--all: closed tasks and
                                   archived projects too; --project: that
                                   project's only; --min-priority: that
                                   priority and above only; --sort priority:
-                                  highest first, then oldest)
+                                  highest first, then oldest; --mine: only the
+                                  tasks you work yourself, of type human;
+                                  --agents: only the agents' tasks)
   attn task show <task-id>      Show a task: its details, full description, and
                                   its conversation: every ask with its answer,
                                   your messages, and the agent's notes
@@ -294,7 +305,11 @@ const helpText = (types: string): string => `Usage:
                                   or a close without merging dismisses it
   attn task unapprove <task-id> [--pr <number>]
                                   Withdraw that approval
-  attn task ready <task-id>     Release a backlog task: set it Ready
+  attn task ready <task-id>     Release a backlog task: set it Ready. A human
+                                  task you started goes back from Doing to Ready
+  attn task start <task-id>     Start a Ready human task, one you work
+                                  yourself: set it Doing (the daemon starts
+                                  every other type). Refused while it is held
   attn task move <task-id> <project>
                                   Move a task, in any state, to another project
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
@@ -315,7 +330,8 @@ const helpText = (types: string): string => `Usage:
                                   the directory its agent works in, only while it
                                   is in the Backlog, or Ready and never started
   attn task close <task-id> [--drop]
-                                  Close a task as done (--drop: as dropped)
+                                  Close a task as done (--drop: as dropped); a
+                                  human task closes from Doing too
   attn task retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
@@ -477,6 +493,8 @@ const PAUSE_USAGE = `Usage: attn task pause <task-id>\n`;
 const APPROVE_USAGE = `Usage: attn task approve <task-id> [--pr <number>]\n`;
 const UNAPPROVE_USAGE = `Usage: attn task unapprove <task-id> [--pr <number>]\n`;
 const READY_USAGE = `Usage: attn task ready <task-id>\n`;
+const START_USAGE = `Usage: attn task start <task-id>\n`;
+const LIST_USAGE = "Usage: attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]\n";
 const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
 const REOPEN_USAGE = `Usage: attn task reopen <task-id>\n`;
@@ -491,7 +509,7 @@ const DOC_USAGE = `Usage:
 `;
 const TASK_USAGE = `Usage:
   attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>" | --file <path>
-  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority]
+  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]
   attn task show <task-id>
   attn task tell <task-id> [--now] "<text>" | --file <path>
   attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
@@ -499,6 +517,7 @@ const TASK_USAGE = `Usage:
   attn task approve <task-id> [--pr <number>]
   attn task unapprove <task-id> [--pr <number>]
   attn task ready <task-id>
+  attn task start <task-id>
   attn task move <task-id> <project>
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
   attn task close <task-id> [--drop]
@@ -513,7 +532,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `attn task`, `attn ask` and `attn phone`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "start", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
   phone: { subcommands: ["pair", "status", "test", "remove"], usage: PHONE_USAGE },
 };
@@ -1319,6 +1338,8 @@ async function main(argv: string[]): Promise<number> {
   let minPriorityOption: string | undefined;
   let sortOption: string | undefined;
   let noTitle: boolean;
+  let mine: boolean;
+  let agentsOnly: boolean;
   let now: boolean;
   let skipChecks: boolean;
   let noOpen: boolean;
@@ -1367,6 +1388,8 @@ async function main(argv: string[]): Promise<number> {
         "min-priority": { type: "string" },
         sort: { type: "string" },
         "no-title": { type: "boolean" },
+        mine: { type: "boolean" },
+        agents: { type: "boolean" },
         pr: { type: "string" },
         "skip-checks": { type: "boolean" },
         "no-open": { type: "boolean" },
@@ -1414,6 +1437,8 @@ async function main(argv: string[]): Promise<number> {
     minPriorityOption = parsed.values["min-priority"];
     sortOption = parsed.values.sort;
     noTitle = parsed.values["no-title"] === true;
+    mine = parsed.values.mine === true;
+    agentsOnly = parsed.values.agents === true;
     now = parsed.values.now === true;
     prOption = parsed.values.pr;
     repoOption = parsed.values.repo;
@@ -1532,7 +1557,8 @@ async function main(argv: string[]): Promise<number> {
         err instanceof UnknownTaskTypeError ||
         err instanceof TaskTypeRequiredError ||
         err instanceof TypeNeedsRepositoryError ||
-        err instanceof TaskTitleError;
+        err instanceof TaskTitleError ||
+        err instanceof HumanTaskModelError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -1543,7 +1569,11 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "task list") {
     if (rest.length > 0) {
-      process.stderr.write("Usage: attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority]\n");
+      process.stderr.write(LIST_USAGE);
+      return 1;
+    }
+    if (mine && agentsOnly) {
+      process.stderr.write("Give --mine or --agents, not both: without either, every task is listed.\n");
       return 1;
     }
     let minPriority: Priority | undefined;
@@ -1578,13 +1608,16 @@ async function main(argv: string[]): Promise<number> {
       tasks = listTasks(db, { all, project });
       const floor = minPriority === undefined ? 0 : priorityRank(minPriority);
       tasks = tasks.filter((t) => priorityRank(t.priority) >= floor);
+      // --mine: the tasks the developer works (a human type, ADR 0018); --agents: the others.
+      const whose = (t: { type: string }): boolean => (mine ? isHuman(t.type) : agentsOnly ? !isHuman(t.type) : true);
+      tasks = tasks.filter(whose);
       // Highest first; the sort is stable and the list comes in id order, so ties keep the lowest id first.
       if (sortOption === "priority") tasks = [...tasks].sort((a, b) => priorityRank(b.priority) - priorityRank(a.priority) || a.id - b.id);
       seen = triageSeenCounts(db);
       held = listHeld(db);
       const variables = daemonVariables();
-      for (const t of tasks) if (taskPermissions(db, t, variables).level === "full") full.add(t.id);
-      anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).some((t) => priorityRank(t.priority) >= floor);
+      for (const t of tasks) if (!isHuman(t.type) && taskPermissions(db, t, variables).level === "full") full.add(t.id);
+      anyClosed = !all && tasks.length === 0 && listTasks(db, { all: true, project }).some((t) => priorityRank(t.priority) >= floor && whose(t));
       for (const t of tasks) typeTexts.set(t.type, typeLabelFor(db, t.type));
       for (const t of tasks) {
         if (t.createdBy !== null && !creators.has(t.createdBy)) creators.set(t.createdBy, label(getTask(db, t.createdBy)));
@@ -1597,7 +1630,7 @@ async function main(argv: string[]): Promise<number> {
       db.close();
     }
     if (tasks.length === 0) {
-      process.stdout.write(minPriority !== undefined ? "No task matches.\n" : all ? "No tasks.\n" : "No open tasks.\n");
+      process.stdout.write(minPriority !== undefined || mine || agentsOnly ? "No task matches.\n" : all ? "No tasks.\n" : "No open tasks.\n");
       if (anyClosed) process.stdout.write('Use "attn task list --all" to see closed tasks.\n');
       return 0;
     }
@@ -1787,8 +1820,12 @@ async function main(argv: string[]): Promise<number> {
     if (waiting.length > 0) {
       lines.push(`Held: waiting for ${waiting.map(label).join(", ")} to be Done.`);
     }
+    // A human task has no agent (ADR 0018): no hold, model, usage or permissions apply to it.
+    const human = isHuman(task.type);
     // Every other Ready task waits for the hold of every start (a limit's, or a level 2 or 3 of a window's thresholds), if one acts.
-    if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${holdText(hold, heldShare)}.`);
+    if (human) {
+      // Nothing: the holds are about agents.
+    } else if (task.state === "ready" && holders.length === 0 && hold !== undefined) lines.push(`${holdText(hold, heldShare)}.`);
     // Else a task never started waits for a threshold hold, if one acts.
     else if (task.state === "ready" && holders.length === 0 && task.sessionId === null && threshold !== undefined) {
       lines.push(`${thresholdLine(threshold, thresholdShare)}.`);
@@ -1808,11 +1845,12 @@ async function main(argv: string[]): Promise<number> {
     if (task.dir) lines.push(`Directory: ${task.dir}`);
     if (task.repository !== null) lines.push(`Repository: ${task.repository}`);
     const from = model.origin.kind === "task" || model.origin.kind === "default" ? "" : ` (${originText(model.origin, "model")})`;
-    lines.push(`Model: ${model.value ?? "default"}${from}`);
+    if (human) lines.push("Worked by: you (no agent starts it)");
+    if (!human) lines.push(`Model: ${model.value ?? "default"}${from}`);
     if (usage !== undefined) lines.push(`Usage: ${usageText(usage)}`);
-    lines.push(`Permissions: ${permissionsText(permissions)}`);
+    if (!human) lines.push(`Permissions: ${permissionsText(permissions)}`);
     // What a confined run adds to the built-in lists, as its next run reads them.
-    if (permissions.level === "confined") {
+    if (!human && permissions.level === "confined") {
       if (added.hosts.length > 0) lines.push(`  Hosts added: ${entriesText(added.hosts)}`);
       if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
       if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
@@ -1970,7 +2008,7 @@ async function main(argv: string[]): Promise<number> {
       process.stdout.write(`Pausing ${label(requestPause(db, Number(id)))}.\n`);
       return 0;
     } catch (err) {
-      const refused = err instanceof UnknownTaskError || err instanceof NoAgentWorkingError;
+      const refused = err instanceof UnknownTaskError || err instanceof NoAgentWorkingError || err instanceof HumanTaskNoAgentError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -2001,7 +2039,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     } catch (err) {
       const refused =
-        err instanceof UnknownTaskError || err instanceof ApprovalRefusedError || err instanceof TaskIsClosedError;
+        err instanceof UnknownTaskError || err instanceof ApprovalRefusedError || err instanceof TaskIsClosedError || err instanceof HumanTaskNoAgentError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -2055,11 +2093,48 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+  if (command === "task start") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(START_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const task = startTask(db, Number(id));
+      process.stdout.write(`Started ${label(task)}: it is Doing. Close it with attn task close ${task.id}, or put it back with attn task ready ${task.id}.\n`);
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownTaskError || err instanceof NotHumanTaskError || err instanceof TaskNotReadyError || err instanceof TaskHeldError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
   if (command === "task watch") {
     const [id, ...extra] = rest;
     if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
       process.stderr.write(WATCH_USAGE);
       return 1;
+    }
+    // A human task has no agent, so nothing to watch (ADR 0018).
+    {
+      const db = openDatabase();
+      try {
+        const task = getTask(db, Number(id));
+        if (isHuman(task.type)) {
+          process.stderr.write(`${new HumanTaskNoAgentError(task, "watch").message}\n`);
+          return 1;
+        }
+      } catch (err) {
+        if (!(err instanceof UnknownTaskError)) throw err;
+      } finally {
+        db.close();
+      }
     }
     return watchTask(Number(id), { all, follow });
   }
@@ -2082,7 +2157,7 @@ async function main(argv: string[]): Promise<number> {
       );
       return 0;
     } catch (err) {
-      const refused = err instanceof UnknownTaskError || err instanceof TaskNotFailedError;
+      const refused = err instanceof UnknownTaskError || err instanceof TaskNotFailedError || err instanceof HumanTaskNoAgentError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -2103,7 +2178,7 @@ async function main(argv: string[]): Promise<number> {
       const ask = task.state === "attention" ? openAskFor(db, task.id) : undefined;
       process.stdout.write(
         task.state === "backlog"
-          ? `Task ${task.id} is reopened, in the Backlog: its agent never ran. Release it with attn task ready ${task.id}.\n`
+          ? `Task ${task.id} is reopened, in the Backlog${isHuman(task.type) ? "" : ": its agent never ran"}. Release it with attn task ready ${task.id}.\n`
           : ask === undefined
             ? `Task ${task.id} is reopened, paused: write to it with attn task tell ${task.id} to resume its session.\n`
             : `Task ${task.id} is reopened, in attention on ask ${task.id}-${ask.seq}: answer it with attn task tell ${task.id} to resume its session.\n`,
@@ -2280,7 +2355,9 @@ async function main(argv: string[]): Promise<number> {
         err instanceof TaskTypeFixedError ||
         err instanceof TaskDirFixedError ||
         err instanceof WorkingDirectoryError ||
-        err instanceof TaskTitleError;
+        err instanceof TaskTitleError ||
+        err instanceof HumanTaskModelError ||
+        err instanceof HumanTaskHasModelError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;
@@ -2921,11 +2998,19 @@ async function typeCommand(argv: string[]): Promise<number> {
       removeCustomType(db, name);
       process.stdout.write(`Removed the type ${name}.\n`);
     } else if (sub === "show" && showInstructions) {
+      if (isHuman(name)) {
+        process.stdout.write(`The type ${name} has no instructions: no agent works its tasks, you do.\n`);
+        return 0;
+      }
       const text = previewInstructions(name, customType(db, name));
       if (text === undefined) return fail(`There is no type named "${name}".\n`);
       process.stdout.write(`${text}\n`);
     } else if (sub === "show") {
       const builtIn = taskType(name);
+      if (builtIn?.developer === true) {
+        process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${HUMAN_HANDS_BACK}\nBuilt into attn: no agent works its tasks, you do; the daemon never starts them.\n`);
+        return 0;
+      }
       if (builtIn !== undefined) {
         process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${deliverableName(builtIn.handsBack)}\nBuilt into attn: its instructions are attn's own.\n`);
         return 0;

@@ -1,10 +1,10 @@
-import { TASK_TYPES } from "../../../core/task-types.js";
+import { AGENT_TYPES } from "../../../core/task-types.js";
 import type { Block, BlockContext } from "../assemble.js";
 import { RECORD_DECISION } from "./record-decision.js";
 import { CUT_SLICES } from "./cut-slices.js";
 
 // The type whose task finds facts out: named from its routine, so a rename follows.
-export const FINDS_OUT = TASK_TYPES.find((t) => t.routine === "investigation")!.name;
+export const FINDS_OUT = AGENT_TYPES.find((t) => t.routine === "investigation")!.name;
 
 /** What a routine's grounding step is about: the words it uses, and what it does with facts nobody has. */
 export interface GroundingOf {

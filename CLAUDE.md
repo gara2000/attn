@@ -69,7 +69,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|pause|approve|unapprove|ready|move|edit|close|retry|reopen|watch`
+  - `task create|list|show|tell|pause|approve|unapprove|ready|start|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -90,13 +90,19 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
   What names a task in every list, card and heading is `taskName` in `src/core/index.ts`: its title, else the first line of its description, cut.
 - Every task has a type (`task create --type builder`, required; `task edit <task-id> --type <name>`, until it first starts; there is no `--no-type`).
-  The types are in `src/core/task-types.ts`, the last three working in a worktree with no branch, removed with whatever is in it when the task closes:
+  The types are in `src/core/task-types.ts`, `investigator`, `designer` and `lead` working in a worktree with no branch, removed with whatever is in it when the task closes:
   - `builder`
   - `fixer`
   - `investigator`
   - `designer`
   - `lead`
+  - `human`
   An old name (`feature`, `bugfix`, `investigation`, `design`) is refused naming the new one (`RENAMED_TYPES`); the routine keys and files keep the old names, as they name the work.
+- A `human` task is the developer's own (ADR 0018): its entry in `TASK_TYPES` says `developer: true`, and what asks "is this a human task" reads that field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES` in `src/core/task-types.ts`), never the name.
+  It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
+  Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
+  `task list --mine` keeps human tasks and `--agents` the others.
+  The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`); `test/fixtures/agent-tools-before-human.json` pins their descriptions until slice H of human-tasks#362.
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.
   The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.

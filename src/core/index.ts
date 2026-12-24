@@ -11,7 +11,7 @@ import { isDaemonProcess } from "./processes.js";
 import { versionString } from "../version.js";
 import { APPROVED } from "./approval.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
-import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
+import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, HUMAN_TYPES, isHuman, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
 import { customType, handsBackName, typeNames, typeRules, type TypeRules } from "./custom-types.js";
 
@@ -880,6 +880,9 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 // that asked, failed or was closed first is not paused by it later.
 const setState = (value: string): string => `state = ${value}, state_since = ${NOW}, pause_requested_at = NULL`;
 
+// The names of the types the developer works (ADR 0018), as SQL: constants of the core, never input.
+const HUMAN_TYPES_SQL = HUMAN_TYPES.map((name) => `'${name}'`).join(", ");
+
 // The SET clause of a claim: Doing, and the first start stamped if this is it.
 const CLAIM = `${setState("'doing'")}, started_at = COALESCE(started_at, ${NOW})`;
 
@@ -1022,6 +1025,34 @@ export class TaskTypeRequiredError extends Error {
   }
 }
 
+/** A model given for a human task (ADR 0018, m3): no agent runs it, so it has none. */
+export class HumanTaskModelError extends Error {
+  constructor(type: string) {
+    super(`A ${type} task has no model: you work it yourself, no agent runs it. Give it no model.`);
+    this.name = "HumanTaskModelError";
+  }
+}
+
+/** A task changed to a human type while it has a model of its own. */
+export class HumanTaskHasModelError extends Error {
+  constructor(taskId: number, type: string, model: string) {
+    super(`Task ${taskId} runs on the model ${model}, and a ${type} task has none: remove its model in the same change (--default-model) to make it ${article(type)} ${type} task.`);
+    this.name = "HumanTaskHasModelError";
+  }
+}
+
+/** An agent's tool naming a human type (ADR 0018, decision 14): until agents may create them, and a change of type to or from one is always the developer's. */
+export class HumanTypeForAgentError extends Error {
+  constructor(type: string, action: "create" | "change") {
+    super(
+      action === "create"
+        ? `"${type}" is the developer's own type of task: an agent cannot create one.`
+        : `A change of type to or from "${type}" is the developer's to make: an agent cannot make it.`,
+    );
+    this.name = "HumanTypeForAgentError";
+  }
+}
+
 /** Whether a task's directory may still change: no agent has worked on it, in the Backlog or Ready and never started. */
 export function dirChangeable(task: Pick<Task, "state" | "started" | "worktree">): boolean {
   return (task.state === "backlog" || task.state === "ready") && !task.started && task.worktree === null;
@@ -1068,13 +1099,15 @@ export function inGitRepository(dir: string): boolean {
 // undefined, null or blank is refused; a name must be a known type, built in or the
 // developer's (ADR 0016), and a type that works on a branch needs `dir` to be in a git
 // repository.
-function checkType(db: DatabaseSync, type: string | null | undefined, dir: string | null): string {
-  if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError(typeNames(db));
+// `offered` lists the types a refusal names: every type for the developer, the agents'
+// types only for an agent's tool (the developer's own type is not offered to agents).
+function checkType(db: DatabaseSync, type: string | null | undefined, dir: string | null, offered: readonly string[] = typeNames(db)): string {
+  if (type === undefined || type === null || type.trim() === "") throw new TaskTypeRequiredError(offered);
   const known = typeRules(db, type.trim());
   if (known === undefined) {
     const renamed = Object.hasOwn(RENAMED_TYPES, type.trim()) ? RENAMED_TYPES[type.trim()] : undefined;
-    if (renamed !== undefined) throw new RenamedTaskTypeError(type.trim(), typeNames(db), renamed);
-    throw new UnknownTaskTypeError(type.trim(), typeNames(db));
+    if (renamed !== undefined) throw new RenamedTaskTypeError(type.trim(), offered, renamed);
+    throw new UnknownTaskTypeError(type.trim(), offered);
   }
   if (known.worktree === "branch" && (dir === null || !inGitRepository(dir))) {
     const detached = typeNames(db).filter((n) => typeRules(db, n)?.worktree === "detached");
@@ -1119,6 +1152,7 @@ function checkNewTask(
   base?: string,
   type?: string,
   title?: string,
+  forAgent = false,
 ) {
   const trimmed = description.trim();
   if (trimmed === "") throw new EmptyDescriptionError();
@@ -1126,7 +1160,16 @@ function checkNewTask(
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
   const absolute = checkDirectory(dir, base);
-  return { title: named, description: trimmed, dir: absolute, model: chosen, type: checkType(db, type, absolute) };
+  // An agent's tool is neither offered nor given the developer's own type (until slice H of human-tasks#362).
+  if (forAgent && type !== undefined && isHuman(type.trim())) throw new HumanTypeForAgentError(type.trim(), "create");
+  const checked = checkType(db, type, absolute, forAgent ? agentTypeNames(db) : typeNames(db));
+  if (isHuman(checked) && chosen !== null) throw new HumanTaskModelError(checked);
+  return { title: named, description: trimmed, dir: absolute, model: chosen, type: checked };
+}
+
+/** The types an agent's tool offers and names in its refusals: every type but the developer's own (ADR 0018). */
+export function agentTypeNames(db: DatabaseSync): string[] {
+  return typeNames(db).filter((n) => !isHuman(n));
 }
 
 // Insert a checked task; inside a transaction. An unknown or archived project is refused.
@@ -1231,7 +1274,7 @@ export function createTaskForAgent(
     const limit = taskCreationLimit(db, caller);
     if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
     const base = caller.dir ?? process.cwd();
-    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title);
+    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title, true);
     // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
     const priority =
       request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
@@ -1270,7 +1313,7 @@ export function fileTriageTask(
     const caller = getTask(db, callerId);
     const limit = taskCreationLimit(db, caller);
     if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
-    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title);
+    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title, true);
     return insertTask(db, {
       ...checked,
       priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
@@ -1579,18 +1622,19 @@ export class TaskAlreadyClosedError extends Error {
   }
 }
 
-// Close a task no agent is running on (Backlog, Attention, Ready or Failed) as Done or
-// Dropped. Only the state changes: its asks, session id and failure reason stay. Its
+// Close a task no agent is running on (Backlog, Attention, Ready or Failed, and a human
+// task in Doing too) as Done or Dropped. Only the state changes: its asks, session id and failure reason stay. Its
 // lead, if it has one, is told (ADR 0010, decision 10): `merged` when the daemon closes
 // it for a merged pull request (`options.merged`), else `closed` or `dropped`.
 export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, options: { merged?: boolean; by?: CloseActor } = {}): Task {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
-      | { state: TaskState }
+    const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState; type: string }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
-    if (task.state === "doing") throw new TaskDoingError(id);
+    // A human task in Doing is the developer's at work, not an agent's: it closes from any open state (m2).
+    if (task.state === "doing" && !isHuman(task.type)) throw new TaskDoingError(id);
     if (task.state === "done" || task.state === "dropped") {
       throw new TaskAlreadyClosedError(id, task.state);
     }
@@ -1645,6 +1689,7 @@ function changeTask(
   db: DatabaseSync,
   current: TaskRow,
   changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
+  offered: readonly string[] = typeNames(db),
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1665,9 +1710,14 @@ function changeTask(
       started_at: string | null;
     };
     if (started_at !== null) throw new TaskTypeFixedError(current.id);
-    type = checkType(db, changes.type, dir);
+    type = checkType(db, changes.type, dir, offered);
   } else if (changes.dir !== undefined) {
-    type = checkType(db, current.type, dir);
+    type = checkType(db, current.type, dir, offered);
+  }
+  // A human task has no model (m3): none given for it, and none kept when a task becomes one.
+  if (isHuman(type) && typeof model === "string") throw new HumanTaskModelError(type);
+  if (isHuman(type) && !isHuman(current.type) && current.model !== null && model !== null) {
+    throw new HumanTaskHasModelError(current.id, type, current.model);
   }
   const priority = changes.priority === undefined ? current.priority : priorityRank(checkPriority(changes.priority));
   const previous = { previousModel: current.model, previousDescription: current.description };
@@ -1743,7 +1793,11 @@ export function editTaskForAgent(
     const current = taskForAgent(db, callerId, id, "edit");
     const given = (["model", "title", "description", "dependsOn", "type", "priority"] as const).some((k) => changes[k] !== undefined);
     if (!given) throw new NothingToEditError();
-    return changeTask(db, current, changes);
+    // A change of type to or from the developer's own type is the developer's (decision 14 of ADR 0018).
+    if (changes.type !== undefined && changes.type.trim() !== current.type && (isHuman(current.type) || isHuman(changes.type.trim()))) {
+      throw new HumanTypeForAgentError(isHuman(current.type) ? current.type : changes.type.trim(), "change");
+    }
+    return changeTask(db, current, changes, agentTypeNames(db));
   });
 }
 
@@ -1930,24 +1984,68 @@ export class TaskNotInBacklogError extends Error {
   }
 }
 
-// Release a Backlog task: set it Ready, so the daemon can claim it. Only Backlog tasks.
+// Release a Backlog task: set it Ready, so the daemon can claim it. Only Backlog tasks,
+// and a human task in Doing (m2 of ADR 0018), put back to Ready with attn's line
+// (PUT_BACK_LINE); a release from the Backlog writes no line, for any type.
 export function readyTask(db: DatabaseSync, id: number): Task {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
-      | { state: TaskState }
+    const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState; type: string }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
-    if (task.state !== "backlog") throw new TaskNotInBacklogError(id, task.state);
+    const putBack = task.state === "doing" && isHuman(task.type);
+    if (task.state !== "backlog" && !putBack) throw new TaskNotInBacklogError(id, task.state);
     const row = db
       .prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ? RETURNING ${COLUMNS}`)
       .get(id) as unknown as TaskRow;
+    if (putBack) db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, PUT_BACK_LINE);
     db.exec("COMMIT");
     return toTask(row);
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+export class NotHumanTaskError extends Error {
+  constructor(task: { id: number; project: string; type: string }) {
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: the daemon starts it when it is Ready. attn task start is for a task you work yourself.`);
+    this.name = "NotHumanTaskError";
+  }
+}
+
+export class TaskNotReadyError extends Error {
+  constructor(task: { id: number; project: string; state: TaskState }) {
+    super(`${task.project}#${task.id} is ${inState(task.state)}, not Ready: only a Ready task can be started.`);
+    this.name = "TaskNotReadyError";
+  }
+}
+
+export class TaskHeldError extends Error {
+  constructor(task: { id: number; project: string }, holders: readonly TaskRef[]) {
+    super(`${task.project}#${task.id} is held: it waits for ${holders.map((h) => `${h.project}#${h.id}`).join(", ")} to be Done.`);
+    this.name = "TaskHeldError";
+  }
+}
+
+// The developer starts a Ready human task (ADR 0018): Doing, with attn's line
+// (STARTED_LINE). Refused for a task of another type (the daemon starts those), for a
+// task not Ready, and for a held one. No start time is stamped and no session made:
+// `started_at` says an agent ran, which every "never started" rule reads.
+export function startTask(db: DatabaseSync, id: number): Task {
+  return inTransaction(db, () => {
+    const task = getTask(db, id);
+    if (!isHuman(task.type)) throw new NotHumanTaskError(task);
+    if (task.state !== "ready") throw new TaskNotReadyError(task);
+    const holders = heldBy(db, id);
+    if (holders.length > 0) throw new TaskHeldError(task, holders);
+    const row = db
+      .prepare(`UPDATE tasks SET ${setState("'doing'")} WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(id) as unknown as TaskRow;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, STARTED_LINE);
+    return toTask(row);
+  });
 }
 
 /** What a resumed run needs: the answered ask it carries to the agent. */
@@ -2026,9 +2124,11 @@ export function claimNextReadyTask(
   options: { neverStarted?: boolean } = {},
 ): ClaimedTask | undefined {
   // '' matches no directory: stored ones are absolute.
+  // A human task (ADR 0018) is never claimed: it has no agent.
   const free = `(t.worktree IS NOT NULL
                  OR COALESCE(t.dir, ?, '') NOT IN (SELECT value FROM json_each(?)))
-                AND t.id NOT IN (SELECT value FROM json_each(?))`;
+                AND t.id NOT IN (SELECT value FROM json_each(?))
+                AND t.type NOT IN (${HUMAN_TYPES_SQL})`;
   const busyArgs = [busy.defaultDir ?? null, JSON.stringify(busy.dirs), JSON.stringify(busy.running ?? [])];
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -2116,10 +2216,11 @@ export class TaskNotFailedError extends Error {
 export function retryTask(db: DatabaseSync, id: number, options: { fresh?: boolean } = {}): Task {
   db.exec("BEGIN IMMEDIATE");
   try {
-    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as
-      | { state: TaskState }
+    const task = db.prepare("SELECT state, type FROM tasks WHERE id = ?").get(id) as
+      | { state: TaskState; type: string }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
+    if (isHuman(task.type)) throw new HumanTaskNoAgentError(getTask(db, id), "retry");
     if (task.state !== "failed") throw new TaskNotFailedError(id, task.state);
     const session = options.fresh ? ", session_id = NULL" : "";
     const row = db
@@ -2274,6 +2375,10 @@ export const closedLine = (outcome: CloseOutcome, by: CloseActor): string =>
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
 /** The line attn writes in a task's conversation when the developer reopens it. */
 export const REOPENED_LINE = "Reopened by you";
+/** The line attn writes in a human task's conversation when the developer starts it (Ready to Doing, `startTask`). */
+export const STARTED_LINE = "Started by you";
+/** The line attn writes in a human task's conversation when the developer puts it back from Doing to Ready (`readyTask`). */
+export const PUT_BACK_LINE = "Put back to Ready by you";
 
 // Fail a task only if it is Doing, with attn's line in its conversation (from which
 // `flowStats` measures the time it spent Failed). Returns whether anything changed.
@@ -2342,12 +2447,13 @@ export function renewSession(db: DatabaseSync, id: number): string {
 // paused instead. Returns how many were put back to Ready.
 export function interruptDoingTasks(db: DatabaseSync): number {
   return inTransaction(db, () => {
+    // A human task in Doing is the developer's at work, never a run: it stays Doing.
     const asked = db
-      .prepare("SELECT id FROM tasks WHERE state = 'doing' AND pause_requested_at IS NOT NULL ORDER BY id")
+      .prepare(`SELECT id FROM tasks WHERE state = 'doing' AND pause_requested_at IS NOT NULL AND type NOT IN (${HUMAN_TYPES_SQL}) ORDER BY id`)
       .all() as { id: number }[];
     for (const { id } of asked) recordPause(db, id, false);
     const r = db
-      .prepare(`UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL WHERE state = 'doing'`)
+      .prepare(`UPDATE tasks SET ${setState("'ready'")}, failure_reason = NULL WHERE state = 'doing' AND type NOT IN (${HUMAN_TYPES_SQL})`)
       .run();
     return Number(r.changes);
   });
@@ -2358,6 +2464,18 @@ export const PAUSED_LINE = "Paused by you";
 
 // How a task's state reads in a sentence: "is in attention", "is failed".
 const inState = (state: TaskState): string => (state === "attention" || state === "backlog" ? `in ${state}` : state);
+
+/** What has no agent on a human task: what `HumanTaskNoAgentError` names. */
+export type AgentAction = "pause" | "retry" | "watch" | "approve";
+
+/** An action of an agent's task asked of a human task (ADR 0018), which has no agent. */
+export class HumanTaskNoAgentError extends Error {
+  constructor(task: { id: number; project: string; type: string }, action: AgentAction) {
+    const what = { pause: "to pause", retry: "to retry", watch: "to watch", approve: "whose pull request to approve" }[action];
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: it has no agent ${what}; you work it yourself.`);
+    this.name = "HumanTaskNoAgentError";
+  }
+}
 
 export class NoAgentWorkingError extends Error {
   constructor(task: { id: number; project: string; state: TaskState }) {
@@ -2372,6 +2490,7 @@ export class NoAgentWorkingError extends Error {
 export function requestPause(db: DatabaseSync, id: number): Task {
   return inTransaction(db, () => {
     const task = getTask(db, id);
+    if (isHuman(task.type)) throw new HumanTaskNoAgentError(task, "pause");
     if (task.state !== "doing") throw new NoAgentWorkingError(task);
     db.prepare(`UPDATE tasks SET pause_requested_at = COALESCE(pause_requested_at, ${NOW}) WHERE id = ?`).run(id);
     return task;
@@ -2784,6 +2903,8 @@ export const WAITING_NO_ATTACHMENTS = "An ask of kind waiting carries no attachm
 // a brief, a doc of the task titled `Brief`; for a custom type's doc, a doc of the task
 // titled exactly as the type says (case counts).
 function delivered(db: DatabaseSync, taskId: number, deliverable: TypeRules["handsBack"]): boolean {
+  // A human type (ADR 0018) hands back nothing, so nothing is missing.
+  if (deliverable === null) return true;
   if (typeof deliverable !== "string") {
     return db.prepare("SELECT 1 FROM docs WHERE task_id = ? AND title = ? LIMIT 1").get(taskId, deliverable.doc) !== undefined;
   }
@@ -4206,6 +4327,8 @@ export function approvePullRequest(
 ): { task: Task; pullRequest: PullRequest; added: boolean } {
   return inTransaction(db, () => {
     const task = getTask(db, taskId);
+    // Until a human task can have a pull request linked (slice F of human-tasks#362).
+    if (isHuman(task.type)) throw new HumanTaskNoAgentError(task, "approve");
     const all = listPullRequests(db, taskId);
     const pr = pullRequestOf(
       task,

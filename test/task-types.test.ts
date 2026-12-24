@@ -68,7 +68,9 @@ const doing = (id: number) => {
 
 describe("the types", () => {
   it("are known to the code: builder, with the code routine, a pull request and a branch; fixer, as builder with its own routine; investigator, with a Findings doc and no branch; designer, with a decision doc and no branch; lead, with a Brief and no branch", () => {
-    expect(TASK_TYPES.map((t) => t.name)).toEqual(["builder", "fixer", "investigator", "designer", "lead"]);
+    expect(TASK_TYPES.map((t) => t.name)).toEqual(["builder", "fixer", "investigator", "designer", "lead", "human"]);
+    // The developer's own type (ADR 0018): no routine, hand-back or worktree.
+    expect(taskType("human")).toEqual({ name: "human", icon: "🙋", developer: true });
     expect(taskType("lead")).toEqual({ name: "lead", routine: "lead", handsBack: "brief-doc", worktree: "detached", icon: "🧑‍✈️", leads: true });
     expect(taskType("designer")).toEqual({ name: "designer", routine: "design", handsBack: "decision-doc", worktree: "detached", icon: "🧙" });
     expect(taskType("fixer")).toEqual({ name: "fixer", routine: "bugfix", handsBack: "pull-request", worktree: "branch", icon: "🧑‍🚒" });
@@ -84,7 +86,7 @@ describe("the types", () => {
   });
 
   it("put each type's emoji before its name, and leave a name not known as it is", () => {
-    expect(TASK_TYPES.map((t) => typeLabel(t.name))).toEqual(["👷 builder", "🧑‍🚒 fixer", "🕵️ investigator", "🧙 designer", "🧑‍✈️ lead"]);
+    expect(TASK_TYPES.map((t) => typeLabel(t.name))).toEqual(["👷 builder", "🧑‍🚒 fixer", "🕵️ investigator", "🧙 designer", "🧑‍✈️ lead", "🙋 human"]);
     expect(typeLabel("nonsense")).toBe("nonsense");
   });
 
@@ -107,7 +109,7 @@ describe("setting the type", () => {
     for (const none of [undefined, "", "  "]) {
       expect(() => createTask(db, "x", repo, none)).toThrow(TaskTypeRequiredError);
     }
-    expect(() => createTask(db, "x", repo, undefined)).toThrow("A task needs a type. The types are: builder, fixer, investigator, designer, lead.");
+    expect(() => createTask(db, "x", repo, undefined)).toThrow("A task needs a type. The types are: builder, fixer, investigator, designer, lead, human.");
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
 
@@ -122,7 +124,7 @@ describe("setting the type", () => {
   it("refuses an unknown type, naming the types, and creates nothing", () => {
     expect(() => createTask(db, "x", repo, "nonsense", undefined, "ready")).toThrow(UnknownTaskTypeError);
     expect(() => createTask(db, "x", repo, "nonsense", undefined, "ready")).toThrow(
-      '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.',
+      '"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.',
     );
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 0 });
   });
@@ -444,11 +446,13 @@ describe("the types named after roles (task 136)", () => {
   });
 
   it.each(Object.entries(RENAMED_TYPES))("refuses the old name %s everywhere a type is given, naming %s", (old, renamed) => {
-    const message = `"${old}" is no longer a type of task: it was renamed "${renamed}". The types are: builder, fixer, investigator, designer, lead.`;
+    const message = `"${old}" is no longer a type of task: it was renamed "${renamed}". The types are: builder, fixer, investigator, designer, lead, human.`;
+    // An agent's tool is not offered the developer's own type (ADR 0018).
+    const toAgent = `"${old}" is no longer a type of task: it was renamed "${renamed}". The types are: builder, fixer, investigator, designer, lead.`;
     expect(() => createTask(db, "x", repo, old, undefined, "backlog")).toThrow(RenamedTaskTypeError);
     expect(() => createTask(db, "x", repo, old, undefined, "backlog")).toThrow(message);
     const caller = createTask(db, "caller", repo, "builder", undefined, "backlog").id;
-    expect(() => createTaskForAgent(db, caller, { description: "x", type: old })).toThrow(message);
+    expect(() => createTaskForAgent(db, caller, { description: "x", type: old })).toThrow(toAgent);
     expect(() => editTask(db, caller, { type: old })).toThrow(message);
     // Still an unknown type to every place that catches one.
     expect(() => editTask(db, caller, { type: old })).toThrow(UnknownTaskTypeError);

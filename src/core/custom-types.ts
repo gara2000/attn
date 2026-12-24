@@ -9,7 +9,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { checkDocTitle } from "./index.js";
-import { deliverableName, RENAMED_TYPES, TASK_TYPES, taskType, typeLabel, type Deliverable, type WorktreeKind } from "./task-types.js";
+import { deliverableName, handsBackText, RENAMED_TYPES, TASK_TYPES, taskType, typeLabel, type Deliverable, type WorktreeKind } from "./task-types.js";
 
 /** The longest name of a custom type, in characters. */
 export const MAX_TYPE_NAME = 30;
@@ -302,9 +302,10 @@ export function customHandsBackText(type: Pick<CustomType, "handsBack" | "docTit
  */
 export interface TypeRules {
   name: string;
-  worktree: WorktreeKind;
-  /** A built-in deliverable, or a custom type's doc. */
-  handsBack: Deliverable | { doc: string };
+  /** Null for a human type (ADR 0018): its tasks never get a worktree. */
+  worktree: WorktreeKind | null;
+  /** A built-in deliverable, or a custom type's doc; null for a human type, which hands back nothing. */
+  handsBack: Deliverable | { doc: string } | null;
   /** The custom type, when it is one. */
   custom?: CustomType;
 }
@@ -312,6 +313,7 @@ export interface TypeRules {
 /** The rules of the type named `name`, built in or custom; undefined for a name no type has. */
 export function typeRules(db: DatabaseSync, name: string): TypeRules | undefined {
   const builtIn = taskType(name);
+  if (builtIn?.developer === true) return { name, worktree: null, handsBack: null };
   if (builtIn !== undefined) return { name, worktree: builtIn.worktree, handsBack: builtIn.handsBack };
   const custom = customType(db, name);
   if (custom === undefined) return undefined;
@@ -322,6 +324,7 @@ export function typeRules(db: DatabaseSync, name: string): TypeRules | undefined
 
 /** What a type's task hands back, in words. */
 export function handsBackName(rules: TypeRules): string {
+  if (rules.handsBack === null) return "nothing";
   return typeof rules.handsBack === "string" ? deliverableName(rules.handsBack) : `a doc titled ${rules.handsBack.doc}`;
 }
 
@@ -339,7 +342,7 @@ export interface TypeEntry {
 /** Every type, the built-in ones in their order, then the developer's by name: the one list the page, the CLI and the agent tools share. */
 export function listTypes(db: DatabaseSync): TypeEntry[] {
   return [
-    ...TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: deliverableName(t.handsBack), summary: null, custom: false })),
+    ...TASK_TYPES.map((t) => ({ name: t.name, icon: t.icon, handsBack: handsBackText(t), summary: null, custom: false })),
     ...customTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: customHandsBackText(t), summary: t.summary, custom: true })),
   ];
 }
