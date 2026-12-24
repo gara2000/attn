@@ -382,16 +382,16 @@ describe("a card's menu", () => {
     it("starts and puts back like the page's buttons", async () => {
       renderBoard([human(1, "ready"), human(2, "doing")]);
       fireEvent.click(within(await menuOf(1)).getByRole("button", { name: "Start" }));
-      await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ action: "start" }]));
+      await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/1/start"]));
       fireEvent.click(within(await menuOf(2)).getByRole("button", { name: "Put back to Ready" }));
-      await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ action: "start" }, { action: "putback" }]));
+      await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/1/start", "/api/tasks/2/ready"]));
     });
 
     it("does not start a held one, as on its page", async () => {
       renderBoard([human(1, "ready", [{ id: 5, project: "demo", state: "doing", title: "Base" }])]);
       const start = within(await menuOf(1)).getByRole("button", { name: "Start" });
-      expect(start).toBeDisabled();
-      expect(start).toHaveAttribute("title", "Waits for demo#5 to be Done");
+      expect((start as HTMLButtonElement).disabled).toBe(true);
+      expect(start.getAttribute("title")).toBe("Waits for demo#5 to be Done");
     });
   });
 
