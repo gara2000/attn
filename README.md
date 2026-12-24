@@ -358,7 +358,8 @@ Dependencies work both ways: an agent's task that depends on yours is held until
 `task pause`, `task retry`, `task watch` and `task approve` refuse a human task: it has no agent.
 `task tell` still keeps a message on it, as on any task not running.
 `task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
-An agent's tools neither offer nor accept the type `human`: `create_task` and `file_triage` refuse it, and `edit_task` refuses a change of type to or from it.
+An agent's `create_task` can create a human task for you, in the Backlog with no model, and a lead is told when you close its human slice, as for any slice.
+`file_triage` refuses the type `human`, and `edit_task` refuses a change of type to or from it.
 An agent's `ready_task` and `close_task` treat a human task as any task, and refuse one you are working on (Doing): only you put it back to Ready or close it from there.
 `task edit --type` changes a task never started to or from `human`, as any type; a human task you started still counts as never started, since no agent ran it.
 

@@ -102,7 +102,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
   `task list --mine` keeps human tasks and `--agents` the others.
-  The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`); `test/fixtures/agent-tools-before-human.json` pins their descriptions until slice H of human-tasks#362.
+  An agent's `create_task` accepts it (in the Backlog, with no model), `file_triage` refuses it, and `edit_task` refuses a change of type to or from it (`agentTypeNames`, `HumanTypeForAgentError`).
+  The instruction texts that list the types a slice or a follow-up can have name it with `HUMAN_TYPE_LINE` of `src/core/task-types.ts` (`sliceTypeList` in `src/daemon/instructions/blocks/slice-types.ts`).
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.
   The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.
