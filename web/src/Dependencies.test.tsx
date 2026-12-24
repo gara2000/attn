@@ -19,7 +19,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
   project: "default",
   state: "backlog",
   priority: "medium", stateSince: SINCE,
-  triage: false, type: "builder",
+  triage: false, type: "builder", developer: false,
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [], situation: "notRunning", conversation: [],
   createdAt: SINCE,
