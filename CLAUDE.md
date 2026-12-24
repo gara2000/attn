@@ -76,7 +76,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|move|edit|close|retry|reopen|watch`
+  - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|link|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -115,6 +115,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `countOpenTasks` counts a Doing human task as `doing by you`, never in `doing`, so that "doing N of max" counts agents only.
   The page reads the same field from the daemon, as `developer` on `GET /api/types` and `GET /api/tasks/<n>` (`TaskTypeSummary`, `TaskDetail` in `src/daemon/page.ts`), never the name: the New task form hides Model for it, and the task page (`web/src/TaskView.tsx`, `actionsFor` in `web/src/TaskActions.tsx`) shows Start, Put back to Ready and the closings and no agent's controls.
   The page's start is `POST /api/tasks/<n>/start` (`startTask`); its put-back is the `ready` route.
+  `task link <task-id> <address>` is `linkPullRequest` in `src/core/index.ts`, which only a human task takes (`NotHumanTaskError`), and the page's is `POST /api/tasks/<n>/link`; the agents' `pull_request` stays `registerPullRequest`.
+  A human task's pull request is approved in Doing too (`approvePullRequest`), a merge closes it from Doing (`tasksClosableByMerge`), and the daemon's `merge` merges it while it is Doing; a conflict at the head of its queue dismisses the approval with `humanConflictReason` in `src/daemon/messages.ts`, no agent sent.
   An agent's `create_task` accepts it (in the Backlog, with no model), `file_triage` refuses it, and `edit_task` refuses a change of type to or from it (`agentTypeNames`, `HumanTypeForAgentError`).
   The instruction texts that list the types a slice or a follow-up can have name it with `HUMAN_TYPE_LINE` of `src/core/task-types.ts` (`sliceTypeList` in `src/daemon/instructions/blocks/slice-types.ts`).
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).

@@ -2187,6 +2187,19 @@ async function main(only) {
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
+      // The developer's task in Doing with its linked pull request approved: it stays in Doing, its card drawing the approval line.
+      ["board-human-approved", "/", async (page) => {
+        await page.route((u) => u.pathname === "/api/tasks", async (route) => {
+          const response = await route.fetch();
+          const tasks = await response.json();
+          const task = tasks.find((t) => t.title === "Write the launch story");
+          if (task !== undefined) Object.assign(task, { mergeQueue: "next to merge", mergePlace: 1 });
+          await route.fulfill({ response, json: tasks });
+        });
+        await page.reload();
+        await settle(page);
+        return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+      }],
       ["board-closed", "/?closed=1"],
       // Mine / Agents / All (ADR 0018): the developer's own tasks alone, then the agents' alone.
       ["board-mine", "/?who=mine&closed=1"],
@@ -2361,6 +2374,12 @@ async function main(only) {
       ["task-human-ready", `/tasks/${humanReady}`, async () => {}],
       ["task-human-doing", `/tasks/${humanDoing}`, async () => {}],
       ["task-human-held", `/tasks/${humanHeld}`, async () => {}],
+      // A pull request the developer linked to their own task in Doing, approved, next to merge (slice F of human-tasks#362).
+      ["task-human-pr", `/tasks/${humanDoing}`, changed(humanDoing, (t) => {
+        t.pullRequests = [
+          { url: "https://github.com/gara2000/attn/pull/270", number: 270, state: "open", head: "5e1f0aa", approvedHead: "5e1f0aa", approvedAt: new Date().toISOString(), queue: { place: 1, wait: "checks", words: "next to merge, checks are running" } },
+        ];
+      })],
       // The priority's list opened by a click on its value.
       ["task-lead", `/tasks/${plan}`, leadTask, "tall"],
       // A hand-back's open pull request in the reply box: the row, and Approve PR #n as the primary (it sends nothing to the task).
