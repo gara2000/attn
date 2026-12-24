@@ -106,6 +106,12 @@ const ROW = `${BUTTON} btn-quiet menu-row`;
 
 type Task = { id: number; project: string; state: TaskState; model: string | null; type: string; developer?: boolean; heldBy?: readonly { id: number; project: string }[] };
 
+/** Why a human task's Start is disabled: what it waits for, or nothing when it is not held. */
+function heldTitle(task: Task): string | undefined {
+  const held = task.heldBy ?? [];
+  return held.length > 0 ? `Waits for ${held.map((h) => `${h.project}#${h.id}`).join(", ")} to be Done` : undefined;
+}
+
 /** One request to the daemon about `task`; the board and the page read again once it succeeded. */
 export function useAction(task: { id: number }, onSuccess?: () => void) {
   const queryClient = useQueryClient();
@@ -339,7 +345,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
   const others = useOtherProjects(task.project);
   const action = useAction(task, onDone);
   const name = `${task.project}#${task.id}`;
-  const offered = actionsFor(task.state).filter((a) => a !== "move" || others.length > 0);
+  const offered = actionsFor(task.state, task.developer === true).filter((a) => a !== "move" || others.length > 0);
   const done = () => {
     setOpen(undefined);
     onDone?.();
@@ -359,7 +365,8 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
             key={a}
             type="button"
             className={a === "drop" ? `${ROW} btn-danger` : ROW}
-            disabled={action.isPending}
+            disabled={action.isPending || (a === "start" && heldTitle(task) !== undefined)}
+            title={a === "start" ? heldTitle(task) : undefined}
             onClick={() => {
               action.reset();
               if (a === "done" || a === "drop" || a === "move" || a === "model" || a === "type") setOpen(a);
@@ -495,7 +502,7 @@ export function RailActions({ task }: { task: Task }) {
                 data-next
                 className={`${NEXT} col-span-2 h-8 w-full`}
                 disabled={busy || held}
-                title={held ? `Waits for ${(task.heldBy ?? []).map((h) => `${h.project}#${h.id}`).join(", ")} to be Done` : undefined}
+                title={heldTitle(task)}
                 onClick={() => next.mutate({ action: "start" })}
               >
                 {LABEL.start}
