@@ -224,6 +224,17 @@ describe("moving a human task", () => {
     expect(systemLines(h)).toEqual([]);
   });
 
+  it("says a human task already Ready is so when task ready is asked again", () => {
+    const id = human();
+    expect(() => readyTask(db, id)).toThrow(TaskNotInBacklogError);
+    const r = cli("task", "ready", String(id));
+    expect(r.code).toBe(1);
+    expect(r.err).toBe(`Task ${id} is already Ready: a human task is made Ready from the Backlog, or put back to Ready from Doing.\n`);
+    // An agent's Ready task keeps today's refusal.
+    const a = agent();
+    expect(cli("task", "ready", String(a)).err).toBe(`Task ${a} is ready, not in the backlog; only a backlog task can be made ready.\n`);
+  });
+
   it("keeps an agent's Doing task refused by task close and by task ready", () => {
     const a = agent();
     claimNextReadyTask(db);
@@ -374,6 +385,35 @@ describe("the agents' tools", () => {
     expect(text(edited)).toBe('"nope" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
     // The developer's CLI names it.
     expect(cli("task", "create", "--type", "nope", "x").err).toBe('"nope" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.\n');
+  });
+
+  it("ready_task refuses a human task the developer is working on, and makes a Backlog one Ready as any task", async () => {
+    createTask(db, "in the backlog", join(home, "repo"), "human", undefined, "backlog", "demo");
+    createTask(db, "at work", join(home, "repo"), "human", undefined, "ready", "demo");
+    startTask(db, 3);
+    const doing = await client.callTool({ name: "ready_task", arguments: { task: 3 } });
+    expect(doing.isError).toBe(true);
+    expect(text(doing)).toBe("demo#3 is the developer's own task and they are working on it (Doing): only the developer can put it back to Ready.");
+    expect(getTask(db, 3).state).toBe("doing");
+    expect(systemLines(3)).toEqual([STARTED_LINE]);
+    const backlog = await client.callTool({ name: "ready_task", arguments: { task: 2 } });
+    expect(backlog.isError).toBeFalsy();
+    expect(getTask(db, 2).state).toBe("ready");
+  });
+
+  it("close_task refuses a human task the developer is working on, and closes one in the Backlog or Ready as any task", async () => {
+    createTask(db, "in the backlog", join(home, "repo"), "human", undefined, "backlog", "demo");
+    createTask(db, "at work", join(home, "repo"), "human", undefined, "ready", "demo");
+    startTask(db, 3);
+    const doing = await client.callTool({ name: "close_task", arguments: { task: 3 } });
+    expect(doing.isError).toBe(true);
+    expect(text(doing)).toBe("demo#3 is the developer's own task and they are working on it (Doing): only the developer can close it.");
+    const dropped = await client.callTool({ name: "close_task", arguments: { task: 3, drop: true } });
+    expect(text(dropped)).toBe("demo#3 is the developer's own task and they are working on it (Doing): only the developer can close it.");
+    expect(getTask(db, 3).state).toBe("doing");
+    const backlog = await client.callTool({ name: "close_task", arguments: { task: 2 } });
+    expect(backlog.isError).toBeFalsy();
+    expect(getTask(db, 2).state).toBe("done");
   });
 
   it("edit_task refuses a change of type to or from human, and edits a human task otherwise", async () => {

@@ -1788,6 +1788,16 @@ export interface TaskChanges {
 /** What an agent does to a task of its project through its tools. */
 export type AgentTaskAction = "edit" | "read" | "ready" | "close";
 
+/** An agent's tool asked to move a human task the developer is working on (Doing): only the developer moves it out of Doing. */
+export class DeveloperWorkingError extends Error {
+  constructor(task: { id: number; project: string }, action: "ready" | "close") {
+    super(
+      `${task.project}#${task.id} is the developer's own task and they are working on it (Doing): only the developer can ${action === "ready" ? "put it back to Ready" : "close it"}.`,
+    );
+    this.name = "DeveloperWorkingError";
+  }
+}
+
 export class OwnTaskError extends Error {
   constructor(taskId: number, action: "ready" | "close") {
     super(
@@ -1839,8 +1849,10 @@ export function readTaskForAgent(db: DatabaseSync, callerId: number, id: number)
 // does, under the same rules: only a Backlog task. Only a task of the caller's own
 // project, and never the caller itself.
 export function readyTaskForAgent(db: DatabaseSync, callerId: number, id: number): Task {
-  taskForAgent(db, callerId, id, "ready");
+  const target = taskForAgent(db, callerId, id, "ready");
   if (id === callerId) throw new OwnTaskError(id, "ready");
+  // A human task in Doing goes back to Ready by the developer's hand only (decision 14 of ADR 0018).
+  if (target.state === "doing" && isHuman(target.type)) throw new DeveloperWorkingError(toTask(target), "ready");
   return readyTask(db, id);
 }
 
@@ -1848,8 +1860,10 @@ export function readyTaskForAgent(db: DatabaseSync, callerId: number, id: number
 // tool), as closeTask does, under the same rules: never a task an agent works on, nor
 // one already closed. Only a task of the caller's own project, and never the caller itself.
 export function closeTaskForAgent(db: DatabaseSync, callerId: number, id: number, outcome: CloseOutcome): Task {
-  taskForAgent(db, callerId, id, "close");
+  const target = taskForAgent(db, callerId, id, "close");
   if (id === callerId) throw new OwnTaskError(id, "close");
+  // A human task in Doing is closed by the developer's hand only (decision 14 of ADR 0018).
+  if (target.state === "doing" && isHuman(target.type)) throw new DeveloperWorkingError(toTask(target), "close");
   const creator = db.prepare("SELECT created_by FROM tasks WHERE id = ?").get(id) as { created_by: number | null };
   const caller = db.prepare("SELECT type FROM tasks WHERE id = ?").get(callerId) as { type: string | null };
   const label = taskLabelOf(db, callerId);
@@ -2023,6 +2037,7 @@ export function readyTask(db: DatabaseSync, id: number): Task {
       | undefined;
     if (task === undefined) throw new UnknownTaskError(id);
     const putBack = task.state === "doing" && isHuman(task.type);
+    if (task.state === "ready" && isHuman(task.type)) throw new HumanTaskReadyError(id);
     if (task.state !== "backlog" && !putBack) throw new TaskNotInBacklogError(id, task.state);
     const row = db
       .prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ? RETURNING ${COLUMNS}`)
@@ -2033,6 +2048,15 @@ export function readyTask(db: DatabaseSync, id: number): Task {
   } catch (err) {
     db.exec("ROLLBACK");
     throw err;
+  }
+}
+
+/** `task ready` on a human task already Ready: a human task is made Ready from the Backlog, or put back from Doing. */
+export class HumanTaskReadyError extends TaskNotInBacklogError {
+  constructor(taskId: number) {
+    super(taskId, "ready");
+    this.message = `Task ${taskId} is already Ready: a human task is made Ready from the Backlog, or put back to Ready from Doing.`;
+    this.name = "HumanTaskReadyError";
   }
 }
 

@@ -142,6 +142,7 @@ import {
   replyTarget,
   type ReplyTarget,
   agentTypeNames,
+  DeveloperWorkingError,
   HumanTaskHasModelError,
   HumanTaskModelError,
   HumanTypeForAgentError,
@@ -1059,6 +1060,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof UnknownTaskError ||
           err instanceof TaskNotInProjectError ||
           err instanceof OwnTaskError ||
+          err instanceof DeveloperWorkingError ||
           err instanceof TaskNotInBacklogError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: err.message }], isError: true };
@@ -1083,6 +1085,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof UnknownTaskError ||
           err instanceof TaskNotInProjectError ||
           err instanceof OwnTaskError ||
+          err instanceof DeveloperWorkingError ||
           err instanceof TaskDoingError ||
           err instanceof TaskAlreadyClosedError;
         if (!refused) throw err;
