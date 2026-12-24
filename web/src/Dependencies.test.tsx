@@ -19,7 +19,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
   project: "default",
   state: "backlog",
   priority: "medium", stateSince: SINCE,
-  triage: false, type: "builder",
+  triage: false, type: "builder", developer: false,
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [], situation: "notRunning", conversation: [],
   createdAt: SINCE,
@@ -228,7 +228,7 @@ describe("a task's dependencies", () => {
 
 describe("the suggestions for what a task depends on", () => {
   const card = (id: number, project = "default", state: TaskCard["state"] = "ready"): TaskCard => ({
-    id, project, state, title: `Task ${id}`, folder: null, model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: SINCE, triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
+    id, project, state, title: `Task ${id}`, folder: null, model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: SINCE, triage: false, type: "builder", developer: false, waitedForBy: [], filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   });
   const field = () => screen.getByLabelText("Depends on") as HTMLInputElement;
   const offered = () => screen.queryAllByRole("option").map((o) => o.querySelector("span")!.textContent);

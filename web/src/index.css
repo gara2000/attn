@@ -115,6 +115,10 @@
   /* The lead's soft background and its text on it (a lead's marks on the Task page). */
   --color-lead-soft: #f3effe;
   --color-lead-ink: #5b21b6;
+  /* A human task's mark (ADR 0018): the developer's own work, apart from every state, the lead's and the merge's colours. */
+  --color-human: #db2777;
+  --color-human-soft: #fce7f3;
+  --color-human-ink: #9d174d;
 
   --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.06), 0 1px 1px 0 rgb(15 23 42 / 0.04);
   --shadow-raised: 0 4px 12px -2px rgb(15 23 42 / 0.12), 0 2px 4px -2px rgb(15 23 42 / 0.08);
@@ -160,6 +164,9 @@
     --color-merge: #2dd4bf;
     --color-lead-soft: #2a1f4d;
     --color-lead-ink: #ddd6fe;
+    --color-human: #f472b6;
+    --color-human-soft: #4a1330;
+    --color-human-ink: #fbcfe8;
     --color-danger: #f87171;
     --color-danger-soft: #4a1515;
     --color-danger-ink: #fecaca;
@@ -310,6 +317,12 @@
   background: var(--color-warn-soft);
   color: var(--color-warn-ink);
 }
+/* A human task's type on its card (BoardView.tsx): the 🙋 and its name on the human colour, read apart from an agent's at a glance. */
+@utility chip-human {
+  border-color: color-mix(in oklab, var(--color-human) 40%, transparent);
+  background: var(--color-human-soft);
+  color: var(--color-human-ink);
+}
 @utility task-id {
   font-variant-numeric: tabular-nums;
 }
@@ -444,6 +457,14 @@
 }
 .need-card.need-failed {
   border-left-color: var(--color-state-failed);
+}
+/* A human task an agent's task waits for, under Needs you (m6 of ADR 0018). */
+.need-card.need-waited {
+  border-left-color: var(--color-human);
+}
+/* A human task's card in a lane (ADR 0018): edged on the left in the human colour, as Needs you's cards are in their state's. */
+.task-card.task-card-human {
+  border-left: 3px solid var(--color-human);
 }
 
 /* The Task page's what waits (TaskView.tsx): the open ask, a pause, a failure, a hold or a lead waiting, one panel edged in its

@@ -865,10 +865,10 @@ const statusData = (mode, options = {}) => async (page) => {
     const j = await r.json();
     if (mode === "empty") j.counts = [];
     else if (options.real) {
-      j.counts = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"].map((state) => ({ state, count: 1234 }));
+      j.counts = ["backlog", "ready", "doing", "doing by you", "attention", "with lead", "leading", "approved", "failed"].map((state) => ({ state, count: 1234 }));
     } else {
-      // countOpenTasks' order: backlog, ready, doing, attention, with lead, leading, approved, failed.
-      const order = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"];
+      // countOpenTasks' order: backlog, ready, doing, doing by you, attention, with lead, leading, approved, failed.
+      const order = ["backlog", "ready", "doing", "doing by you", "attention", "with lead", "leading", "approved", "failed"];
       for (const state of ["with lead", "leading", "approved"]) if (!j.counts.some((c) => c.state === state)) j.counts.push({ state, count: 1 });
       j.counts.sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state));
     }
@@ -1415,6 +1415,19 @@ async function main(only) {
       const id = create(`${title}.`, "--type", "builder", "--title", title);
       cli("task", "close", String(id), ...(drop ? ["--drop"] : []));
     }
+    // Human tasks (ADR 0018), the developer's own, beside the agents': one an agent's task waits for (under Needs you), one in Doing,
+    // one held by an agent's task at work, one in the Backlog, one Done.
+    const key = create("Rotate the deploy key on the CI.", "--type", "human", "--title", "Rotate the deploy key");
+    cli("task", "ready", String(key));
+    const afterKey = create("Deploy the docs with the new key.", "--type", "investigator", "--title", "Deploy the docs", "--depends-on", String(key));
+    cli("task", "ready", String(afterKey));
+    const story = create("Write the launch story.", "--type", "human", "--title", "Write the launch story", "--priority", "high");
+    cli("task", "ready", String(story));
+    cli("task", "start", String(story));
+    const review = create("Read the load-time findings.", "--type", "human", "--title", "Read the load-time findings", "--depends-on", String(doing));
+    cli("task", "ready", String(review));
+    create("Publish the release to npm.", "--type", "human", "--title", "Publish to npm");
+    cli("task", "close", String(create("Book the domain.", "--type", "human", "--title", "Book the domain")));
     // A doc of the project, and one of the plan's task.
     const docFile = join(home, "doc.md");
     writeFileSync(docFile, DOC);
@@ -2157,6 +2170,9 @@ async function main(only) {
       ["board", "/"],
       ["board-marks", "/", marks],
       ["board-closed", "/?closed=1"],
+      // Mine / Agents / All (ADR 0018): the developer's own tasks alone, then the agents' alone.
+      ["board-mine", "/?who=mine&closed=1"],
+      ["board-agents", "/?who=agents"],
       // Taken the size of the window, not the whole page: the bar is pinned at the top of what is seen.
       ["board-scrolled", "/", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 650));
@@ -2181,7 +2197,11 @@ async function main(only) {
         await page.evaluate(() => window.scrollTo(0, 650));
         await page.getByRole("button", { name: "Menu of attn#9" }).focus();
         // Shift+Tab out of In flight reaches the cards of Needs you, hidden under the bar before it was cleared by scroll-padding.
-        for (let i = 0; i < 16; i++) await page.keyboard.press("Shift+Tab");
+        // Pressed until the focus is on a card's ⋯ of Needs you, however many cards come between.
+        for (let i = 0; i < 80; i++) {
+          await page.keyboard.press("Shift+Tab");
+          if (await page.evaluate(() => document.activeElement?.matches(".need-card .menu-btn") === true)) break;
+        }
         await frames(page);
         const box = await page.evaluate(() => {
           const r = document.activeElement.getBoundingClientRect();

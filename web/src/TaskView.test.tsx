@@ -67,7 +67,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   project: "demo",
   state: "attention",
   priority: "medium", stateSince: ago(5),
-  triage: false, type: "builder",
+  triage: false, type: "builder", developer: false,
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [],
   createdAt: ago(600),
@@ -1833,7 +1833,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: ago(5), triage: false, type: "builder", developer: false, waitedForBy: [], filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"

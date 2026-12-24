@@ -92,6 +92,7 @@ import {
   listTaskDirs,
   listTasks,
   listHeld,
+  waitedForBy,
   listDependencies,
   listDependents,
   heldBy,
@@ -193,6 +194,7 @@ import {
   UnknownCustomTypeError,
 } from "../core/custom-types.js";
 import { previewInstructions } from "./instructions.js";
+import { isHuman } from "../core/task-types.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
@@ -209,7 +211,10 @@ export interface StatusResponse {
   startedAt: string;
   /** How many agents it runs at the same time. */
   maxAgents: number;
-  /** Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out. */
+  /**
+   * Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out.
+   * `doing` counts only agents' tasks; `doing by you` the human tasks in Doing (ADR 0018).
+   */
   counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
@@ -334,6 +339,8 @@ export interface TaskTypeSummary {
   summary?: string | null;
   /** Whether it is one of the developer's own (ADR 0016) and not built into attn. */
   custom?: boolean;
+  /** Whether its tasks are the developer's to work, no agent's (ADR 0018): what the page reads, never the type's name. */
+  developer: boolean;
 }
 
 /** One phase of a custom type, as the page's form reads and writes it. */
@@ -422,6 +429,13 @@ export interface TaskCard {
   modelFrom: string | null;
   /** The task's type (`GET /api/types`). */
   type: string;
+  /** Whether it is a human task, the developer's to work and no agent's (ADR 0018): read from its type's entry. */
+  developer: boolean;
+  /**
+   * The agents' tasks that wait for this human task (`waitedForBy` in the core, m6 of ADR 0018): held, depending on it
+   * directly; empty for any other task. A task with some is shown under Needs you.
+   */
+  waitedForBy: TaskRef[];
   /** Its priority, a level's name in lower case (`PRIORITIES` in the core). */
   priority: Priority;
   /** When the task entered its state, as an ISO timestamp (UTC). */
@@ -605,6 +619,8 @@ export interface TaskDetail {
   stateSince: string;
   /** The task's type. */
   type: string;
+  /** Whether it is a human task, the developer's to work and no agent's (ADR 0018): read from its type's entry. */
+  developer: boolean;
   /** Its priority, a level's name in lower case. */
   priority: Priority;
   /** Filed by an agent with `file_triage`. */
@@ -1331,7 +1347,16 @@ export function pageApp(
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
-    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom })) satisfies TaskTypeSummary[]),
+    c.json(
+      listTypes(db).map((t) => ({
+        name: t.name,
+        icon: t.icon,
+        handsBack: t.handsBack,
+        summary: t.summary,
+        custom: t.custom,
+        developer: !t.custom && isHuman(t.name),
+      })) satisfies TaskTypeSummary[],
+    ),
   );
 
   // The developer's own types (ADR 0016), written by the page as `attn type …` does: the core's rules and refusals, nothing else.
@@ -1411,6 +1436,7 @@ export function pageApp(
       const leads = leadsOfSlices(db);
       const counts = sliceCounts(db);
       const queued = nearestByTask(mergeQueuePlaces(db));
+      const waited = waitedForBy(db);
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -1419,8 +1445,11 @@ export function pageApp(
           title: taskName(t),
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
-          ...modelShown(t),
+          // A human task has no agent: no model it runs on, no level it runs at (criterion 5 of slice D).
+          ...(isHuman(t.type) ? { modelUsed: null, modelFrom: null } : modelShown(t)),
           type: t.type,
+          developer: isHuman(t.type),
+          waitedForBy: waited.get(t.id) ?? [],
           priority: t.priority,
           stateSince: t.stateSince,
           triage: t.triage,
@@ -1462,6 +1491,7 @@ export function pageApp(
         state: t.state,
         stateSince: t.stateSince,
         type: t.type,
+        developer: isHuman(t.type),
         priority: t.priority,
         triage: t.triage,
         filedBy: filedBy(db, t),
