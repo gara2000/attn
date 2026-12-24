@@ -78,7 +78,9 @@ if (args[0] === "run" && args[1] === "view") {
 // each thread as GitHub's GraphQL gives it, its comments a plain array:
 //   {"id": "PRRT_1", "isResolved": false, "isOutdated": false, "path": "a.ts", "line": 3, "originalLine": 3,
 //    "subjectType": "LINE" | "FILE", "comments": [{"databaseId": 1, "author": {"login": "alice"}, "body": "…",
+//    "authorAssociation": "OWNER" | "MEMBER" | "COLLABORATOR" | "CONTRIBUTOR" | "NONE" | …,
 //    "createdAt": "…", "state": "SUBMITTED" | "PENDING"}]}
+// (a comment with no authorAssociation is read as GitHub giving none: a stranger's, task 371)
 // paged by pageSize, threads and a thread's comments alike, the cursor being the next index.
 // An absent key or file answers no thread.
 //
@@ -86,7 +88,7 @@ if (args[0] === "run" && args[1] === "view") {
 // `api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body=<text>`, answered as GitHub
 // did when tried by slice 1 (task 249): the thread of `<owner>/<repo>#<n>` holding comment <id>
 // in FAKE_GH_COMMENTS gets the reply appended (written back to the file, so that the next read
-// sees it, under FAKE_GH_LOGIN, default alice: the developer's own login), and the reply is
+// sees it, under FAKE_GH_LOGIN, default alice: the developer's own login, association OWNER), and the reply is
 // printed: {id, in_reply_to_id: <the thread's first comment>, html_url, user: {login}, created_at},
 // its id one more than the file's highest. Refused as GitHub refuses (a line on stderr, exit 1):
 // an unknown <id> (404), an empty body (422), or every reply when the file has "replyFails": "<line>".
@@ -127,6 +129,7 @@ if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+\/comments\/\d+\/repli
   const reply = {
     databaseId: Math.max(0, ...ids) + 1,
     author: { login: process.env.FAKE_GH_LOGIN ?? "alice" },
+    authorAssociation: "OWNER",
     body,
     createdAt: new Date().toISOString(),
     state: "SUBMITTED",

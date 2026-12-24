@@ -681,6 +681,34 @@ const MIGRATIONS: string[] = [
    ALTER TABLE holds_new RENAME TO holds;
    UPDATE settings SET value = json_array(json(value), 100, 100)
      WHERE key IN ('usage.hold-at', 'usage.hold-at-weekly') AND json_type(value) = 'integer'`,
+  // Comments of people who may not write to the repository (task 371): GitHub's author
+  // association of each comment (`association`, null for the rows recorded before this step),
+  // and a reason of its own why one is never told, `untrusted`. SQLite cannot widen a CHECK in
+  // place, so the table is rebuilt, its rows kept as they are: nothing recorded is judged again.
+  `CREATE TABLE review_comments_new (
+     id              INTEGER PRIMARY KEY AUTOINCREMENT,
+     pull_request_id INTEGER NOT NULL REFERENCES pull_requests(id),
+     github_id       INTEGER NOT NULL,
+     thread          TEXT NOT NULL,
+     path            TEXT NOT NULL,
+     line            INTEGER,
+     outdated        INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0,1)),
+     author          TEXT NOT NULL,
+     body            TEXT NOT NULL,
+     created_at      TEXT NOT NULL,
+     seen_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+     told_at         TEXT,
+     not_sent        TEXT CHECK (not_sent IN ('existing','resolved','deleted','untrusted')),
+     posted          INTEGER NOT NULL DEFAULT 0 CHECK (posted IN (0,1)),
+     reply_tried_at  TEXT,
+     association     TEXT,
+     UNIQUE (pull_request_id, github_id)
+   );
+   INSERT INTO review_comments_new (id, pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, seen_at, told_at, not_sent, posted, reply_tried_at)
+     SELECT id, pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, seen_at, told_at, not_sent, posted, reply_tried_at FROM review_comments;
+   DROP TABLE review_comments;
+   ALTER TABLE review_comments_new RENAME TO review_comments;
+   CREATE INDEX review_comments_thread ON review_comments(pull_request_id, thread, created_at)`,
 ];
 
 /**
@@ -4642,8 +4670,45 @@ export interface ReviewThread {
   path: string;
   /** Null for a comment on the whole file; an outdated thread's original line. */
   line: number | null;
-  /** Its submitted comments, oldest first: a review's not yet submitted are never here. */
-  comments: { githubId: number; author: string; body: string; createdAt: string }[];
+  /**
+   * Its submitted comments, oldest first: a review's not yet submitted are never here. `association`
+   * is GitHub's `authorAssociation` of the comment (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, …),
+   * empty when GitHub gave none.
+   */
+  comments: { githubId: number; author: string; association: string; body: string; createdAt: string }[];
+}
+
+/**
+ * The author associations whose comments may reach an agent (task 371): the repository's owner,
+ * a member of the organisation owning it, and a collaborator invited to it. Everyone else (a
+ * contributor, a first-timer, NONE, an association missing) is a stranger, whose comment is
+ * recorded and never sent. Decided here, and nowhere else.
+ */
+export const TRUSTED_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/** Whether a comment of `association` may be sent to an agent (TRUSTED_ASSOCIATIONS). */
+export function trustedAuthor(association: string | null): boolean {
+  return association !== null && TRUSTED_ASSOCIATIONS.includes(association);
+}
+
+/** At most this many held-back comments are named in one line of the conversation, the rest counted. */
+const HELD_BACK_NAMED = 10;
+
+/**
+ * The line attn writes in a task's conversation when comments on `name` were held back from its
+ * agent (task 371): each comment's number, author, association and place, never its text, which
+ * the agent could read there with `task_read`.
+ */
+export function heldBackLine(
+  name: string,
+  held: readonly { githubId: number; author: string; association: string; path: string; line: number | null }[],
+): string {
+  const one = (c: (typeof held)[number]) =>
+    `comment ${c.githubId} by ${c.author} (${c.association === "" ? "no association" : c.association}) on ${c.path}${c.line === null ? "" : ` line ${c.line}`}`;
+  const named = held.slice(0, HELD_BACK_NAMED).map(one);
+  if (held.length > HELD_BACK_NAMED) named.push(`and ${held.length - HELD_BACK_NAMED} more`);
+  const lead = held.length === 1 ? `A comment on ${name} was held back from the agent` : `${held.length} comments on ${name} were held back from the agent`;
+  return `${lead}, ${held.length === 1 ? "its author" : "their authors"} not the owner, a member or a collaborator of the repository: ${named.join("; ")}.`;
 }
 
 /**
@@ -4651,7 +4716,9 @@ export interface ReviewThread {
  * first read (`comments_read_at` null), every comment is recorded as there before and never
  * told, and so is any recorded one not yet told (m5). Later, a new comment is recorded to be
  * told, unless its thread is resolved (m3); one not yet told whose thread is now resolved, or
- * which is gone, will never be. An edit changes the text kept, never what is told (m6).
+ * which is gone, will never be. An edit changes the text kept, never what is told (m6). A new
+ * comment whose author is not trusted (`trustedAuthor`) is never told either, and one line in the
+ * task's conversation names those of the read (task 371).
  * Returns whether it was the first read and how many comments are new to be told.
  */
 export function recordReviewComments(db: DatabaseSync, pullRequestId: number, threads: readonly ReviewThread[]): { first: boolean; added: number } {
@@ -4663,8 +4730,8 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
     const first = row.comments_read_at === null;
     const exists = db.prepare("SELECT 1 FROM review_comments WHERE pull_request_id = ? AND github_id = ?");
     const add = db.prepare(
-      `INSERT INTO review_comments (pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, not_sent)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO review_comments (pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, not_sent, association)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const update = db.prepare("UPDATE review_comments SET line = ?, outdated = ?, body = ? WHERE pull_request_id = ? AND github_id = ?");
     const tried = db.prepare("SELECT 1 FROM review_comments WHERE pull_request_id = ? AND thread = ? AND reply_tried_at IS NOT NULL");
@@ -4673,6 +4740,7 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
     );
     const seen: number[] = [];
+    const held: Parameters<typeof heldBackLine>[1][number][] = [];
     let added = 0;
     for (const thread of threads) {
       for (const c of thread.comments) {
@@ -4687,9 +4755,11 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
           db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND thread = ?").run(pullRequestId, thread.id);
           continue;
         }
-        const notSent = first ? "existing" : thread.resolved ? "resolved" : null;
-        add.run(pullRequestId, c.githubId, thread.id, thread.path, thread.line, thread.outdated ? 1 : 0, c.author, c.body, c.createdAt, notSent);
+        // A stranger's comment is never told, whatever its thread (task 371).
+        const notSent = first ? "existing" : !trustedAuthor(c.association) ? "untrusted" : thread.resolved ? "resolved" : null;
+        add.run(pullRequestId, c.githubId, thread.id, thread.path, thread.line, thread.outdated ? 1 : 0, c.author, c.body, c.createdAt, notSent, c.association);
         if (notSent === null) added += 1;
+        if (notSent === "untrusted") held.push({ githubId: c.githubId, author: c.author, association: c.association, path: thread.path, line: thread.line });
       }
       if (thread.resolved) {
         db.prepare(
@@ -4708,6 +4778,10 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
         JSON.stringify(seen),
       );
     }
+    if (held.length > 0) {
+      const pr = db.prepare("SELECT task_id, url FROM pull_requests WHERE id = ?").get(pullRequestId) as { task_id: number; url: string };
+      db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(pr.task_id, heldBackLine(pullRequestName(pr.url), held));
+    }
     return { first, added };
   });
 }
@@ -4723,8 +4797,12 @@ export interface ToldThread {
   /** Null for a comment on the whole file. */
   line: number | null;
   outdated: boolean;
-  /** `githubId` is what `reply_comment` takes; `posted` marks a reply attn posted (slice 3). */
-  comments: { githubId: number; author: string; body: string; isNew: boolean; posted: boolean }[];
+  /**
+   * `githubId` is what `reply_comment` takes; `posted` marks a reply attn posted (slice 3). A comment
+   * of an author who may not write to the repository is `{ heldBack: true }`, with neither its
+   * author, its text nor its number (task 371).
+   */
+  comments: ({ githubId: number; author: string; body: string; isNew: boolean; posted: boolean } | { heldBack: true })[];
 }
 
 export type ReviewCommentsSending =
@@ -4773,7 +4851,7 @@ export function sendReviewComments(
     const threads = [...new Set(untold.map((c) => c.thread))].map((thread): ToldThread => {
       const rows = db
         .prepare(
-          `SELECT id, github_id, path, line, outdated, author, body, posted FROM review_comments
+          `SELECT id, github_id, path, line, outdated, author, body, posted, not_sent, association FROM review_comments
            WHERE pull_request_id = ? AND thread = ? AND (not_sent IS NULL OR not_sent <> 'deleted') ORDER BY created_at, id`,
         )
         .all(pullRequestId, thread) as {
@@ -4785,13 +4863,21 @@ export function sendReviewComments(
         author: string;
         body: string;
         posted: number;
+        not_sent: string | null;
+        association: string | null;
       }[];
       const last = rows[rows.length - 1]!;
       return {
         path: last.path,
         line: last.line,
         outdated: last.outdated === 1,
-        comments: rows.map((r) => ({ githubId: r.github_id, author: r.author, body: r.body, isNew: fresh.has(r.id), posted: r.posted === 1 })),
+        // A stranger's comment, held back when it came or there at the first read, never carries its
+        // text to the agent; rows recorded before associations were read (null) are shown as before.
+        comments: rows.map((r) =>
+          r.not_sent === "untrusted" || (r.posted === 0 && r.association !== null && !trustedAuthor(r.association))
+            ? { heldBack: true as const }
+            : { githubId: r.github_id, author: r.author, body: r.body, isNew: fresh.has(r.id), posted: r.posted === 1 },
+        ),
       };
     });
     const text = answer(threads).trim();

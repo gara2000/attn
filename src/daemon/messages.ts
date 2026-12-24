@@ -257,11 +257,16 @@ function threadPlace(thread: ToldThread): string {
   return `${thread.path}, line ${thread.line}${thread.outdated ? " (since changed, outdated)" : ""}`;
 }
 
-// How one comment of a thread is named in the answer: its author and number (what
-// `reply_comment` takes), or attn's own reply, and whether it is new.
-function commentHeading(c: ToldThread["comments"][number]): string {
-  if (c.posted) return "   attn, your reply (earlier in the thread):";
-  return `   ${c.author}, comment ${c.githubId} (${c.isNew ? "new" : "earlier in the thread"}):`;
+/** The line standing in a thread for a comment whose author may not write to the repository: neither its author, its text nor its number (task 371). */
+export const HELD_BACK_COMMENT = "   (a comment held back by attn: its author cannot write to this repository)";
+
+// How one comment of a thread is shown in the answer: its author and number (what
+// `reply_comment` takes), or attn's own reply, and whether it is new, then its text quoted;
+// a held-back comment is one line alone.
+function commentText(c: ToldThread["comments"][number]): string {
+  if ("heldBack" in c) return HELD_BACK_COMMENT;
+  const heading = c.posted ? "   attn, your reply (earlier in the thread):" : `   ${c.author}, comment ${c.githubId} (${c.isNew ? "new" : "earlier in the thread"}):`;
+  return `${heading}\n${quoted(c.body)}`;
 }
 
 /** How the agent is told to handle the comments of `reviewCommentsAnswer`, in order (slice 3 of main#248, criterion 5). */
@@ -277,9 +282,9 @@ export const REVIEW_COMMENTS_STEPS = `Handle them in this order:
 // earlier comments too, attn's own replies shown as such, and how to handle and answer them
 // (slice 3). Its first line says the developer did not write it.
 export function reviewCommentsAnswer(url: string, threads: ToldThread[]): string {
-  const count = threads.reduce((n, t) => n + t.comments.filter((c) => c.isNew).length, 0);
+  const count = threads.reduce((n, t) => n + t.comments.filter((c) => !("heldBack" in c) && c.isNew).length, 0);
   const list = threads
-    .map((thread, i) => `${i + 1}. ${threadPlace(thread)}:\n${thread.comments.map((c) => `${commentHeading(c)}\n${quoted(c.body)}`).join("\n")}`)
+    .map((thread, i) => `${i + 1}. ${threadPlace(thread)}:\n${thread.comments.map(commentText).join("\n")}`)
     .join("\n\n");
   return `${AUTOMATIC_ANSWER_START} ${count === 1 ? "a new comment was" : `${count} new comments were`} left on ${url} on GitHub, on its lines and files.
 
