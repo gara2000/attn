@@ -153,6 +153,12 @@ describe("attn stats --lead with a human slice", () => {
     const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
-    expect(r.stdout).toMatch(new RegExp(`^default#${slice} +ready +- +- +0 +- +Publish to npm$`, "m"));
+    const lines = r.stdout.split("\n");
+    const head = lines.find((l) => l.startsWith("Slice "))!;
+    const row = lines.find((l) => l.startsWith(`default#${slice} `))!;
+    const column = (line: string, name: string) => head.indexOf(name) === -1 ? "" : line.slice(head.indexOf(name), head.indexOf(name) + name.length).trim();
+    expect(head).toMatch(/^Slice +State +Plan +Hand-back +Questions +Cost/);
+    expect(column(row, "Cost")).toBe("-");
+    expect(row).toMatch(/^default#\d+ +ready +- +- +0 +- +Publish to npm$/);
   });
 });

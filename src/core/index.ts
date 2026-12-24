@@ -2422,8 +2422,10 @@ export const FAILED_LINE_START = "Failed: ";
 // The system line a close writes: who closed it is "you" (the developer), "merge" (the
 // daemon, for a merged pull request) or an agent's name, `<project>#<n>`, as the caller says.
 export type CloseActor = string;
+/** What every close line begins with, whoever closed. */
+export const CLOSED_LINE_START = "Closed as ";
 export const closedLine = (outcome: CloseOutcome, by: CloseActor): string =>
-  by === "merge" ? `Closed as ${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `Closed as ${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
+  by === "merge" ? `${CLOSED_LINE_START}${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `${CLOSED_LINE_START}${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
 /** The line attn writes in a task's conversation when the developer reopens it. */
 export const REOPENED_LINE = "Reopened by you";
@@ -5509,9 +5511,9 @@ function yourTasks(db: DatabaseSync, inPeriod: string, args: (string | number | 
     .prepare(
       `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
        WHERE m.kind = 'system' AND t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod}
-         AND (m.body IN (?, ?, ?) OR m.body LIKE 'Closed as %') ORDER BY m.id ASC`,
+         AND (m.body IN (?, ?, ?) OR m.body LIKE ? || '%') ORDER BY m.id ASC`,
     )
-    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE) as unknown as { task_id: number; body: string; created_at: string }[];
+    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE, CLOSED_LINE_START) as unknown as { task_id: number; body: string; created_at: string }[];
   const tasks = rows.map((r): HumanTaskTimes => {
     const created = Date.parse(r.created_at);
     const done = Date.parse(r.state_since);
