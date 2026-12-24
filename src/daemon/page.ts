@@ -1274,7 +1274,6 @@ const projectDetail = ({ name, isDefault, openTasks, archivedAt }: Project): Pro
   archivedAt,
 });
 
-/** A number in an address (a task's or a doc's); undefined when the text is not one. */
 /** A file's size, 0 when it is missing. */
 const statSize = (path: string): number => {
   try {
@@ -1284,6 +1283,7 @@ const statSize = (path: string): number => {
   }
 };
 
+/** A number in an address (a task's or a doc's); undefined when the text is not one. */
 const taskNumber = (text: string): number | undefined => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : undefined);
 
 /** A dependency typed in the page that names no task, or names one by another project than its own. */
