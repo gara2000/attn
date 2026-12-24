@@ -361,7 +361,8 @@ Dependencies work both ways: an agent's task that depends on yours is held until
 On the page, the New task form offers `human`: with it chosen there is no Model field, and Ready means you start it.
 A human task's page shows no Model, Permissions or usage and no box for telling an agent, and its buttons are Start (Ready; disabled while it is held, the page saying what it waits for), Put back to Ready (Doing) and Close as done or Drop (from any open state), each the same move as the command.
 `task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
-An agent's tools neither offer nor accept the type `human`: `create_task` and `file_triage` refuse it, and `edit_task` refuses a change of type to or from it.
+An agent's `create_task` can create a human task for you, in the Backlog with no model, and a lead is told when you close its human slice, as for any slice.
+`file_triage` refuses the type `human`, and `edit_task` refuses a change of type to or from it.
 An agent's `ready_task` and `close_task` treat a human task as any task, and refuse one you are working on (Doing): only you put it back to Ready or close it from there.
 `task edit --type` changes a task never started to or from `human`, as any type; a human task you started still counts as never started, since no agent ran it.
 `attn status` and the Status screen count a human task in Doing as `doing by you`, apart from `doing`, so that `doing 2 of 10` counts only agents.

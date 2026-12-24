@@ -1055,8 +1055,12 @@ export class TaskTypeRequiredError extends Error {
 
 /** A model given for a human task (ADR 0018, m3): no agent runs it, so it has none. */
 export class HumanTaskModelError extends Error {
-  constructor(type: string) {
-    super(`A ${type} task has no model: you work it yourself, no agent runs it. Give it no model.`);
+  constructor(type: string, to: "developer" | "agent" = "developer") {
+    super(
+      to === "developer"
+        ? `A ${type} task has no model: you work it yourself, no agent runs it. Give it no model.`
+        : `A ${type} task has no model: the developer works it, no agent runs it. Give it no model.`,
+    );
     this.name = "HumanTaskModelError";
   }
 }
@@ -1069,7 +1073,7 @@ export class HumanTaskHasModelError extends Error {
   }
 }
 
-/** An agent's tool naming a human type (ADR 0018, decision 14): until agents may create them, and a change of type to or from one is always the developer's. */
+/** An agent's tool naming a human type (ADR 0018): file_triage never files one (m10), and a change of type to or from one is always the developer's (decision 14). */
 export class HumanTypeForAgentError extends Error {
   constructor(type: string, action: "create" | "change") {
     super(
@@ -1180,7 +1184,7 @@ function checkNewTask(
   base?: string,
   type?: string,
   title?: string,
-  forAgent = false,
+  agent?: "create" | "triage",
 ) {
   const trimmed = description.trim();
   if (trimmed === "") throw new EmptyDescriptionError();
@@ -1188,14 +1192,15 @@ function checkNewTask(
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
   const absolute = checkDirectory(dir, base);
-  // An agent's tool is neither offered nor given the developer's own type (until slice H of human-tasks#362).
-  if (forAgent && type !== undefined && isHuman(type.trim())) throw new HumanTypeForAgentError(type.trim(), "create");
-  const checked = checkType(db, type, absolute, forAgent ? agentTypeNames(db) : typeNames(db));
-  if (isHuman(checked) && chosen !== null) throw new HumanTaskModelError(checked);
+  // An agent may create a task for the developer (decision 8 of ADR 0018), but never file one
+  // as triage (m10 of human-tasks#362): file_triage is neither offered nor given the type.
+  if (agent === "triage" && type !== undefined && isHuman(type.trim())) throw new HumanTypeForAgentError(type.trim(), "create");
+  const checked = checkType(db, type, absolute, agent === "triage" ? agentTypeNames(db) : typeNames(db));
+  if (isHuman(checked) && chosen !== null) throw new HumanTaskModelError(checked, agent === undefined ? "developer" : "agent");
   return { title: named, description: trimmed, dir: absolute, model: chosen, type: checked };
 }
 
-/** The types an agent's tool offers and names in its refusals: every type but the developer's own (ADR 0018). */
+/** The types file_triage and edit_task offer and name in their refusals: every type but the developer's own (ADR 0018); create_task offers them all. */
 export function agentTypeNames(db: DatabaseSync): string[] {
   return typeNames(db).filter((n) => !isHuman(n));
 }
@@ -1302,7 +1307,7 @@ export function createTaskForAgent(
     const limit = taskCreationLimit(db, caller);
     if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
     const base = caller.dir ?? process.cwd();
-    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title, true);
+    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title, "create");
     // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
     const priority =
       request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
@@ -1341,7 +1346,7 @@ export function fileTriageTask(
     const caller = getTask(db, callerId);
     const limit = taskCreationLimit(db, caller);
     if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
-    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title, true);
+    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title, "triage");
     return insertTask(db, {
       ...checked,
       priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
@@ -1720,6 +1725,7 @@ function changeTask(
   current: TaskRow,
   changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
   offered: readonly string[] = typeNames(db),
+  to: "developer" | "agent" = "developer",
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1745,7 +1751,7 @@ function changeTask(
     type = checkType(db, current.type, dir, offered);
   }
   // A human task has no model (m3): none given for it, and none kept when a task becomes one.
-  if (isHuman(type) && typeof model === "string") throw new HumanTaskModelError(type);
+  if (isHuman(type) && typeof model === "string") throw new HumanTaskModelError(type, to);
   if (isHuman(type) && !isHuman(current.type) && current.model !== null && model !== null) {
     throw new HumanTaskHasModelError(current.id, type, current.model);
   }
@@ -1837,7 +1843,7 @@ export function editTaskForAgent(
     if (changes.type !== undefined && changes.type.trim() !== current.type && (isHuman(current.type) || isHuman(changes.type.trim()))) {
       throw new HumanTypeForAgentError(isHuman(current.type) ? current.type : changes.type.trim(), "change");
     }
-    return changeTask(db, current, changes, agentTypeNames(db));
+    return changeTask(db, current, changes, agentTypeNames(db), "agent");
   });
 }
 

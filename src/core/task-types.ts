@@ -74,8 +74,9 @@ export const TASK_TYPES: readonly TaskType[] = [
 export const AGENT_TYPES: readonly AgentType[] = TASK_TYPES.filter((t): t is AgentType => t.developer !== true);
 
 /**
- * The types a slice or a follow-up task can have: every agent's type but the lead's, which
- * leads slices rather than being one. The developer's own type is not offered to agents yet.
+ * The agents' types a slice or a follow-up task can have: every agent's type but the lead's,
+ * which leads slices rather than being one. The developer's own type is offered beside them,
+ * with `HUMAN_TYPE_LINE` (slice H of human-tasks#362).
  */
 export const SLICE_TYPES: readonly AgentType[] = AGENT_TYPES.filter((t) => t.leads !== true);
 
@@ -89,6 +90,9 @@ export function isLead(type: string | null): boolean {
 
 /** The names of the types the developer works (ADR 0018). */
 export const HUMAN_TYPES: readonly string[] = TASK_TYPES.filter((t) => t.developer === true).map((t) => t.name);
+
+/** What a human task is, in a line, for the agents: their tools' descriptions and the instruction texts that list the types. */
+export const HUMAN_TYPE_LINE = "a task the developer works themselves, which no agent starts";
 
 /** Whether a task of type `type` (null: none) is the developer's own, a human task. */
 export function isHuman(type: string | null): boolean {
