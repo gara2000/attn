@@ -9,7 +9,20 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { env } from "../core/env.js";
 import { askLabel } from "../core/index.js";
-import { BOT_COMMANDS, handleUpdate, phonePairing, recordBot, recordTokenRefused, TOKEN_ACCEPTED_LOG, TOKEN_REFUSED_LOG, type PhoneAction, type TelegramUpdate } from "../core/phone.js";
+import {
+  BOT_COMMANDS,
+  clearPhoneTrouble,
+  handleUpdate,
+  phonePairing,
+  recordBot,
+  recordPhoneTrouble,
+  recordTokenRefused,
+  TOKEN_ACCEPTED_LOG,
+  TOKEN_REFUSED_LOG,
+  type PhoneAction,
+  type PhoneTrouble,
+  type TelegramUpdate,
+} from "../core/phone.js";
 import { PROMPT_NOT_SENT } from "../core/phone-answers.js";
 import {
   askStillOpen,
@@ -44,6 +57,8 @@ const EDIT_TRIES = 4;
 const EDIT_RATE_WAITS = 10;
 /** After a 409 (another getUpdates on the same bot, or a webhook). */
 const CONFLICT_WAIT_MS = 60_000;
+/** How long a 409 or the asks' refusal lasts before the developer is told, and how long without a 409 ends a conflict (task 359). */
+const LASTING_MS = 10 * 60_000;
 /** The gap between two calls to the paired chat (F9). */
 const SEND_GAP_MS = 1000;
 /** A last update read older than this is not trusted to skip by id (ADR 0017, F5, Q20). */
@@ -247,9 +262,17 @@ export interface TelegramLoopOptions {
   pollTimeoutS?: number;
   /** Milliseconds between two calls to the paired chat by the sender (Telegram: at most one message a second, F9); tests shorten it. Default 1000. */
   sendGapMs?: number;
-  /** Told once when the token is judged refused (`stopped`), and once when Telegram accepts it again (`working`): the daemon notifies the event `phone` (task 355). */
-  onPhoneState?: (state: "stopped" | "working") => void;
+  /**
+   * Told once when the token is judged refused (`stopped`), and once when Telegram accepts it again (`working`) (task 355);
+   * once when 409s have lasted (`conflict`) and when they ended (`conflict-ended`), and once when the asks sent to the
+   * paired chat have been refused for a lasting while (`sends-refused`) and when one is accepted again (`sends-accepted`) (task 359).
+   * The daemon notifies the event `phone`.
+   */
+  onPhoneState?: (state: PhoneState) => void;
 }
+
+/** What `onPhoneState` is told. */
+export type PhoneState = "stopped" | "working" | "conflict" | "conflict-ended" | "sends-refused" | "sends-accepted";
 
 export interface TelegramLoop {
   /** Tells the sender the store has new work (an ask was chosen for the phone). */
@@ -290,6 +313,7 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
   const retryFirst = options.retryMs ?? RETRY_FIRST_MS;
   const retryMost = Math.max(retryFirst, RETRY_MOST_MS * (retryFirst / RETRY_FIRST_MS));
   const gapMs = options.sendGapMs ?? SEND_GAP_MS;
+  const lasting = LASTING_MS * (retryFirst / RETRY_FIRST_MS);
   let closed = false;
   let token = readTelegramToken(home);
   // A token recorded as refused is not polled again until the file holds another one.
@@ -366,6 +390,17 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     refused = t;
     if (recordTokenRefused(db)) options.onPhoneState?.("stopped");
     return true;
+  };
+
+  /** A lasting trouble recorded, or one ended cleared, in the store; told only when the store changed, so once per episode, across restarts too. */
+  const troubleChanged = (trouble: PhoneTrouble, since: Date | undefined, state: PhoneState): void => {
+    let changed: boolean;
+    try {
+      changed = since === undefined ? clearPhoneTrouble(db, trouble) : recordPhoneTrouble(db, trouble, since);
+    } catch {
+      return; // a busy store: tried again at the next 409, refusal or success
+    }
+    if (changed) options.onPhoneState?.(state);
   };
 
   /** A refused token checked again (task 355): accepted by getMe, the refusal is lifted and both loops go on; refused or unreachable, nothing changes and nothing is said. */
@@ -486,6 +521,19 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let offsetFor: string | undefined;
     let retry = retryFirst;
     let conflict = false;
+    // The conflict's episode (task 359): since its first 409, and the last one. It ends only after `lasting` without a 409,
+    // so two pollers taking turns (each 409 followed by successes) stay one episode. One recorded before a restart goes on.
+    let conflictSince: number | undefined;
+    let lastConflict = 0;
+    try {
+      const stored = phonePairing(db)?.conflictSince;
+      if (stored != null) {
+        conflictSince = Date.parse(stored);
+        lastConflict = Date.now();
+      }
+    } catch {
+      // a busy store: the episode starts again at the next 409
+    }
     let refusedRequest = false;
     while (!closed) {
       const t = token;
@@ -526,6 +574,10 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         if (outage) say("Telegram: reachable again.");
         outage = conflict = refusedRequest = false;
         retry = retryFirst;
+        if (conflictSince !== undefined && Date.now() - lastConflict >= lasting) {
+          conflictSince = undefined;
+          troubleChanged("conflict", undefined, "conflict-ended");
+        }
         for (const update of updates) {
           if (closed || token !== t) break;
           const effect = handleUpdate(db, update, new Date(), trustId, (row) => {
@@ -579,6 +631,10 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
         if (e.kind === "conflict") {
           if (!conflict) say("Telegram: another program reads this bot's updates (409); retrying each minute.");
           conflict = true;
+          const now = Date.now();
+          conflictSince ??= now;
+          lastConflict = now;
+          if (now - conflictSince >= lasting) troubleChanged("conflict", new Date(conflictSince), "conflict");
           await pollWait.pause(CONFLICT_WAIT_MS * (retryFirst / RETRY_FIRST_MS));
           continue;
         }
@@ -604,6 +660,8 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
     let commandsFor: string | undefined;
     // The refusals said already, once per row and `chosenAt` (`refusedRows`, above, holds the rows left alone for the longest back-off, then tried again; a tap on the `/asks` list starts a row over with a new `chosenAt`, which ends the wait).
     const toldRows = new Set<string>();
+    // Since the first refusal of an ask's part to this token and chat with none accepted after it (task 359).
+    let sendsRefused: { key: string; since: number } | undefined;
     // After a wait the world may have changed: the loop closed, the token replaced, another chat paired.
     const stillMine = (t: string, chat: number) => !closed && token === t && phonePairing(db)?.chatId === chat;
     const gap = async () => {
@@ -699,12 +757,19 @@ export function startTelegram(options: TelegramLoopOptions): TelegramLoop {
               say(`Telegram: ask ${askLabel(ask)} was refused (${hideToken((err as Error).message, t)}); it is tried again later`);
             }
             refusedRows.set(row.id, { until: Date.now() + retryMost, chosenAt: row.chosenAt });
+            const now = Date.now();
+            if (sendsRefused?.key !== key) sendsRefused = { key, since: now };
+            if (now - sendsRefused.since >= lasting) troubleChanged("sends-refused", new Date(sendsRefused.since), "sends-refused");
             break;
           }
           // Recorded at once: the only window for a second copy is between Telegram's answer and this line.
           // A row gone (a new pairing, `phone remove`) or started again (a tap on the `/asks` list) stops the ask here.
           if (!recordPartSent(db, row.id, i, id, messages.length)) break;
           did = true;
+          if (sendsRefused !== undefined || phonePairing(db)?.sendsRefusedSince != null) {
+            sendsRefused = undefined;
+            troubleChanged("sends-refused", undefined, "sends-accepted");
+          }
           if (i === messages.length - 1) say(`Telegram: sent ask ${askLabel(ask)}`);
         }
       }

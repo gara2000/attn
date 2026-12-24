@@ -1371,6 +1371,7 @@ The commands:
   A wrong code sent to the bot gets no answer on Telegram: the waiting command says it, with the attempts left, and 5 wrong codes void the code.
   Run again while a phone is paired, it pairs the chat that sends the new code and tells the old one it is no longer paired.
 - `attn phone status` says whether a bot is set up, which chat is paired and since when, the last code's state, and whether Telegram refused the token; it never prints the token.
+  It also says since when another program reads the bot's updates, and since when Telegram refuses the asks sent to the paired chat, while either lasts (task 359).
 - `attn phone test` sends `attn: test message. Asks that wait for you arrive in this chat.` to the paired chat.
 - `attn phone remove` tells the paired chat, removes the buttons of the asks sent to it and its command list, then forgets the token and the pairing, all within 5 seconds; the daemon stops calling Telegram within about a second.
 
@@ -1439,6 +1440,8 @@ With no token kept, the daemon makes no call to Telegram at all.
 When Telegram refuses the token (revoked in BotFather with `/revoke`), the daemon stops polling and sending, says so once in `daemon.log`, notifies the event `phone` once, and `attn phone status` says it: run `attn phone remove`, then `attn phone pair` with a new token.
 The daemon checks a refused token again with `getMe` every 5 minutes: when Telegram accepts it again, the phone works again by itself, and the event `phone` notifies that too.
 A 401 or 404 that is not Telegram's own answer (a proxy's or a network's sign-in page) is an outage, retried, never a refused token.
+When another program reads the bot's updates (Telegram answers 409: a second attn daemon, or another client of the bot's token) for 10 minutes, the event `phone` notifies once and `attn phone status` says since when; once no 409 has come for 10 minutes, the event `phone` notifies that it works again.
+When Telegram refuses the asks sent to the paired chat (the chat blocked the bot, or is gone) for 10 minutes with none accepted, the event `phone` notifies once and `attn phone status` says since when, until one is accepted again (notified too) or a chat is paired again.
 The token appears in no log, not in `daemon.json`, not in the settings and in no answer of the page.
 
 ### Keeping the Mac awake
