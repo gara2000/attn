@@ -66,6 +66,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `attn --version` says which build is installed.
+- Publish a release: `npm publish` from a clean checkout of the release commit.
+  `prepack` runs `npm run build`, so `npm pack` and `npm publish` always pack a fresh build of the tree they run in (and `install-global` builds once, through it).
+  A tree with uncommitted changes is not refused: its build says `+dirty` in `attn --version`, so check `git status` first.
+  Agents never publish (ADR 0011): publishing is the developer's action.
+- The package carries `THIRD-PARTY-NOTICES`, written by the page's build (`thirdPartyNotices` in `scripts/third-party-notices.mjs`, a plugin of `web/vite.config.ts`) from the modules and files the bundle holds, each package's own licence file read; a bundled package with none fails the build.
+  It is not in git (`.gitignore`).
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
