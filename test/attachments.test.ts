@@ -314,6 +314,26 @@ describe("the routes", () => {
     });
   });
 
+  it("takes files with the developer's note on a human task, and refuses a note on an agent's task and a message on a human task (slice E)", async () => {
+    const id = createTask(db, "Mine", work, "human").id;
+    const r = await post(`/api/tasks/${id}/notes`, { text: "the bank's letter", attachments: [upload("letter.pdf", PDF)] });
+    expect(r).toEqual({ status: 200, body: { id, project: "default", state: "ready" } });
+    expect((await conversation(id))[0]).toMatchObject({
+      kind: "developer",
+      text: "the bank's letter",
+      handedOver: false,
+      attachments: [{ name: "letter.pdf", kind: "application/pdf", size: PDF.length, missing: false }],
+    });
+    const told = await post(`/api/tasks/${id}/messages`, { text: "hi" });
+    expect(told).toEqual({ status: 409, body: { error: `default#${id} is a human task: no agent reads messages on it. Write a note with attn task note ${id}.` } });
+    const agent = working();
+    const noted = await post(`/api/tasks/${agent}/notes`, { text: "hi" });
+    expect(noted).toEqual({ status: 409, body: { error: expect.stringContaining(`Write to its agent with attn task tell ${agent}.`) } });
+    expect(await post(`/api/tasks/${id}/notes`, { text: " " })).toMatchObject({ status: 400 });
+    expect(await post(`/api/tasks/${id}/notes`, { text: "x", now: true })).toMatchObject({ status: 400 });
+    expect(await post(`/api/tasks/999/notes`, { text: "x" })).toMatchObject({ status: 404 });
+  });
+
   it("shows what an agent attached to its hand-back and note, in the conversation and in the Attention queue (task 246)", async () => {
     const id = working();
     addNote(db, id, "a milestone", [{ name: "plot.png", content: PNG }]);

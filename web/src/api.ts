@@ -11,6 +11,7 @@ import type {
   DocDetail,
   DocSummary,
   MessageRequest,
+  NoteRequest,
   MessageResponse,
   EditDocRequest,
   EditTaskRequest,
@@ -280,6 +281,10 @@ async function uploads(files: readonly File[]): Promise<{ attachments?: Attachme
 /** Tell task `id` something: waiting on a question, it is the answer and the agent resumes; paused, it resumes the agent; with its agent at work, the agent gets it when its current action ends, or with `now` at once; otherwise it is kept for its next run. `files` go with it as its attachments. */
 export const tellTask = async (id: number, text: string, now = false, files: readonly File[] = []) =>
   postJson<MessageResponse>(`/api/tasks/${id}/messages`, { text, ...(now && { now }), ...(await uploads(files)) } satisfies MessageRequest);
+
+/** Write the developer's note on human task `id` (ADR 0018): kept in its conversation, changing nothing else. `files` go with it as its attachments. */
+export const noteTask = async (id: number, text: string, files: readonly File[] = []) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/notes`, { text, ...(await uploads(files)) } satisfies NoteRequest);
 
 /**
  * An attachment's content, fetched with the key (decision 3): the page shows it from

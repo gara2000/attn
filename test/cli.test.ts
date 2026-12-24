@@ -3030,6 +3030,33 @@ describe("task watch", () => {
     expect(out).toContain("last words");
     expect(out).toContain(`Task ${id} is failed.`);
   });
+
+  it("prints the fake agent's activity: its run start, text, tool calls, failed result and its answer to a message", () => {
+    const id = makeTask();
+    const userLine = (text: string, uuid: string) => JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "text", text }] }, uuid });
+    // Both lines wait in its input: the prompt is taken at once, the message when its first action ends.
+    const agent = spawnSync(process.execPath, [join(import.meta.dirname, "fixtures", "fake-agent.mjs")], {
+      env: { ...process.env, FAKE_AGENT_ACTIVITY: "1", FAKE_AGENT_RECORD: "" },
+      input: userLine("Look around.", "u1") + "\n" + userLine("Mind the tests.", "u2") + "\n",
+      encoding: "utf8",
+    });
+    writeFileSync(logOf(id), agent.stdout);
+    const r = run("task", "watch", String(id));
+    expect(r.out.split("\n").slice(0, 12)).toEqual([
+      "▶ Run started on fake-model",
+      "Looking at the files.",
+      "  → Bash ls -la",
+      "Got your message: Mind the tests.",
+      "Reading the notes.",
+      "  → Read notes/missing.md",
+      "  ✗ Failed: Read notes/missing.md",
+      "      <tool_use_error>File does not exist.</tool_use_error>",
+      "Writing it down.",
+      "  → note halfway",
+      "■ Run ended",
+      `Task ${id} is ready.`,
+    ]);
+  });
 });
 
 describe("usage", () => {

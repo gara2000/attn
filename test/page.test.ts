@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer, type AddressInfo, type Server } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -50,7 +50,8 @@ import { answerQuestion, TWO_DECISIONS } from "./asks.js";
 import { DEFAULT_PAGE_PORT, PagePortError, pagePortFrom } from "../src/daemon/control.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { versionString } from "../src/version.js";
-import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
+import { CONTENT_SECURITY_POLICY, startPageListener, watchDatabase, type ActivityResponse, type PageListener, type TaskCard, type TaskDetail } from "../src/daemon/page.js";
+import { createRenderer, isRunStart } from "../src/core/watch.js";
 
 import { keyedFetch, keyHeader, pageKey } from "./page-key.js";
 import { NO_KEY } from "../src/daemon/page.js";
@@ -64,7 +65,7 @@ const plainFetch = globalThis.fetch;
 const fetch = keyedFetch;
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "FAKE_AGENT_HOLD_FILE", "ATTN_PORT"];
+const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "FAKE_AGENT_HOLD_FILE", "FAKE_AGENT_ACTIVITY", "FAKE_AGENT_RUNS", "ATTN_PORT"];
 const BUILD = "attn 9.9.9 (test)";
 
 let home: string;
@@ -3299,5 +3300,210 @@ describe("a lead and its slices, in the API (ADR 0010, task 137)", () => {
     ]);
     const slice = await get(`${url}/api/tasks/${ids.done}`);
     expect([slice.lead, slice.slices]).toEqual([who, []]);
+  });
+});
+
+describe("GET /api/tasks/<number>/activity", () => {
+  const logOf = (id: number) => join(home, "logs", `task-${id}.log`);
+  const activity = async (url: string, id: number | string, after?: string) => {
+    const r = await fetch(`${url}/api/tasks/${id}/activity${after === undefined ? "" : `?after=${encodeURIComponent(after)}`}`);
+    return { status: r.status, body: (await r.json()) as ActivityResponse };
+  };
+  /** The blocks `createRenderer` gives for the log's last run, as `task watch` prints them. */
+  const rendered = (id: number) => {
+    const lines = readFileSync(logOf(id), "utf8").split("\n");
+    const r = createRenderer();
+    return lines.slice(lines.findLastIndex(isRunStart)).flatMap((l) => r.render(l));
+  };
+  const INIT = (model: string) => JSON.stringify({ type: "system", subtype: "init", model });
+  const SAY = (text: string) => JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text }] } });
+  const ENDED = JSON.stringify({ type: "result", subtype: "success", is_error: false, duration_ms: 2000 });
+
+  /** A task with a log written by hand, and a listener with the activity numbers given; the task is Doing with `doing`. */
+  async function handTask(lines: string[], opts: { doing?: boolean; holdMs?: number; maxBlocks?: number; onHeld?: (n: number) => void } = {}) {
+    const id = withDb((db) => {
+      const t = createTask(db, "watch me", work, "investigator", undefined, "backlog");
+      if (opts.doing) db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(t.id);
+      return t.id;
+    });
+    mkdirSync(join(home, "logs"), { recursive: true });
+    if (lines.length > 0) writeFileSync(logOf(id), lines.map((l) => l + "\n").join(""));
+    const db = openDatabase();
+    const page = await startPageListener(db, {
+      key: pageKey(),
+      port: 0,
+      home,
+      build: BUILD,
+      startedAt: new Date().toISOString(),
+      maxAgents: () => 1,
+      watch: openDatabase(),
+      watchMs: 20,
+      activity: { holdMs: opts.holdMs ?? 10_000, pollMs: 20, maxBlocks: opts.maxBlocks, onHeld: opts.onHeld },
+    });
+    let closed: Promise<void> | undefined;
+    const close = () => (closed ??= page.close());
+    closers.push(() => db.close(), close);
+    return { id, url: page.url, close, port: page.port };
+  }
+
+  it("answers the blocks of a task's last run from its start, the same the renderer gives for its lines", async () => {
+    // It ends on a question, so no other run follows to change the log while it is compared.
+    process.env.FAKE_AGENT_RUNS = JSON.stringify([{ activity: true, sleepMs: 30, ask: "Tea or coffee?" }]);
+    const daemon = await start();
+    const id = withDb((db) => createTask(db, "watch me", work, "investigator").id);
+    await until(() => withDb((db) => listOpenAsks(db).some((a) => a.taskId === id) && getTask(db, id).state !== "doing") && rendered(id).at(-1)?.kind === "run-end", "the run's end");
+    const { status, body } = await activity(daemon.pageUrl!, id);
+    expect(status).toBe(200);
+    expect(body.blocks).toEqual(rendered(id));
+    expect(body.blocks.map((b) => b.kind)).toEqual(["run-start", "text", "action", "text", "action", "failure", "text", "action", "run-end"]);
+    expect(body).toMatchObject({ doing: false, run: expect.any(Number), position: expect.any(String) });
+  });
+
+  it("with the position of an earlier answer, answers only the later blocks", async () => {
+    const { id, url } = await handTask([INIT("m1"), SAY("first")]);
+    const first = (await activity(url, id)).body;
+    expect(first.blocks.map((b) => b.text)).toEqual(["Run started on m1", "first"]);
+    writeFileSync(logOf(id), [INIT("m1"), SAY("first"), SAY("second"), ENDED].map((l) => l + "\n").join(""));
+    const next = (await activity(url, id, first.position!)).body;
+    expect(next.run).toBe(first.run);
+    expect(next.blocks.map((b) => b.text)).toEqual(["second", "Run ended · 2s"]);
+  });
+
+  it("holds a request while the task is Doing and answers it when the fake agent writes its next line", async () => {
+    const hold = join(home, "hold");
+    process.env.FAKE_AGENT_ACTIVITY = "1";
+    process.env.FAKE_AGENT_HOLD_FILE = hold;
+    // Each step lasts a second: the held request is answered by the second step's line, well before the run ends.
+    process.env.FAKE_AGENT_SLEEP_MS = "3000";
+    const daemon = await start();
+    const url = daemon.pageUrl!;
+    const id = withDb((db) => createTask(db, "watch me", work, "investigator").id);
+    await until(() => existsSync(logOf(id)) && rendered(id).some((b) => b.kind === "action"), "the first action");
+    const first = (await activity(url, id)).body;
+    expect(first.doing).toBe(true);
+    expect(first.blocks.map((b) => b.kind)).toEqual(["run-start", "text", "action"]);
+    let settled = false;
+    const held = activity(url, id, first.position!).then((r) => ((settled = true), r));
+    await new Promise((r) => setTimeout(r, 600));
+    expect(settled).toBe(false);
+    writeFileSync(hold, "");
+    const { body } = await held;
+    expect(body.run).toBe(first.run);
+    expect(body.blocks[0]).toEqual({ kind: "text", text: "Reading the notes." });
+  });
+
+  it("after the hold's time, answers no block and the same position", async () => {
+    const { id, url } = await handTask([INIT("m1"), SAY("first")], { doing: true, holdMs: 300 });
+    const first = (await activity(url, id)).body;
+    const began = Date.now();
+    const { status, body } = await activity(url, id, first.position!);
+    expect(Date.now() - began).toBeGreaterThanOrEqual(290);
+    expect({ status, body }).toEqual({ status: 200, body: { run: first.run, position: first.position, doing: true, blocks: [] } });
+  });
+
+  it("answers at once when the task is not Doing, with no block and the same position", async () => {
+    const { id, url } = await handTask([INIT("m1"), SAY("first")], { holdMs: 10_000 });
+    const first = (await activity(url, id)).body;
+    const began = Date.now();
+    const { body } = await activity(url, id, first.position!);
+    expect(Date.now() - began).toBeLessThan(2000);
+    expect(body).toEqual({ run: first.run, position: first.position, doing: false, blocks: [] });
+  });
+
+  it("names the new run and gives its blocks from its start when the task ran again since the position", async () => {
+    process.env.FAKE_AGENT_RUNS = JSON.stringify([{ activity: true, ask: "Tea or coffee?" }, { activity: true, ask: "Milk?" }]);
+    const daemon = await start();
+    const url = daemon.pageUrl!;
+    const id = withDb((db) => createTask(db, "watch me", work, "investigator").id);
+    await until(() => withDb((db) => listOpenAsks(db).some((a) => a.taskId === id)), "the question");
+    await until(() => existsSync(logOf(id)) && rendered(id).at(-1)?.kind === "run-end", "the first run's end");
+    const first = (await activity(url, id)).body;
+    withDb((db) => tellTask(db, id, "Tea."));
+    await until(() => readFileSync(logOf(id), "utf8").split("\n").filter(isRunStart).length === 2, "the second run's start");
+    await until(() => withDb((db) => listOpenAsks(db).some((a) => a.taskId === id) && getTask(db, id).state !== "doing") && rendered(id).at(-1)?.kind === "run-end", "the second run's end");
+    const { body } = await activity(url, id, first.position!);
+    expect(body.run).not.toBe(first.run);
+    expect(body.blocks).toEqual(rendered(id));
+    expect(body.blocks[0]?.kind).toBe("run-start");
+  });
+
+  it("refuses a request without the page's key, as every keyed route", async () => {
+    const { id, url } = await handTask([INIT("m1"), SAY("first")]);
+    const r = await plainFetch(`${url}/api/tasks/${id}/activity`);
+    expect(r.status).toBe(401);
+    expect(await r.text()).not.toContain("first");
+  });
+
+  it("answers no run and no block for a task that never ran, or whose log holds no run start; 404 for no task", async () => {
+    const never = await handTask([]);
+    expect((await activity(never.url, never.id)).body).toEqual({ run: null, position: null, doing: false, blocks: [] });
+    const old = await handTask([SAY("from before"), ENDED]);
+    expect((await activity(old.url, old.id)).body).toEqual({ run: null, position: null, doing: false, blocks: [] });
+    expect(await activity(never.url, 999)).toEqual({ status: 404, body: { error: "No such task: 999" } });
+    expect((await activity(never.url, "abc")).status).toBe(404);
+    expect((await activity(never.url, never.id, "nonsense")).status).toBe(400);
+  });
+
+  it("answers a long run in parts, none lost, none twice", async () => {
+    const lines = [INIT("m1"), ...Array.from({ length: 12 }, (_, i) => SAY(`line ${i}`)), ENDED];
+    const { id, url } = await handTask(lines, { maxBlocks: 5 });
+    const parts: number[] = [];
+    const seen: string[] = [];
+    let position: string | undefined;
+    for (;;) {
+      const { body } = await activity(url, id, position);
+      if (body.blocks.length === 0) break;
+      parts.push(body.blocks.length);
+      seen.push(...body.blocks.map((b) => b.text));
+      position = body.position!;
+    }
+    expect(parts).toEqual([5, 5, 4]);
+    expect(seen).toEqual(rendered(id).map((b) => b.text));
+  });
+
+  it("ends a held request when its client goes away, and when the listener closes", async () => {
+    const counts: number[] = [];
+    const { id, url, port, close } = await handTask([INIT("m1"), SAY("first")], { doing: true, holdMs: 60_000, onHeld: (n) => counts.push(n) });
+    const first = (await activity(url, id)).body;
+    const path = `/api/tasks/${id}/activity?after=${encodeURIComponent(first.position!)}`;
+    const hold = () => {
+      const req = request({ host: "127.0.0.1", port, path, headers: keyHeader() });
+      const ended = new Promise<void>((resolve) => {
+        req.on("error", () => resolve());
+        req.on("close", () => resolve());
+      });
+      req.end();
+      return { req, ended };
+    };
+    const gone = hold();
+    await expect.poll(() => counts.at(-1)).toBe(1);
+    gone.req.destroy();
+    await expect.poll(() => counts.at(-1), { timeout: 2000 }).toBe(0);
+    const left = hold();
+    await expect.poll(() => counts.at(-1)).toBe(1);
+    const began = Date.now();
+    await close();
+    await left.ended;
+    await expect.poll(() => counts.at(-1), { timeout: 2000 }).toBe(0);
+    expect(Date.now() - began).toBeLessThan(2000);
+  });
+
+  it("lets the daemon stop in its usual time with a request held", async () => {
+    const hold = join(home, "hold");
+    process.env.FAKE_AGENT_ACTIVITY = "1";
+    process.env.FAKE_AGENT_HOLD_FILE = hold;
+    const daemon = await start();
+    const id = withDb((db) => createTask(db, "watch me", work, "investigator").id);
+    await until(() => existsSync(logOf(id)) && rendered(id).some((b) => b.kind === "action"), "the first action");
+    const first = (await activity(daemon.pageUrl!, id)).body;
+    const held = fetch(`${daemon.pageUrl}/api/tasks/${id}/activity?after=${first.position}`).then(
+      () => "answered",
+      () => "closed",
+    );
+    await new Promise((r) => setTimeout(r, 300));
+    const began = Date.now();
+    await daemon.stop();
+    expect(Date.now() - began).toBeLessThan(5000);
+    expect(await held).toBe("closed");
   });
 });

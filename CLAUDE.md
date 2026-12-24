@@ -75,7 +75,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|pause|approve|unapprove|ready|start|link|move|edit|close|retry|reopen|watch`
+  - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|link|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -107,6 +107,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A `human` task is the developer's own (ADR 0018): its entry in `TASK_TYPES` says `developer: true`, and what asks "is this a human task" reads that field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES` in `src/core/task-types.ts`), never the name.
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
+  The developer's notes on it are `noteTask` there (`task note`, `POST /api/tasks/<n>/notes`): a `developer` entry never handed over, changing no state and withdrawing no approval (decision 19); `tellTaskWithin` refuses a human task (`HumanTaskTellError`), and `noteTask` any other (`NotHumanNoteError`).
   `task list --mine` keeps human tasks and `--agents` the others.
   Which human tasks an agent's task waits for (the board's Agents wait for you, under Needs you) is `waitedForBy` in `src/core/index.ts`, and nowhere else.
   The page reads `developer` and `waitedForBy` from `GET /api/tasks`, and `developer` from `GET /api/types` and `GET /api/tasks/<id>`, never a type's name; the board's Mine / Agents / All is `byWho` in `web/src/BoardView.tsx`, kept as `?who=`.
@@ -177,6 +178,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
   With `FAKE_AGENT_LIMITS_FIRST=1` (or `limitsFirst` in a `FAKE_AGENT_RUNS` entry) that line comes at the start of its turn, before its sleep.
+- `GET /api/tasks/<number>/activity[?after=<position>]` of the page answers a task's last run as display blocks (task 383).
+  The reading of a run from a position is `readActivity` in `src/core/watch.ts`, beside the renderer, and nowhere else; the route, its hold and its numbers (`ACTIVITY_HOLD_MS`, `ACTIVITY_POLL_MS`, shortened by the listener's `activity` option) are in `src/daemon/page.ts`.
+  `task watch` in `src/cli.ts` keeps its own reading.
+  The fake agent shows activity with `FAKE_AGENT_ACTIVITY=1` (or `activity` in a `FAKE_AGENT_RUNS` entry): a `system/init` line, then its action in three steps of assistant text and `tool_use`, the second's result failed, and an assistant text after each line it takes mid-turn.
 - `attn phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
   What the pairing means (the one-row table `phone_pairing`, the code and its attempts, what an update means, the texts) is `src/core/phone.ts`, and nowhere else.
   Of what an update means, `phone.ts` decides the pairing attempts, the date rule and the bot commands, and hands every answer to `src/core/phone-answers.ts`.

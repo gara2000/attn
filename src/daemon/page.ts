@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
@@ -20,6 +20,7 @@ import { BrowserNotices, type BrowserNotice } from "./browser-notices.js";
 export type { BrowserNotice };
 export type { TestResult };
 import { versionString } from "../version.js";
+import { ACTIVITY_MAX_BLOCKS, activityPositionText, parseActivityPosition, readActivity, type ActivityReading, type Block } from "../core/watch.js";
 import {
   addDoc,
   addProject,
@@ -124,6 +125,9 @@ import {
   reopenPreview,
   TaskIsClosedError,
   tellTask,
+  noteTask,
+  HumanTaskTellError,
+  NotHumanNoteError,
   TaskNotInBacklogError,
   taskSituation,
   taskName,
@@ -824,6 +828,10 @@ export const MessageRequest = z.union([
 ]);
 export type MessageRequest = z.infer<typeof MessageRequest>;
 
+/** The body of `POST /api/tasks/<number>/notes`: the developer's note on a human task (ADR 0018), with its files in base64 as a message's. Answered with `TaskChanged`. */
+export const NoteRequest = z.strictObject({ text: z.string(), attachments: z.array(AttachmentUpload).optional() });
+export type NoteRequest = z.infer<typeof NoteRequest>;
+
 /**
  * What `POST /api/tasks/<number>/messages` answers: what the message turned out to
  * be (`answered`: the answer to the question `label`, the task back in Ready;
@@ -997,6 +1005,24 @@ export interface NotifyNextResponse {
   notifications: BrowserNotice[];
 }
 
+/**
+ * `GET /api/tasks/<number>/activity[?after=<position>]`: the task's last run as display blocks,
+ * read from its log by `readActivity` of `src/core/watch.ts`. `run` names the run (a new one means
+ * starting the view again), `position` is given back as `after` for what follows, opaque to the page.
+ * No run (`null`, no block) when the task never ran or its log holds no run start.
+ */
+export interface ActivityResponse {
+  run: number | null;
+  position: string | null;
+  doing: boolean;
+  blocks: Block[];
+}
+
+/** How long a request for activity with nothing new is held, while its task is Doing. */
+export const ACTIVITY_HOLD_MS = 25_000;
+/** How often a held request for activity looks at the log's size. */
+export const ACTIVITY_POLL_MS = 300;
+
 /** An unknown /api path or a refused request. */
 export interface ErrorResponse {
   error: string;
@@ -1048,6 +1074,14 @@ export interface PageListenerOptions {
   webRoot?: string;
   /** The page's key (`ensurePageKey`): what every request to `/api` but the event stream must carry. */
   key: string;
+  /** The activity route's numbers, shortened by tests. Default: `ACTIVITY_HOLD_MS`, `ACTIVITY_POLL_MS`, `ACTIVITY_MAX_BLOCKS`. */
+  activity?: {
+    holdMs?: number;
+    pollMs?: number;
+    maxBlocks?: number;
+    /** Told how many requests for activity are held, at each change: how a test sees one end. */
+    onHeld?: (count: number) => void;
+  };
 }
 
 export interface PageListener {
@@ -1165,6 +1199,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   }
   if (
     err instanceof TaskIsClosedError ||
+    err instanceof HumanTaskTellError ||
+    err instanceof NotHumanNoteError ||
     err instanceof ApprovalRefusedError ||
     err instanceof AskNotWaitingError ||
     err instanceof TaskDoingError ||
@@ -1254,6 +1290,15 @@ const projectDetail = ({ name, isDefault, openTasks, archivedAt }: Project): Pro
   openTasks,
   archivedAt,
 });
+
+/** A file's size, 0 when it is missing. */
+const statSize = (path: string): number => {
+  try {
+    return statSync(path).size;
+  } catch {
+    return 0;
+  }
+};
 
 /** A number in an address (a task's or a doc's); undefined when the text is not one. */
 const taskNumber = (text: string): number | undefined => (/^[1-9]\d{0,14}$/.test(text) ? Number(text) : undefined);
@@ -1686,6 +1731,24 @@ export function pageApp(
     }
   });
 
+  // The developer's note on a human task, as `attn task note` writes it: kept in its conversation, changing nothing else.
+  app.post("/api/tasks/:number/notes", bodyLimit({ maxSize: MESSAGE_BODY_LIMIT, onError: (c) => c.json({ error: TOO_LARGE } satisfies ErrorResponse, 413) }), async (c) => {
+    const parsed = NoteRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const text = c.req.param("number");
+    const number = taskNumber(text);
+    if (number === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    try {
+      const { attachments } = parsed.data;
+      const { task } = noteTask(db, number, parsed.data.text, {
+        ...(attachments !== undefined && { attachments: attachments.map(({ name, data }) => ({ name, content: Buffer.from(data, "base64") })) }),
+      });
+      return c.json({ id: task.id, project: task.project, state: task.state } satisfies TaskChanged);
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
   // An attachment's content, under the key like every /api route (decision 3): the page
   // fetches it and shows it from memory. Served with its stored kind, never sniffed.
   app.get("/api/attachments/:id", (c) => {
@@ -1793,6 +1856,71 @@ export function pageApp(
     } catch (err) {
       return refused(err);
     }
+  });
+
+  // A task's last run as blocks, from a position: answered at once when there is more, or when the
+  // task is not Doing; else held until its log gives more, a new run starts, the task leaves Doing,
+  // the hold's time is up (no block, the same position) or the client goes away.
+  const holdMs = options.activity?.holdMs ?? ACTIVITY_HOLD_MS;
+  const pollMs = options.activity?.pollMs ?? ACTIVITY_POLL_MS;
+  const maxBlocks = options.activity?.maxBlocks ?? ACTIVITY_MAX_BLOCKS;
+  let held = 0;
+  const holding = (change: number) => options.activity?.onHeld?.((held += change));
+  app.get("/api/tasks/:id/activity", async (c) => {
+    const text = c.req.param("id");
+    const noSuchTask = () => c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    const id = taskNumber(text);
+    if (id === undefined) return noSuchTask();
+    const afterText = c.req.query("after");
+    const after = afterText === undefined ? undefined : parseActivityPosition(afterText);
+    if (afterText !== undefined && after === undefined) return c.json({ error: "after is not a position this route gave." } satisfies ErrorResponse, 400);
+    const doing = (): boolean | undefined => {
+      try {
+        return getTask(db, id).state === "doing";
+      } catch (err) {
+        if (err instanceof UnknownTaskError) return undefined;
+        throw err;
+      }
+    };
+    let isDoing = doing();
+    if (isDoing === undefined) return noSuchTask();
+    const logPath = join(options.home, "logs", `task-${id}.log`);
+    const nothingNew = (r: ActivityReading) => after !== undefined && r.run === after.run && r.blocks.length === 0;
+    let reading = readActivity(logPath, after, maxBlocks);
+    if (isDoing && nothingNew(reading)) {
+      const signal = c.req.raw.signal;
+      const deadline = Date.now() + holdMs;
+      holding(1);
+      try {
+        while (!signal.aborted && Date.now() < deadline) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(done, Math.min(pollMs, Math.max(0, deadline - Date.now())));
+            function done() {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", done);
+              resolve();
+            }
+            signal.addEventListener("abort", done);
+          });
+          // The client went away, or the listener is closing: nothing more is read, the store included.
+          if (signal.aborted) break;
+          if (statSize(logPath) !== reading.size) {
+            reading = readActivity(logPath, after, maxBlocks);
+            if (!nothingNew(reading)) break;
+          }
+          isDoing = doing();
+          if (isDoing !== true) break;
+        }
+      } finally {
+        holding(-1);
+      }
+    }
+    return c.json({
+      run: reading.run,
+      position: reading.position === null ? null : activityPositionText(reading.position),
+      doing: isDoing === true,
+      blocks: reading.blocks,
+    } satisfies ActivityResponse);
   });
 
   // Release a Backlog task, as `attn task ready` does.
