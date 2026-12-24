@@ -16,8 +16,10 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 54, which added the phone's lasting troubles to `phone_pairing` (task 359). */
+export const BEFORE_PHONE_TROUBLE = `ALTER TABLE phone_pairing DROP COLUMN conflict_since; ALTER TABLE phone_pairing DROP COLUMN sends_refused_since; PRAGMA user_version = 53;`;
 /** Takes a database at the current version back to before step 53, which added the author association of a review comment and the reason `untrusted` (task 371): the table is rebuilt with the narrower CHECK and no `association`, the rows held back left out. */
-export const BEFORE_COMMENT_ASSOCIATION = `CREATE TABLE review_comments_old (
+export const BEFORE_COMMENT_ASSOCIATION = `${BEFORE_PHONE_TROUBLE} CREATE TABLE review_comments_old (
     id INTEGER PRIMARY KEY AUTOINCREMENT, pull_request_id INTEGER NOT NULL REFERENCES pull_requests(id), github_id INTEGER NOT NULL,
     thread TEXT NOT NULL, path TEXT NOT NULL, line INTEGER, outdated INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0,1)),
     author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL,

@@ -374,7 +374,7 @@ describe("the schema step giving every task a type", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     expect([onBranch, withPr, plainTask, typed].map((id) => getTask(db, id).type)).toEqual(["builder", "builder", "investigator", "designer"]);
     expect(() => db.prepare("UPDATE tasks SET type = NULL WHERE id = ?").run(typed)).toThrow("a task has a type");
   });
@@ -429,7 +429,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
     expect(getTask(db, 1).type).toBe("investigator");
     const backups = readdirSync(join(home, "backups"));
@@ -474,7 +474,7 @@ describe("the types named after roles (task 136)", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     expect(db.prepare("SELECT id, state, description FROM tasks ORDER BY id").all()).toEqual(before);
     expect([...Array(9).keys()].map((i) => getTask(db, i + 1).type)).toEqual([...names, ...names, "investigator"]);
     const backups = readdirSync(join(home, "backups"));
