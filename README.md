@@ -36,7 +36,15 @@ The daemon uses `gh` (logged in) to see merged pull requests and failed checks, 
 Blocking: Node below 24, `claude` missing or not logged in, `git` missing.
 A warning only: `gh` missing or not logged in ("Pull request features are off"), and a Claude Code older than the one attn was checked against.
 Paste its output when you ask for help.
-From a checkout:
+`attn` runs your own `claude` under your own login: it touches no credential and does not replace Claude Code.
+attn was checked on macOS, not yet on Linux.
+
+```bash
+npm i -g attn
+attn --version            # attn 0.1.0 (0d2c00e): the version and the commit it was built from
+```
+
+From a checkout instead:
 
 ```bash
 npm install
