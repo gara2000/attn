@@ -2163,6 +2163,44 @@ describe("the actions' API", () => {
       });
     });
 
+    it("starts a human task, puts it back to Ready and closes it, saying the type is the developer's, and refuses what the core refuses", async () => {
+      const { human, agent, base } = withDb((db) => {
+        const base = createTask(db, "The base", work, "investigator", undefined, "backlog").id;
+        return {
+          base,
+          human: createTask(db, "Mine", work, "human", undefined, "ready").id,
+          agent: createTask(db, "Theirs", work, "investigator", undefined, "backlog").id,
+        };
+      });
+      const url = await serve();
+      expect((await get(`${url}/api/types`)).body).toContainEqual(expect.objectContaining({ name: "human", developer: true }));
+      expect(((await get(`${url}/api/types`)).body as { name: string; developer: boolean }[]).filter((t) => t.developer).map((t) => t.name)).toEqual(["human"]);
+      expect((await get(`${url}/api/tasks/${human}`)).body).toMatchObject({ developer: true, state: "ready" });
+      expect((await get(`${url}/api/tasks/${agent}`)).body).toMatchObject({ developer: false });
+      // Ready: a second ready is refused (409), a start goes to Doing, a put back returns to Ready.
+      expect((await post(`${url}/api/tasks/${human}/ready`, {})).status).toBe(409);
+      expect((await post(`${url}/api/tasks/${human}/start`, {})).body).toEqual({ id: human, project: "default", state: "doing" });
+      expect((await post(`${url}/api/tasks/${human}/ready`, {})).body).toEqual({ id: human, project: "default", state: "ready" });
+      expect((await post(`${url}/api/tasks/${human}/start`, {})).status).toBe(200);
+      // An agent's task is not started by the page, a Backlog or Doing one neither; a held human task cannot be started.
+      const notHuman = await post(`${url}/api/tasks/${agent}/start`, {});
+      expect(notHuman.status).toBe(409);
+      expect(notHuman.body).toEqual({ error: expect.stringContaining("the daemon starts it") });
+      expect((await post(`${url}/api/tasks/${human}/start`, {})).status).toBe(409);
+      const held = withDb((db) => {
+        const id = createTask(db, "Held", work, "human", undefined, "ready", undefined, [base]).id;
+        return id;
+      });
+      const refused = await post(`${url}/api/tasks/${held}/start`, {});
+      expect(refused.status).toBe(409);
+      expect(refused.body).toEqual({ error: expect.stringContaining("is held") });
+      // Closed from Doing, as Done.
+      expect((await post(`${url}/api/tasks/${human}/close`, {})).body).toEqual({ id: human, project: "default", state: "done" });
+      // A model is refused for it (400), as on the CLI.
+      const model = await post(`${url}/api/tasks`, { description: "x", dir: work, type: "human", model: "opus" });
+      expect(model.status).toBe(400);
+    });
+
     it("drops a task with drop: true", async () => {
       const id = withDb((db) => createTask(db, "Abandoned", work, "investigator", undefined, "backlog").id);
       const url = await serve();
