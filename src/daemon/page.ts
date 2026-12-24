@@ -104,6 +104,9 @@ import {
   readyTask,
   startTask,
   NotHumanTaskError,
+  linkPullRequest,
+  PullRequestUrlError,
+  TaskClosedError,
   TaskNotReadyError,
   TaskHeldError,
   HumanTaskNoAgentError,
@@ -942,6 +945,9 @@ export type ReadyRequest = z.infer<typeof ReadyRequest>;
 /** The body of `POST /api/tasks/<number>/start`: nothing to say. */
 export const StartRequest = z.object({});
 export type StartRequest = z.infer<typeof StartRequest>;
+/** The body of `POST /api/tasks/<number>/link`: the address of the pull request the developer links to a human task. */
+export const LinkRequest = z.strictObject({ url: z.string() });
+export type LinkRequest = z.infer<typeof LinkRequest>;
 /** The body of `POST /api/tasks/<number>/pause`: nothing to say. */
 export const PauseRequest = z.object({});
 export type PauseRequest = z.infer<typeof PauseRequest>;
@@ -1225,7 +1231,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskNotReadyError ||
     err instanceof TaskHeldError ||
     err instanceof HumanTaskNoAgentError ||
-    err instanceof DeveloperWorkingError
+    err instanceof DeveloperWorkingError ||
+    err instanceof TaskClosedError
   ) {
     return 409;
   }
@@ -1238,6 +1245,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof EmptyModelError ||
     err instanceof WorkingDirectoryError ||
     err instanceof RelativeDirectoryError ||
+    err instanceof PullRequestUrlError ||
     err instanceof DocTitleError ||
     err instanceof DocBodyError ||
     err instanceof TaskDocFolderError ||
@@ -1919,6 +1927,8 @@ export function pageApp(
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
   // Start a Ready human task, as `attn task start` does: the developer's own task goes to Doing.
   taskAction("start", StartRequest, (id) => startTask(db, id));
+  // Link a pull request of the developer's to a human task, as `attn task link` does.
+  taskAction("link", LinkRequest, (id, { url }) => linkPullRequest(db, id, url).task);
   // Pause a working task, as `attn task pause` does: the daemon stops its agent on its next poll.
   taskAction("pause", PauseRequest, (id) => requestPause(db, id));
   // Close a task as Done, or Dropped with `drop`, as `attn task close [--drop]` does.

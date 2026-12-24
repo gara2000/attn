@@ -358,7 +358,7 @@ attn task list --mine  # only your tasks; --agents: only the agents'
 It is refused on a task of another type (`default#2 is an investigator task: the daemon starts it when it is Ready. …`), and on a held one (`default#3 is held: it waits for default#2 to be Done.`).
 Each move (start, back to Ready, close, reopen) writes a line in the task's conversation: `Started by you`, `Put back to Ready by you`, `Closed as Done by you`, `Reopened by you`.
 Dependencies work both ways: an agent's task that depends on yours is held until yours is Done, and yours, made Ready while it depends on an open task, is shown held in `task list` and `task show` and cannot be started.
-`task pause`, `task retry`, `task watch` and `task approve` refuse a human task: it has no agent.
+`task pause`, `task retry` and `task watch` refuse a human task: it has no agent.
 `attn task note 1 "Called the bank"` writes your note on a human task in the Backlog, Ready or Doing (`Noted on default#1.`), and `task show` heads it `Your note (<time>)`.
 A note changes no state and withdraws no approval; a closed task refuses it, and so does an agent's task, naming `task tell`.
 `task tell` refuses a human task, naming `task note`: no agent reads messages on it.
@@ -383,6 +383,24 @@ On a human task's page, the ✎ beside **Type** (Backlog, Ready or Doing) is **H
 On the page of an agent's task that never started (Backlog, or Ready and never started), **Make it mine** under the heading makes it yours, its model removed.
 `attn status` and the Status screen count a human task in Doing as `doing by you`, apart from `doing`, so that `doing 2 of 10` counts only agents.
 On the board, a human task's card is edged in its own colour with its type marked (🙋 human), and shows no model and no permissions; **Mine / Agents / All** shows yours, the agents' or both (see The board, below).
+
+#### A pull request of yours on a human task
+
+`task link <task-id> <address>` links a pull request you opened yourself to an open human task, and attn follows it as an agent's: its state and head on the task's page and in `task show`, your approval, the merge by the daemon in the queue, and the task closed as Done by the merge.
+
+```bash
+attn task link 1 https://github.com/acme/app/pull/42  # Linked https://github.com/acme/app/pull/42 to default#1: attn follows it from the daemon's next check.
+attn task approve 1    # once the daemon has seen its head (about a minute): Approved acme/app#42 at 98b7b32.
+```
+
+It is refused on a task of another type (`default#2 is a builder task: its agent registers its own pull requests. …`), on a closed task, and for an address that is not `https://github.com/<owner>/<repo>/pull/<number>`.
+On the page, the Pull requests section of an open human task has a field for the address and a Link button.
+You approve it in Ready or in Doing (an agent's task in Doing is still refused, its agent may push), and the daemon merges it at the commit approved when it is the head of its queue, under the same rules as an agent's: its repository's `merge.method`, its checks green, the queue's order.
+The merge closes the task as Done, from Ready or Doing.
+A red check or a comment on its lines sends nothing and starts nothing: there is no agent; a check that fails on the commit approved dismisses the approval, as on any task, with the reason in the task's conversation.
+A conflict at the head of its queue dismisses the approval too (`… and its task is yours: merge the base in yourself, then approve again`), and the queue goes on.
+There is no unlink: close a wrong pull request on GitHub (closed without merging, it is no longer followed and never closes the task alone), or drop the task.
+A link to a pull request already merged closes the task as Done at the daemon's next check, once none of its pull requests is open.
 
 ### Types of your own
 

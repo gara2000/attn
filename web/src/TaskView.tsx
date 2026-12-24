@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router";
 import { CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
-import { approvePullRequest, editTask, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
+import { approvePullRequest, editTask, linkPullRequest, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { DependencyList, TaskLink, TaskRow } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, Dismissal, MessageBox } from "./MessageBox.js";
@@ -948,7 +948,7 @@ export function pullRequestLabel(url: string): string {
  * saw, whose short hash the button's name carries, to compare with what was reviewed; one click approves. An approved one shows
  * the green "Approved" pill, which opens a confirmation under the row: withdrawing asks first, "Keep it" has the focus, and Escape
  * or "Keep it" closes it, the focus back on the pill. While the agent works, or before a head is known, there is no toggle:
- * the core would refuse. A refusal is said under the list.
+ * the core would refuse. A refusal is said under the list. An open human task has, under the list, the field to link one.
  */
 function PullRequests({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();
@@ -1037,7 +1037,8 @@ function PullRequests({ task }: { task: TaskDetail }) {
               ) : (
                 pr.state === "open" &&
                 pr.head !== null &&
-                task.state !== "doing" &&
+                // A human task in Doing is the developer at work: no agent to push meanwhile.
+                (task.state !== "doing" || task.developer) &&
                 open(task) && (
                   <button
                     type="button"
@@ -1087,7 +1088,55 @@ function PullRequests({ task }: { task: TaskDetail }) {
           {action.error.message}
         </p>
       )}
+      {task.developer && open(task) && <LinkPullRequest task={task} />}
     </>
+  );
+}
+
+/**
+ * The field that links a pull request of the developer's to their own task (slice F of human-tasks#362), by its address:
+ * attn then follows it as an agent's. The core checks the address; its refusal is said under the field.
+ */
+function LinkPullRequest({ task }: { task: TaskDetail }) {
+  const queryClient = useQueryClient();
+  const [url, setUrl] = useState("");
+  const link = useMutation({
+    mutationFn: () => linkPullRequest(task.id, url.trim()),
+    onSuccess: () => {
+      setUrl("");
+      return queryClient.invalidateQueries();
+    },
+  });
+  const busy = link.isPending;
+  return (
+    <form
+      aria-label="Link a pull request"
+      className="mt-1.5 flex flex-col gap-1.5 px-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!busy && url.trim() !== "") link.mutate();
+      }}
+    >
+      <div className="flex items-center gap-2">
+        <input
+          type="url"
+          aria-label="Pull request address"
+          className="field min-w-0 flex-1 py-1 text-[13px]"
+          placeholder="https://github.com/owner/repo/pull/1"
+          value={url}
+          disabled={busy}
+          onChange={(e) => setUrl(e.target.value)}
+        />
+        <button type="submit" className="btn h-7 px-2.5 text-[13px]" disabled={busy || url.trim() === ""}>
+          Link
+        </button>
+      </div>
+      {link.error !== null && (
+        <p role="alert" className="text-xs text-danger-ink">
+          {link.error.message}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -1346,7 +1395,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <DependencyList task={task} open={open(task)} />
           </Group>
         )}
-        {task.pullRequests.length > 0 && (
+        {(task.pullRequests.length > 0 || (task.developer && open(task))) && (
           <Group title="Pull requests" count={<Count n={task.pullRequests.length} />}>
             <PullRequests task={task} />
           </Group>
