@@ -175,6 +175,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
   With `FAKE_AGENT_LIMITS_FIRST=1` (or `limitsFirst` in a `FAKE_AGENT_RUNS` entry) that line comes at the start of its turn, before its sleep.
+- `GET /api/tasks/<number>/activity[?after=<position>]` of the page answers a task's last run as display blocks (task 383).
+  The reading of a run from a position is `readActivity` in `src/core/watch.ts`, beside the renderer, and nowhere else; the route, its hold and its numbers (`ACTIVITY_HOLD_MS`, `ACTIVITY_POLL_MS`, shortened by the listener's `activity` option) are in `src/daemon/page.ts`.
+  `task watch` in `src/cli.ts` keeps its own reading.
+  The fake agent shows activity with `FAKE_AGENT_ACTIVITY=1` (or `activity` in a `FAKE_AGENT_RUNS` entry): a `system/init` line, then its action in three steps of assistant text and `tool_use`, the second's result failed, and an assistant text after each line it takes mid-turn.
 - `attn phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
   What the pairing means (the one-row table `phone_pairing`, the code and its attempts, what an update means, the texts) is `src/core/phone.ts`, and nowhere else.
   Of what an update means, `phone.ts` decides the pairing attempts, the date rule and the bot commands, and hands every answer to `src/core/phone-answers.ts`.
