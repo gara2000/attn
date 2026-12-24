@@ -49,6 +49,12 @@
 //                         result line marked as an error with that `api_error`. As JSON: {"rateLimitType":
 //                         "five_hour", "resetsAt": <seconds since 1970>} or "resetsInS": n for n seconds from now;
 //                         a key left out is left out of the lines too (default: none)
+//   FAKE_AGENT_ACTIVITY   1: it shows activity as Claude Code writes it (`activity` in a FAKE_AGENT_RUNS entry): a
+//                         `system/init` line (with its --model, else fake-model) before it takes its prompt, then
+//                         its action in three steps, each an assistant line (a text and a `tool_use`), a third of
+//                         its sleep, the tool's result (the second failed, `is_error`), and the lines that came
+//                         meanwhile taken (echoed, recorded as "message"), each followed by an assistant text
+//                         "Got your message: <text>". No `usage` on these lines. Without it: none of them
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted by marker files beside the record file):
 //                         {"ask": "q", "askTimes": n, "usage": {...}, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...], "askAttachments": ["path", ...],
@@ -141,6 +147,7 @@ const plan = runs
       limitsFirst: process.env.FAKE_AGENT_LIMITS_FIRST === "1",
       usage: process.env.FAKE_AGENT_USAGE ? JSON.parse(process.env.FAKE_AGENT_USAGE) : undefined,
       limitReached: process.env.FAKE_AGENT_LIMIT_REACHED ? JSON.parse(process.env.FAKE_AGENT_LIMIT_REACHED) : undefined,
+      activity: process.env.FAKE_AGENT_ACTIVITY === "1",
     };
 
 // What the session consumed so far, grown by plan.usage at each result line of a turn: the fields
@@ -280,14 +287,22 @@ const received = (line) => {
 };
 // Take every line that has arrived: echo it, as Claude Code does when it gives it to the model.
 const take = (event) => {
+  const taken = [];
   while (inbox.length > 0) {
     const line = inbox.shift();
     // Recorded before it is echoed: the daemon acts on the echo, and a test on what the daemon did.
-    note(event, received(line));
+    const what = received(line);
+    note(event, what);
+    taken.push(what.text);
     if (!plan.noEcho) emit({ ...line, isReplay: true });
     if (event === "prompt") event = "message";
   }
+  return taken;
 };
+// What `activity` writes: an assistant line of text and tool calls, and a tool's result.
+const said = (content) => emit({ type: "assistant", parent_tool_use_id: null, message: { model: "fake-model", role: "assistant", content } });
+const toolResult = (id, text, failed) =>
+  emit({ type: "user", parent_tool_use_id: null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: text, ...(failed && { is_error: true }) }] } });
 // The limit the turn ends on, as the lines give it: its name and reset time, each when the plan gives one.
 const reached = (() => {
   const l = plan.limitReached;
@@ -351,6 +366,10 @@ if (inbox.length > 0 && !plan.noPrompt && inbox[0].message.content[0].text.start
 // The prompt is the first line; the lines already behind it wait for the end of the action.
 while ((inbox.length === 0 || plan.noPrompt) && !inputClosed) await arrival();
 const behind = inbox.splice(1);
+if (plan.activity) {
+  const modelAt = args.indexOf("--model");
+  emit({ type: "system", subtype: "init", cwd: process.cwd(), session_id: usageSession, tools: ["Bash", "Read"], model: modelAt >= 0 ? args[modelAt + 1] : "fake-model", permissionMode: "default" });
+}
 take("prompt");
 inbox.push(...behind);
 while (plan.awaitLine && inbox.length === 0 && !inputClosed) await arrival();
@@ -418,7 +437,26 @@ function limitsLine() {
 }
 if (plan.limits !== undefined && plan.limitsFirst) limitsLine();
 
-if (await action(Number(plan.sleepMs ?? 0))) {
+// The action, in steps with `activity`: true when an interrupt cut it short, as `action`.
+const STEPS = [
+  { text: "Looking at the files.", name: "Bash", input: { command: "ls -la", description: "List the files" }, result: "total 0" },
+  { text: "Reading the notes.", name: "Read", input: { file_path: "notes/missing.md" }, result: "<tool_use_error>File does not exist.</tool_use_error>", failed: true },
+  { text: "Writing it down.", name: "mcp__attn__note", input: { text: "halfway" }, result: "Recorded." },
+];
+async function work(ms) {
+  if (!plan.activity) return action(ms);
+  for (const [i, step] of STEPS.entries()) {
+    const id = `toolu_fake_${runIndex + 1}_${i + 1}`;
+    said([{ type: "text", text: step.text }, { type: "tool_use", id, name: step.name, input: step.input }]);
+    if (await action(ms / STEPS.length)) return true;
+    toolResult(id, step.result, step.failed === true);
+    // As Claude Code does when an action ends: the lines that came meanwhile, each answered.
+    for (const text of take("message")) said([{ type: "text", text: `Got your message: ${text}` }]);
+  }
+  return false;
+}
+
+if (await work(Number(plan.sleepMs ?? 0))) {
   // A new turn, with every line there is, until one is not cut short.
   do {
     while (inbox.length === 0 && !inputClosed) await arrival();

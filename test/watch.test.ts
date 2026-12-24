@@ -1,5 +1,17 @@
-import { describe, expect, it } from "vitest";
-import { createRenderer, formatBlock, isRunStart } from "../src/core/watch.js";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  activityPositionText,
+  createRenderer,
+  formatBlock,
+  isRunStart,
+  parseActivityPosition,
+  readActivity,
+  type ActivityPosition,
+  type Block,
+} from "../src/core/watch.js";
 
 // Lines in the shape Claude Code writes them (trimmed of the fields the view never uses).
 const INIT = `{"type":"system","subtype":"init","cwd":"/work","session_id":"s1","tools":["Bash"],"model":"claude-sonnet-5-5","permissionMode":"bypassPermissions"}`;
@@ -103,5 +115,83 @@ describe("renderer", () => {
     const [block] = render(BASH);
     expect(formatBlock(block!, false)).toBe("  → Bash npm run build 2>&1 | tail -3");
     expect(formatBlock(block!, true)).toContain("\u001b[");
+  });
+});
+
+describe("readActivity", () => {
+  let dir: string;
+  let log: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "attn-activity-"));
+    log = join(dir, "task-1.log");
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (...lines: string[]) => writeFileSync(log, lines.map((l) => l + "\n").join(""));
+  const add = (text: string) => appendFileSync(log, text);
+  const INIT2 = INIT.replace("claude-sonnet-5-5", "claude-opus-5-5");
+
+  it("is no run when the log is missing or holds no run start", () => {
+    expect(readActivity(log)).toEqual({ run: null, position: null, blocks: [], size: 0 });
+    write(TEXT, BASH, SUCCESS);
+    expect(readActivity(log)).toMatchObject({ run: null, position: null, blocks: [] });
+  });
+
+  it("gives the last run from its start, as the renderer gives its lines, a failure naming its action", () => {
+    write(INIT, TEXT, SUCCESS, "stderr noise", INIT2, BASH, ...NOISE, OK_RESULT, FAILED, SUCCESS);
+    const r = readActivity(log);
+    expect(r.run).toBe(Buffer.byteLength([INIT, TEXT, SUCCESS, "stderr noise"].join("\n") + "\n"));
+    expect(r.blocks).toEqual(render(INIT2, BASH, ...NOISE, OK_RESULT, FAILED, SUCCESS));
+    expect(r.blocks[2]?.text).toMatch(/^Failed: Bash npm run build/);
+    expect(r.position).toEqual({ run: r.run, given: r.blocks.length });
+  });
+
+  it("gives only what follows a position, and leaves a line still being written for later", () => {
+    write(INIT, TEXT);
+    const first = readActivity(log);
+    expect(first.blocks.map((b) => b.kind)).toEqual(["run-start", "text"]);
+    add(BASH.slice(0, 30));
+    expect(readActivity(log, first.position!).blocks).toEqual([]);
+    add(BASH.slice(30) + "\n" + SUCCESS + "\n");
+    const next = readActivity(log, first.position!);
+    expect(next.blocks.map((b) => b.kind)).toEqual(["action", "run-end"]);
+    expect(next.position).toEqual({ run: first.run, given: 4 });
+  });
+
+  it("gives a newer run from its start when the position names an older one", () => {
+    write(INIT, TEXT, SUCCESS);
+    const old = readActivity(log);
+    add([INIT2, READ].join("\n") + "\n");
+    const r = readActivity(log, old.position!);
+    expect(r.run).not.toBe(old.run);
+    expect(r.blocks).toEqual(render(INIT2, READ));
+  });
+
+  it("finds the last run start far back in a long run, read backwards in parts", () => {
+    const filler = OK_RESULT.replace("file contents", "x".repeat(50_000));
+    write(INIT, SUCCESS, INIT2, ...Array.from({ length: 10 }, () => filler), TEXT, SUCCESS);
+    const r = readActivity(log);
+    expect(r.blocks).toEqual(render(INIT2, TEXT, SUCCESS));
+    expect(r.run).toBe(Buffer.byteLength([INIT, SUCCESS].join("\n") + "\n"));
+  });
+
+  it("gives a long run in parts of at most `max` blocks, none lost, none twice", () => {
+    write(INIT, TEXT, BASH, READ, ASK, DOC, FAILED, SUCCESS);
+    const all = readActivity(log).blocks;
+    const parts: Block[][] = [];
+    let position: ActivityPosition | undefined;
+    for (;;) {
+      const r = readActivity(log, position, 3);
+      if (r.blocks.length === 0) break;
+      expect(r.blocks.length).toBeLessThanOrEqual(3);
+      parts.push(r.blocks);
+      position = r.position!;
+    }
+    expect(parts.map((p) => p.length)).toEqual([3, 3, 2]);
+    expect(parts.flat()).toEqual(all);
+  });
+
+  it("carries its position as opaque text and refuses text that is not one", () => {
+    expect(parseActivityPosition(activityPositionText({ run: 1234, given: 7 }))).toEqual({ run: 1234, given: 7 });
+    for (const bad of ["", "12", "a.b", "1.2.3", "-1.2", "1.-2"]) expect(parseActivityPosition(bad), bad).toBeUndefined();
   });
 });

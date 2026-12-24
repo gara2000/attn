@@ -74,6 +74,7 @@ Core owns:
   The row also keeps when the approved commit first waited at the head of its queue for its checks alone (`checks_wait_from`).
 - The Attention rule, decided in one place (`WAITS_TO_MERGE` in `src/core/index.ts`): a task in Attention on a hand-back, or paused, whose open pull requests are all approved waits to merge, and every list and count of what waits for the developer leaves it out.
 - The turning of an agent's log lines into readable blocks (`src/core/watch.ts`, no terminal, so the page can show the same view).
+  The reading of a task's last run from a position, for the page, is there too (`readActivity`): the run starting at the log's last `system/init` line, rendered from its start, at most `ACTIVITY_MAX_BLOCKS` blocks per reading (task 383).
 - Settings (`src/core/settings.ts`): the list of options as data (key, kind of value, default, levels, environment variable), the table `settings` (a row per value set, by level and target: the user, a repository, a project by its id), and the one reading function `settingValue`, which gives the value that acts for a task or at a level and where it comes from.
   The kinds of value are `text`, `number` (a whole number within the option's `range`) and `onoff` (typed `on` or `off`, stored as a boolean); a new option of a kind is one entry of the list, and the kind checks and shows its values.
   A `list` kind (`permissions.hosts`, `permissions.read`, `permissions.write`) adds up across levels instead of the most specific winning: `listEntries` gives each entry with its level.
@@ -221,6 +222,7 @@ The daemon owns:
     - `docs/<number>`
     - `settings` (`?repo=owner/repo` or `?project=name`: that level's, else the user's; the daemon's `variables`, `--max-agents` included, given to the listener)
     - `repositories` (the repositories seen, for the Settings screen's picker)
+    - `tasks/<number>/activity` (`?after=<position>`: the task's last run as display blocks of `src/core/watch.ts`, read from `logs/task-<n>.log` by `readActivity`, never raw lines; a keyed long-poll held while the task is Doing and nothing follows the position, until the log grows, about 25 s pass or the client goes away; task 383)
   - the JSON API under `/api`, changing, one `POST` per core operation:
     - `tasks/<number>/messages` (with `now`)
     - `tasks/<number>/pause`
@@ -331,6 +333,7 @@ Its screens:
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`
 - `Daemon: page listener → SQLite file` (a connection of its own, only watching for changes)
 - `Daemon: page listener → attachments/` (an attachment's file, read for `GET /api/attachments/<id>` and looked for when a conversation is listed)
+- `Daemon: page listener → logs/` (a task's log, read only, for `GET /api/tasks/<number>/activity`, through `readActivity` in `src/core/watch.ts`; its size looked at about every 300 ms while a request is held, no file watcher)
 - `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
