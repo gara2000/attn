@@ -53,6 +53,7 @@ import {
   usageSummary,
   claudeUsage,
   addDoc,
+  linkPullRequest,
   handedOverLine,
   heldBy,
   HANDED_OVER_LINE_START,
@@ -271,8 +272,7 @@ describe("the hand-over", () => {
   it("keeps the task's docs and pull requests", () => {
     const d = human("doing");
     addDoc(db, { task: d }, "Notes", "what I found");
-    // The developer's link (slice F) is a row of pull_requests as an agent's is.
-    db.prepare("INSERT INTO pull_requests (task_id, url) VALUES (?, ?)").run(d, "https://github.com/o/r/pull/7");
+    linkPullRequest(db, d, "https://github.com/o/r/pull/7");
     startTask(db, d);
     editTask(db, d, { type: "investigator" });
     expect(listDocs(db, { task: d }).map((x) => x.title)).toEqual(["Notes"]);
