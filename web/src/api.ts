@@ -30,6 +30,7 @@ import type {
   RenameProjectRequest,
   ReadyRequest,
   RetryRequest,
+  StartRequest,
   ReopenRequest,
   ReopenPreview,
   TaskReopened,
@@ -331,6 +332,9 @@ export const readyTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}
 /** Close a task as Done, or as Dropped with `drop`. */
 export const closeTask = (id: number, drop = false) =>
   postJson<TaskChanged>(`/api/tasks/${id}/close`, (drop ? { drop } : {}) satisfies CloseRequest);
+
+/** Start a Ready human task: it goes to Doing (the developer works it). */
+export const startTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/start`, {} satisfies StartRequest);
 
 /** Put a Failed task back to work, continuing its session, or starting over with `fresh`. */
 export const retryTask = (id: number, fresh = false) =>

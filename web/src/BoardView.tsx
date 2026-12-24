@@ -25,11 +25,16 @@ import { PRIORITIES, priorityRank, type Priority } from "../../src/core/priority
 // marks `approved` (ADR 0009, decision 2, as reversed), and the tasks whose ask is with their lead (`withLead`, ADR 0010,
 // decision 13). `withLead` is drawn only when it has a card.
 type Column = { state: ColumnState; title: string };
-/** Needs you: what waits for the developer, each state a region of its own. */
+/**
+ * Needs you: what waits for the developer, each state a region of its own, and the developer's own tasks an agent's
+ * task waits for (`waited`, m6 of ADR 0018), drawn only when it has a card.
+ */
 const NEED_COLUMNS: Column[] = [
   { state: "attention", title: "Attention" },
   { state: "failed", title: "Failed" },
+  { state: "waited", title: "Agents wait for you" },
 ];
+type NeedState = "attention" | "failed" | "waited";
 /** In flight: the lanes of the work under way. */
 const FLOW_COLUMNS: Column[] = [
   { state: "backlog", title: "Backlog" },
@@ -191,6 +196,7 @@ function CardLines({ task }: { task: TaskCard }) {
   return (
     <>
       <HeldLine heldBy={task.heldBy} />
+      <WaitedLine task={task} />
       <LeadLines task={task} />
       {/* An approval still recorded puts the pull request in its merge queue, whatever the task's state: */}
       {/* a task whose agent resolves conflicts, in Doing, is approved too. */}
@@ -214,20 +220,45 @@ function CardLines({ task }: { task: TaskCard }) {
   );
 }
 
-/** A card's marks: priority (not Medium), type, triage, full permissions, folder, model. */
+/** What a human task's card says of the agents' tasks that wait for it: "waited for by demo#2, demo#5". */
+function WaitedLine({ task }: { task: TaskCard }) {
+  if (task.waitedForBy.length === 0) return null;
+  return (
+    <p data-field="waited-for-by" className="mt-1 text-xs font-medium text-human-ink" title="An agent's task waits for this one: it starts once this is Done">
+      waited for by{" "}
+      {task.waitedForBy.map((t, i) => (
+        <span key={t.id}>
+          {i > 0 && ", "}
+          <CardLink task={t} />
+        </span>
+      ))}
+    </p>
+  );
+}
+
+/**
+ * A card's marks: priority (not Medium), type, triage, full permissions, folder, model. A human task's type is drawn on the
+ * human colour, so the card reads as the developer's at a glance, and it has no permissions or model: no agent works it.
+ */
 function CardMarks({ task, types, className }: { task: TaskCard; types?: TaskTypeSummary[]; className: string }) {
   return (
     <div className={`flex flex-wrap items-center gap-x-2.5 gap-y-1.5 ${className}`}>
       {task.priority !== "medium" && <PriorityMark priority={task.priority} />}
-      <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-xs" />
+      {task.developer ? (
+        <span data-field="human" className="chip chip-human" title="Your own task: you work it, no agent starts it">
+          <TypeBadge type={task.type} icon={iconOf(types, task.type)} tone="" />
+        </span>
+      ) : (
+        <TypeBadge type={task.type} icon={iconOf(types, task.type)} className="text-xs" />
+      )}
       <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
-      <PermissionsMark permissions={task.permissions} className="" />
+      {!task.developer && <PermissionsMark permissions={task.permissions} className="" />}
       {task.folder !== null && (
         <span data-field="folder" className="chip">
           {task.folder}
         </span>
       )}
-      {task.modelUsed !== null && (
+      {!task.developer && task.modelUsed !== null && (
         <span data-field="model" className="chip chip-plain">
           {task.modelUsed}
         </span>
@@ -249,7 +280,7 @@ function Age({ task, now }: { task: TaskCard; now: number }) {
 function Card({ task, column, now, types }: { task: TaskCard; column: ColumnState; now: number; types?: TaskTypeSummary[] }) {
   const menu = useCardMenu(task);
   return (
-    <li data-task={task.id} className="task-card group relative">
+    <li data-task={task.id} data-developer={task.developer || undefined} className={`task-card group relative ${task.developer ? "task-card-human" : ""}`}>
       <div className="flex items-start gap-2">
         <CardTitle task={task} className="text-sm" />
         {menu.button}
@@ -267,11 +298,18 @@ function Card({ task, column, now, types }: { task: TaskCard; column: ColumnStat
   );
 }
 
+/** How long a Needs you card has waited, named by what it waits in. */
+const NEED_SINCE: Record<NeedState, (task: TaskCard) => string> = {
+  attention: () => "Attention",
+  failed: () => "Failed",
+  waited: (task) => (task.state === "doing" ? "Doing" : "Ready"),
+};
+
 /** A card of Needs you: the state's icon, the title with the id and how long it has waited, the lines and marks; ⋯ at the right. */
-function NeedCard({ task, column, now, types }: { task: TaskCard; column: "attention" | "failed"; now: number; types?: TaskTypeSummary[] }) {
+function NeedCard({ task, column, now, types }: { task: TaskCard; column: NeedState; now: number; types?: TaskTypeSummary[] }) {
   const menu = useCardMenu(task);
   return (
-    <li data-task={task.id} className={`need-card group relative need-${column}`}>
+    <li data-task={task.id} data-developer={task.developer || undefined} className={`need-card group relative need-${column}`}>
       <div className="flex items-start gap-3">
         <StateIcon state={column} className="mt-0.5 size-[1.125rem]" />
         <div className="min-w-0 flex-1">
@@ -279,7 +317,7 @@ function NeedCard({ task, column, now, types }: { task: TaskCard; column: "atten
           <p className="mt-1 flex flex-wrap items-center gap-x-3 text-xs text-ink-muted">
             <span className="task-id">{menu.name}</span>
             <span>
-              {column === "failed" ? "Failed" : "Attention"} for <Age task={task} now={now} />
+              {NEED_SINCE[column](task)} for <Age task={task} now={now} />
             </span>
           </p>
           <CardLines task={task} />
@@ -326,10 +364,12 @@ function LeadLines({ task }: { task: TaskCard }) {
 
 /**
  * The cards of a column: Merging holds the tasks that wait to merge, nearest the merge first; With lead the tasks whose
- * ask is with their lead; Doing also the leads that wait for their slices, since they ask nothing of the developer; a
+ * ask is with their lead; Doing also the leads that wait for their slices, since they ask nothing of the developer;
+ * Agents wait for you the human tasks an agent's task waits for (the daemon says which), out of their lanes; a
  * state's column holds the others of that state.
  */
 function cardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
+  if (column === "waited") return inPriorityOrder(tasks.filter((t) => t.waitedForBy.length > 0));
   if (column === "merging") {
     return tasks.filter((t) => t.approved).sort((a, b) => (a.mergePlace ?? Infinity) - (b.mergePlace ?? Infinity) || a.id - b.id);
   }
@@ -341,7 +381,8 @@ function inPriorityOrder(tasks: TaskCard[]): TaskCard[] {
   return tasks.sort((a, b) => priorityRank(b.priority) - priorityRank(a.priority) || a.id - b.id);
 }
 
-function plainCardsOf(tasks: TaskCard[], column: Column["state"]): TaskCard[] {
+function plainCardsOf(all: TaskCard[], column: Column["state"]): TaskCard[] {
+  const tasks = all.filter((t) => t.waitedForBy.length === 0);
   if (column === "withLead") return tasks.filter((t) => t.withLead !== null && !t.approved);
   if (column === "doing") return tasks.filter((t) => (t.state === "doing" || t.leadWaiting) && !t.approved);
   return tasks.filter((t) => t.state === column && !t.approved && t.withLead === null && !t.leadWaiting);
@@ -400,14 +441,16 @@ export function Board({
   types?: TaskTypeSummary[];
 }) {
   const of = (columns: Column[]) =>
-    columns.map((column) => ({ column, cards: cardsOf(tasks, column.state) })).filter(({ column, cards }) => column.state !== "withLead" || cards.length > 0);
+    columns
+      .map((column) => ({ column, cards: cardsOf(tasks, column.state) }))
+      .filter(({ column, cards }) => (column.state !== "withLead" && column.state !== "waited") || cards.length > 0);
   const need = of(NEED_COLUMNS);
   const needCount = need.reduce((n, { cards }) => n + cards.length, 0);
   const closed = of(CLOSED_COLUMNS);
   return (
     <>
       <section aria-label="Needs you" className="mt-6">
-        <SectionHeading name="Needs you" count={needCount} warn about="asks waiting and failed runs" />
+        <SectionHeading name="Needs you" count={needCount} warn about="asks waiting, failed runs and your tasks agents wait for" />
         {needCount === 0 ? (
           <p className="rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">Nothing waits for you.</p>
         ) : (
@@ -424,7 +467,7 @@ export function Board({
                 ) : (
                   <ul className="grid grid-cols-3 gap-3">
                     {cards.map((task) => (
-                      <NeedCard key={task.id} task={task} column={column.state as "attention" | "failed"} now={now} types={types} />
+                      <NeedCard key={task.id} task={task} column={column.state as NeedState} now={now} types={types} />
                     ))}
                   </ul>
                 )}
@@ -455,6 +498,26 @@ export function Board({
   );
 }
 
+/** Whose tasks the board shows (decision 3 of ADR 0018): the developer's own (`mine`), the agents' (`agents`), or all. */
+export type Who = "mine" | "agents" | undefined;
+
+/** The choice of whose tasks, from the address: `?who=mine` or `?who=agents`; anything else is All. */
+export function shownWho(param: string | null): Who {
+  return param === "mine" || param === "agents" ? param : undefined;
+}
+
+/** The board's Mine / Agents / All filter, read from each task's `developer` (never its type's name). */
+export function byWho(tasks: TaskCard[], who: Who): TaskCard[] {
+  if (who === undefined) return tasks;
+  return tasks.filter((t) => t.developer === (who === "mine"));
+}
+
+const WHO_CHOICES: { value: Who; label: string }[] = [
+  { value: "mine", label: "Mine" },
+  { value: "agents", label: "Agents" },
+  { value: undefined, label: "All" },
+];
+
 /** The board's type filter: every task, or those of one type. */
 export function byType(tasks: TaskCard[], type: string | undefined): TaskCard[] {
   if (type === undefined) return tasks;
@@ -474,6 +537,8 @@ export function shownPriorities(param: string | null): Priority[] {
 }
 
 function Controls(props: {
+  who: Who;
+  onWho: (who: Who) => void;
   types: TaskTypeSummary[];
   type: string | undefined;
   showClosed: boolean;
@@ -487,6 +552,13 @@ function Controls(props: {
   if (props.type !== undefined && !typeNames.includes(props.type)) typeNames.push(props.type);
   return (
     <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="Whose tasks" className="segmented">
+        {WHO_CHOICES.map(({ value, label }) => (
+          <button key={label} type="button" aria-pressed={props.who === value} data-who={value ?? "all"} className="segment" onClick={() => props.onWho(value)}>
+            {label}
+          </button>
+        ))}
+      </div>
       <select
         aria-label="Type"
         className="filter"
@@ -533,14 +605,15 @@ function Controls(props: {
 
 /**
  * The Board screen: the tasks by what needs the developer (Needs you, In flight, Closed), each card in the lane
- * of its state. The project (picked in the sidebar), the type shown and whether closed tasks show are kept in the address
- * (`?project=demo&type=builder&closed=1&priority=highest,high`).
+ * of its state. The project (picked in the sidebar), whose tasks, the type shown and whether closed tasks show are kept in the address
+ * (`?project=demo&who=mine&type=builder&closed=1&priority=highest,high`).
  */
 export function BoardView() {
   const [params, setParams] = useSearchParams();
   const project = params.get("project") ?? undefined;
   const showClosed = params.get("closed") === "1";
   const type = params.get("type") ?? undefined;
+  const who = shownWho(params.get("who"));
   const priorities = shownPriorities(params.get("priority"));
   const types = useQuery(typesQuery);
   const set = (name: string, value: string | undefined) =>
@@ -559,7 +632,7 @@ export function BoardView() {
   const formProject = project ?? projects.data?.find((p) => p.isDefault)?.name ?? "default";
 
   // What the Board shows, after its filters: the heading counts it.
-  const shown = tasks.data === undefined ? undefined : byPriority(byType(tasks.data, type), priorities);
+  const shown = tasks.data === undefined ? undefined : byPriority(byWho(byType(tasks.data, type), who), priorities);
 
   // Turning "Show closed" on (not loading `?closed=1`) brings Closed into view once its tasks have been read.
   const closedRef = useRef<HTMLElement>(null);
@@ -589,6 +662,8 @@ export function BoardView() {
           </button>
         </div>
         <Controls
+          who={who}
+          onWho={(value) => set("who", value)}
           types={types.data ?? []}
           type={type}
           showClosed={showClosed}
@@ -618,10 +693,12 @@ export function BoardView() {
         </p>
       ) : tasks.data === undefined ? (
         <p className="mt-6 rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">Loading…</p>
-      ) : byType(tasks.data, type).length === 0 ? (
+      ) : byWho(byType(tasks.data, type), who).length === 0 ? (
         <p className="mt-6 rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">
           No {showClosed ? "" : "open "}
-          {type !== undefined ? `${type} ` : ""}tasks{project !== undefined ? ` in ${project}` : ""}.
+          {who === "agents" ? "agents' " : ""}
+          {type !== undefined ? `${type} ` : ""}tasks{who === "mine" ? " of yours" : ""}
+          {project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
         <Board tasks={shown!} showClosed={showClosed} now={now} types={types.data} closedRef={closedRef} />

@@ -38,6 +38,8 @@ export function NewTaskForm(props: {
   const [priority, setPriority] = useState<string>(DEFAULT_PRIORITY);
   const [type, setType] = useState("");
   const types = useQuery(typesQuery).data ?? [];
+  // The developer's own type has no agent: no model, and Ready means theirs to start (ADR 0018). Read from the type's entry, never its name.
+  const developer = types.find((t) => t.name === type)?.developer === true;
   const [dependsOn, setDependsOn] = useState("");
   const [chosenState, setState] = useState<"backlog" | "ready" | null>(null);
   const userSettings = useQuery(settingsQuery).data;
@@ -63,7 +65,7 @@ export function NewTaskForm(props: {
         description,
         dir,
         project,
-        ...(model.trim() !== "" && { model: model.trim() }),
+        ...(!developer && model.trim() !== "" && { model: model.trim() }),
         type,
         priority,
         state,
@@ -131,7 +133,7 @@ export function NewTaskForm(props: {
               </option>
               {types.map((t) => (
                 <option key={t.name} value={t.name}>
-                  {t.icon} {t.name}{t.summary ? `: ${t.summary}` : ""} (hands back {t.handsBack})
+                  {t.icon} {t.name}{t.summary ? `: ${t.summary}` : ""} {t.developer === true ? "(you work it yourself)" : `(hands back ${t.handsBack})`}
                 </option>
               ))}
             </select>
@@ -162,12 +164,14 @@ export function NewTaskForm(props: {
               ))}
             </select>
           </label>
-          <label className={LABEL}>
-            <span>
-              Model <span className={HINT}>(optional)</span>
-            </span>
-            <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
-          </label>
+          {!developer && (
+            <label className={LABEL}>
+              <span>
+                Model <span className={HINT}>(optional)</span>
+              </span>
+              <input className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
+            </label>
+          )}
           {/* Not inside its label: a click on a suggestion would be a click on the label. */}
           <div className={`${LABEL} sm:col-span-2`}>
             <label htmlFor={dependsOnId}>
@@ -191,7 +195,7 @@ export function NewTaskForm(props: {
           </label>
           <label className="flex items-center gap-2">
             <input type="radio" name="state" className="size-4 accent-accent" checked={state === "ready"} onChange={() => setState("ready")} />
-            Ready (an agent starts on it)
+            {developer ? "Ready (you start it)" : "Ready (an agent starts on it)"}
           </label>
         </fieldset>
       </div>

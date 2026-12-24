@@ -42,7 +42,7 @@ beforeEach(() => {
         folder: null,
         model: null, modelUsed: null, modelFrom: null,
         priority: "medium", stateSince: new Date().toISOString(),
-        triage: false, type: "builder",
+        triage: false, type: "builder", developer: false, waitedForBy: [],
         filedBy: null, seen: 0,
         heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
       };
@@ -50,7 +50,7 @@ beforeEach(() => {
       return Response.json({ id: task.id, project: task.project, state: task.state });
     }
     if (url.pathname === "/api/projects") return Response.json(projects);
-    if (url.pathname === "/api/types") return Response.json([{ name: "builder", icon: "👷", handsBack: "a pull request" }]);
+    if (url.pathname === "/api/types") return Response.json([{ name: "builder", icon: "👷", handsBack: "a pull request" }, { name: "human", icon: "🙋", handsBack: "nothing: you work it yourself", developer: true }]);
     if (url.pathname === "/api/settings") {
       const level = url.searchParams.get("project");
       if (level === null) return Response.json([{ key: "task.start", value: taskStart ?? "ready", stored: taskStart !== undefined }]);
@@ -87,6 +87,21 @@ async function chooseType(name = "builder") {
 }
 
 describe("the New task form", () => {
+  it("offers the developer's own type with no model, and says Ready is theirs to start; the request carries no model", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    expect(within(form()).queryByLabelText("Model (optional)")).not.toBeNull();
+    await chooseType("human");
+    expect(within(form()).queryByLabelText("Model (optional)")).toBeNull();
+    expect(within(form()).getByLabelText("Ready (you start it)")).toBeTruthy();
+    fireEvent.change(within(form()).getByLabelText(/^Description/), { target: { value: "Rotate the key" } });
+    fireEvent.change(field("Directory"), { target: { value: "/work/demo" } });
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ type: "human", state: "ready" });
+    expect(posts[0]!.body).not.toHaveProperty("model");
+  });
+
   it("opens from the board on the project it shows, in Ready, with the project's directories suggested", async () => {
     renderBoard("/?project=demo");
     expect(screen.queryByRole("form", { name: "New task" })).toBeNull();
@@ -227,7 +242,7 @@ describe("the New task form", () => {
     expect(select.value).toBe("");
     expect(select.required).toBe(true);
     await waitFor(() =>
-      expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a type", "👷 builder (hands back a pull request)"]),
+      expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a type", "👷 builder (hands back a pull request)", "🙋 human (you work it yourself)"]),
     );
     expect(select.options[0]!.disabled).toBe(true);
     type("Description (Markdown)", "Go");
@@ -253,7 +268,7 @@ describe("the New task form", () => {
   it("suggests tasks of the form's project first for what it depends on, and sends the one taken", async () => {
     const card = (id: number, project: string): TaskCard => ({
       id, project, state: "doing", title: `Task ${id}`, folder: null, model: null, modelUsed: null, modelFrom: null,
-      priority: "medium", stateSince: new Date().toISOString(), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
+      priority: "medium", stateSince: new Date().toISOString(), triage: false, type: "builder", developer: false, waitedForBy: [], filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
     });
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");

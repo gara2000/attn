@@ -49,7 +49,7 @@ function Details({ task }: { task: TaskDetail }) {
   const types = useQuery(typesQuery).data;
   const icon = iconOf(types, task.type);
   const others = useOtherProjects(task.project);
-  const offered = actionsFor(task.state);
+  const offered = actionsFor(task.state, task.developer);
   const picked = useAction(task);
   const busy = picked.isPending;
   const stop = () => setEditing(undefined);
@@ -99,7 +99,8 @@ function Details({ task }: { task: TaskDetail }) {
           }
         : {}),
     },
-    {
+    // The developer's own task has no agent: no model, permissions or usage (ADR 0018).
+    ...(task.developer ? [] : [{
       name: "Model",
       icon: Sparkles,
       value:
@@ -113,13 +114,13 @@ function Details({ task }: { task: TaskDetail }) {
         ),
       ...(offered.includes("model") ? { edit: () => setEditing("model") } : {}),
       ...(editing === "model" ? { editor: <ModelForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
-    },
+    }]),
   ];
   const rest: Fact[] = [
     // The level its agent runs or would start at, as `attn task show` says it.
-    { name: "Permissions", icon: Shield, value: <span data-field="permissions">{task.permissions}</span> },
+    ...(task.developer ? [] : [{ name: "Permissions", icon: Shield, value: <span data-field="permissions">{task.permissions}</span> }]),
     ...(task.branch !== null ? [{ name: "Branch", icon: GitBranch, value: task.branch, path: task.branch, copy: task.branch }] : []),
-    ...(task.usage !== null
+    ...(task.usage !== null && !task.developer
       ? [
           {
             name: "Usage",
@@ -622,7 +623,8 @@ function HoldPanel({ task }: { task: TaskDetail }) {
 /** The box of a task whose agent works or has not run, in a card under what waits (a question and a pause have theirs in their panel). */
 function WorkingBox({ task, draft }: { task: TaskDetail; draft: Draft }) {
   const { situation } = task;
-  if (situation === "closed" || situation === "question" || situation === "paused") return null;
+  // The developer's own task has no agent to tell (ADR 0018): no box here (its notes are slice E's).
+  if (task.developer || situation === "closed" || situation === "question" || situation === "paused") return null;
   return (
     <div data-box className="card p-3">
       <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} />
@@ -1183,7 +1185,7 @@ function Conditions({ task }: { task: TaskDetail }) {
         </span>
       )}
       <TriageBadge filedBy={task.filedBy} seen={task.seen} className="" />
-      <PermissionsMark permissions={task.permissions} className="" />
+      {!task.developer && <PermissionsMark permissions={task.permissions} className="" />}
     </>
   );
 }

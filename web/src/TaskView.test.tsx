@@ -67,7 +67,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   project: "demo",
   state: "attention",
   priority: "medium", stateSince: ago(5),
-  triage: false, type: "builder",
+  triage: false, type: "builder", developer: false,
   filedBy: null, seen: 0,
   dependsOn: [], neededBy: [], heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slices: [],
   createdAt: ago(600),
@@ -1117,6 +1117,71 @@ describe("A long description", () => {
 });
 
 
+describe("a human task, the developer's own (ADR 0018)", () => {
+  const human = (more: Partial<TaskDetail> = {}) =>
+    bare({ type: "human", developer: true, state: "ready", situation: "notRunning", model: null, modelUsed: null, permissions: "confined", usage: "12k tokens", ...more });
+  function renderHuman(task: TaskDetail) {
+    const posts: { path: string; body: unknown }[] = [];
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path === "/api/types") return Response.json([...TYPES, { name: "human", icon: "🙋", handsBack: "nothing: you work it yourself", developer: true }]);
+      if (init?.method !== "POST") return Response.json(PROJECTS);
+      posts.push({ path, body: JSON.parse(String(init.body)) });
+      return Response.json({ id: task.id, project: task.project, state: task.state });
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <Task task={task} now={NOW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    return posts;
+  }
+  const rail = () => screen.getByRole("complementary", { name: "Task rail" });
+  const buttons = () => within(rail()).queryAllByRole("button").map((b) => b.textContent);
+
+  it("in Ready offers Start and the closings, with no model, permissions, usage or box for an agent", async () => {
+    const posts = renderHuman(human());
+    expect(buttons()).toEqual(expect.arrayContaining(["Start", "Close as done", "Drop"]));
+    expect(buttons()).not.toContain("Make ready");
+    const details = screen.getByRole("region", { name: "Details" });
+    for (const row of ["Model", "Permissions", "Usage"]) expect(within(details).queryByText(row)).toBeNull();
+    expect(document.querySelector("[data-box]")).toBeNull();
+    expect(screen.queryByRole("form", { name: /^Message to/ })).toBeNull();
+    fireEvent.click(within(rail()).getByRole("button", { name: "Start" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/start", body: {} }]));
+  });
+
+  it("in Doing offers Put back to Ready and the closings, and no Pause or Send now", async () => {
+    const posts = renderHuman(human({ state: "doing", situation: "working" }));
+    expect(buttons()).toEqual(expect.arrayContaining(["Put back to Ready", "Close as done", "Drop"]));
+    expect(buttons()).not.toContain("Start");
+    expect(screen.queryByRole("button", { name: /Pause|Send now/ })).toBeNull();
+    expect(document.querySelector("[data-box]")).toBeNull();
+    fireEvent.click(within(rail()).getByRole("button", { name: "Put back to Ready" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/ready", body: {} }]));
+  });
+
+  it("in the Backlog offers Make ready; a held one says what it waits for and cannot be started", async () => {
+    renderHuman(human({ state: "backlog" }));
+    expect(buttons()).toContain("Make ready");
+    cleanup();
+    renderHuman(human({ heldBy: [{ id: 3, project: "demo", state: "doing", title: "Base" }] }));
+    expect(screen.getByRole("button", { name: "Start" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Start" }).getAttribute("title")).toBe("Waits for demo#3 to be Done");
+    expect(document.querySelector("[data-field=held]")?.textContent).toContain("waits for");
+  });
+
+  it("an agent's task keeps its Model, Permissions and message box, and no Start", () => {
+    renderHuman(bare({ state: "ready", situation: "notRunning" }));
+    const details = screen.getByRole("region", { name: "Details" });
+    expect(within(details).getByText("Model")).toBeTruthy();
+    expect(within(details).getByText("Permissions")).toBeTruthy();
+    expect(buttons()).not.toContain("Start");
+    expect(document.querySelector("[data-box]")).not.toBeNull();
+  });
+});
+
 describe("the rail's actions and the details' edits", () => {
   /** The task, its POSTs recorded and answered with `answer`. */
   function renderWithPosts(task: TaskDetail, answer: () => Response = () => Response.json({ id: task.id, project: task.project, state: task.state })) {
@@ -1833,7 +1898,7 @@ describe("TaskView", () => {
 
   it("is reached by clicking a card, and goes back to the board with the project still chosen", async () => {
     const cards: TaskCard[] = [
-      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: ago(5), triage: false, type: "builder", filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
+      { id: 12, project: "demo", state: "attention", title: "Fruit", folder: "fruit", model: null, modelUsed: null, modelFrom: null, priority: "medium", stateSince: ago(5), triage: false, type: "builder", developer: false, waitedForBy: [], filedBy: null, seen: 0, heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined" },
     ];
     const view = renderAt("/?project=demo&closed=1", (url) =>
       url.pathname === "/api/projects"
