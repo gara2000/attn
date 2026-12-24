@@ -73,7 +73,7 @@ test("a type added on the Types screen is offered at once by the New task form, 
   page.on("pageerror", (e) => problems.push(e.message));
   await page.goto(daemon.url);
   await page.getByRole("link", { name: "Types" }).click();
-  await expect(page.getByRole("table", { name: "Built-in types" }).locator("tbody tr")).toHaveCount(5);
+  await expect(page.getByRole("table", { name: "Built-in types" }).locator("tbody tr")).toHaveCount(6);
   await page.getByRole("link", { name: "Add a type" }).click();
 
   const form = page.getByRole("form", { name: "Add a type" });
