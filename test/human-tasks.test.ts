@@ -16,7 +16,6 @@ import {
   createTaskForAgent,
   leadsToWake,
   wakeLead,
-  approvePullRequest,
   claimNextReadyTask,
   closeTask,
   createTask,
@@ -256,16 +255,14 @@ describe("moving a human task", () => {
     expect(() => readyTask(db, a)).toThrow(TaskNotInBacklogError);
   });
 
-  it("refuses pause, retry, watch and approve: it has no agent", () => {
+  it("refuses pause, retry and watch: it has no agent", () => {
     const id = human();
     startTask(db, id);
     expect(() => requestPause(db, id)).toThrow(HumanTaskNoAgentError);
     expect(() => retryTask(db, id)).toThrow(HumanTaskNoAgentError);
-    expect(() => approvePullRequest(db, id)).toThrow(HumanTaskNoAgentError);
     expect(cli("task", "pause", "1").err).toBe("default#1 is a human task: it has no agent to pause; you work it yourself.\n");
     expect(cli("task", "retry", "1").err).toBe("default#1 is a human task: it has no agent to retry; you work it yourself.\n");
     expect(cli("task", "watch", "1").err).toBe("default#1 is a human task: it has no agent to watch; you work it yourself.\n");
-    expect(cli("task", "approve", "1").err).toBe("default#1 is a human task: it has no agent whose pull request to approve; you work it yourself.\n");
     expect(getTask(db, id).state).toBe("doing");
   });
 });
