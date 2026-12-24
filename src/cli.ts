@@ -38,6 +38,9 @@ import {
   closeTask,
   countOpenTasks,
   approvePullRequest,
+  linkPullRequest,
+  PullRequestUrlError,
+  TaskClosedError,
   withdrawApproval,
   ApprovalRefusedError,
   pullRequestName,
@@ -302,7 +305,8 @@ const helpText = (types: string): string => `Usage:
                                   commit attn last saw, whose short hash is
                                   printed (--pr: which one, when it has several).
                                   Its task then no longer waits for you. Refused
-                                  while its agent works, and until a head is known.
+                                  while its agent works (a human task's is
+                                  approved in Doing too), and until a head is known.
                                   A message to the task withdraws it; a new commit
                                   or a close without merging dismisses it
   attn task unapprove <task-id> [--pr <number>]
@@ -312,6 +316,11 @@ const helpText = (types: string): string => `Usage:
   attn task start <task-id>     Start a Ready human task, one you work
                                   yourself: set it Doing (the daemon starts
                                   every other type). Refused while it is held
+  attn task link <task-id> <pull request's address>
+                                  Link a pull request of yours to an open human
+                                  task: attn follows it as an agent's, you approve
+                                  it, the daemon merges it and its merge closes the
+                                  task. There is no unlink: close a wrong one on GitHub
   attn task move <task-id> <project>
                                   Move a task, in any state, to another project
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
@@ -498,6 +507,7 @@ const APPROVE_USAGE = `Usage: attn task approve <task-id> [--pr <number>]\n`;
 const UNAPPROVE_USAGE = `Usage: attn task unapprove <task-id> [--pr <number>]\n`;
 const READY_USAGE = `Usage: attn task ready <task-id>\n`;
 const START_USAGE = `Usage: attn task start <task-id>\n`;
+const LINK_USAGE = `Usage: attn task link <task-id> <pull request's address>\n`;
 const LIST_USAGE = "Usage: attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]\n";
 const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
 const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
@@ -522,6 +532,7 @@ const TASK_USAGE = `Usage:
   attn task unapprove <task-id> [--pr <number>]
   attn task ready <task-id>
   attn task start <task-id>
+  attn task link <task-id> <pull request's address>
   attn task move <task-id> <project>
   attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
   attn task close <task-id> [--drop]
@@ -536,7 +547,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `attn task`, `attn ask` and `attn phone`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "start", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "start", "link", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
   phone: { subcommands: ["pair", "status", "test", "remove"], usage: PHONE_USAGE },
 };
@@ -2114,6 +2125,32 @@ async function main(argv: string[]): Promise<number> {
     } catch (err) {
       const refused =
         err instanceof UnknownTaskError || err instanceof NotHumanTaskError || err instanceof TaskNotReadyError || err instanceof TaskHeldError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "task link") {
+    const [id, address, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || address === undefined || extra.length > 0) {
+      process.stderr.write(LINK_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const { task, pullRequest, added } = linkPullRequest(db, Number(id), address);
+      process.stdout.write(
+        added
+          ? `Linked ${pullRequest.url} to ${label(task)}: attn follows it from the daemon's next check.\n`
+          : `${pullRequest.url} was already linked to ${label(task)}.\n`,
+      );
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownTaskError || err instanceof NotHumanTaskError || err instanceof PullRequestUrlError || err instanceof TaskClosedError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

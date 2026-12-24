@@ -69,7 +69,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|pause|approve|unapprove|ready|start|move|edit|close|retry|reopen|watch`
+  - `task create|list|show|tell|pause|approve|unapprove|ready|start|link|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -104,6 +104,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `task list --mine` keeps human tasks and `--agents` the others.
   The page reads the same field from the daemon, as `developer` on `GET /api/types` and `GET /api/tasks/<n>` (`TaskTypeSummary`, `TaskDetail` in `src/daemon/page.ts`), never the name: the New task form hides Model for it, and the task page (`web/src/TaskView.tsx`, `actionsFor` in `web/src/TaskActions.tsx`) shows Start, Put back to Ready and the closings and no agent's controls.
   The page's start is `POST /api/tasks/<n>/start` (`startTask`); its put-back is the `ready` route.
+  `task link <task-id> <address>` is `linkPullRequest` in `src/core/index.ts`, which only a human task takes (`NotHumanTaskError`), and the page's is `POST /api/tasks/<n>/link`; the agents' `pull_request` stays `registerPullRequest`.
+  A human task's pull request is approved in Doing too (`approvePullRequest`), a merge closes it from Doing (`tasksClosableByMerge`), and the daemon's `merge` merges it while it is Doing; a conflict at the head of its queue dismisses the approval with `humanConflictReason` in `src/daemon/messages.ts`, no agent sent.
   The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`); `test/fixtures/agent-tools-before-human.json` pins their descriptions until slice H of human-tasks#362.
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.

@@ -293,6 +293,12 @@ ${REVIEW_COMMENTS_STEPS}
 ${list}`;
 }
 
+// Why the approval of a human task's pull request is dismissed when it conflicts with its
+// base at the head of its queue: no agent is sent, the developer resolves it (slice F of
+// human-tasks#362). `name` is the pull request's name.
+export const humanConflictReason = (name: string, head: string): string =>
+  `${name} conflicts with its base at ${head.slice(0, 7)}, and its task is yours: merge the base in yourself, then approve again`;
+
 // The answer attn itself gives to the task's open ask when its approved pull request
 // conflicts with its base at the head of its merge queue (ADR 0009, task 103): resolve
 // it as one merge commit and hand back. Its first line says the developer did not write it.

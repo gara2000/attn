@@ -31,6 +31,7 @@ import type {
   ReadyRequest,
   RetryRequest,
   StartRequest,
+  LinkRequest,
   ReopenRequest,
   ReopenPreview,
   TaskReopened,
@@ -335,6 +336,10 @@ export const closeTask = (id: number, drop = false) =>
 
 /** Start a Ready human task: it goes to Doing (the developer works it). */
 export const startTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/start`, {} satisfies StartRequest);
+
+/** Link a pull request of the developer's, by its address, to the human task `id`. */
+export const linkPullRequest = (id: number, url: string) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/link`, { url } satisfies LinkRequest);
 
 /** Put a Failed task back to work, continuing its session, or starting over with `fresh`. */
 export const retryTask = (id: number, fresh = false) =>

@@ -2060,9 +2060,13 @@ export class HumanTaskReadyError extends TaskNotInBacklogError {
   }
 }
 
+/** What only a human task takes from the developer: what `NotHumanTaskError` names. */
+export type DeveloperAction = "start" | "link";
+
 export class NotHumanTaskError extends Error {
-  constructor(task: { id: number; project: string; type: string }) {
-    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: the daemon starts it when it is Ready. attn task start is for a task you work yourself.`);
+  constructor(task: { id: number; project: string; type: string }, action: DeveloperAction = "start") {
+    const why = { start: "the daemon starts it when it is Ready", link: "its agent registers its own pull requests" }[action];
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: ${why}. attn task ${action} is for a task you work yourself.`);
     this.name = "NotHumanTaskError";
   }
 }
@@ -2518,12 +2522,12 @@ export const PAUSED_LINE = "Paused by you";
 const inState = (state: TaskState): string => (state === "attention" || state === "backlog" ? `in ${state}` : state);
 
 /** What has no agent on a human task: what `HumanTaskNoAgentError` names. */
-export type AgentAction = "pause" | "retry" | "watch" | "approve";
+export type AgentAction = "pause" | "retry" | "watch";
 
 /** An action of an agent's task asked of a human task (ADR 0018), which has no agent. */
 export class HumanTaskNoAgentError extends Error {
   constructor(task: { id: number; project: string; type: string }, action: AgentAction) {
-    const what = { pause: "to pause", retry: "to retry", watch: "to watch", approve: "whose pull request to approve" }[action];
+    const what = { pause: "to pause", retry: "to retry", watch: "to watch" }[action];
     super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: it has no agent ${what}; you work it yourself.`);
     this.name = "HumanTaskNoAgentError";
   }
@@ -3696,12 +3700,33 @@ export class PullRequestNotExpectedError extends Error {
   }
 }
 
-// Record a pull request on an open task, to be watched. Only a GitHub pull request
-// link is accepted. The same link again changes nothing: `added` is then false.
+// Record a pull request on an open task, to be watched: an agent's, from its tool. Only a
+// GitHub pull request link is accepted. The same link again changes nothing: `added` is then false.
 export function registerPullRequest(
   db: DatabaseSync,
   taskId: number,
   url: string,
+): { pullRequest: PullRequest; added: boolean } {
+  return insertPullRequest(db, taskId, url, "agent");
+}
+
+// The developer links a pull request of their own to an open human task (`task link`,
+// slice F of human-tasks#362): followed, approved and merged as an agent's. Refused on a
+// task of another type, whose agent registers its own; otherwise as `registerPullRequest`.
+export function linkPullRequest(
+  db: DatabaseSync,
+  taskId: number,
+  url: string,
+): { task: Task; pullRequest: PullRequest; added: boolean } {
+  const result = insertPullRequest(db, taskId, url, "developer");
+  return { task: getTask(db, taskId), ...result };
+}
+
+function insertPullRequest(
+  db: DatabaseSync,
+  taskId: number,
+  url: string,
+  by: "agent" | "developer",
 ): { pullRequest: PullRequest; added: boolean } {
   const link = url.trim();
   if (!PULL_REQUEST_URL.test(link)) throw new PullRequestUrlError(link);
@@ -3711,10 +3736,13 @@ export function registerPullRequest(
       | { state: TaskState; type: string }
       | undefined;
     if (task === undefined) throw new UnknownTaskError(taskId);
+    if (by === "developer" && !isHuman(task.type)) throw new NotHumanTaskError(getTask(db, taskId), "link");
     if (task.state === "done" || task.state === "dropped") throw new TaskClosedError(taskId, task.state);
-    // A type that hands back something else never has a pull request to watch.
-    const type = typeRules(db, task.type);
-    if (type !== undefined && type.handsBack !== "pull-request") throw new PullRequestNotExpectedError(type.name, type.handsBack);
+    if (by === "agent") {
+      // A type that hands back something else never has a pull request to watch.
+      const type = typeRules(db, task.type);
+      if (type !== undefined && type.handsBack !== "pull-request") throw new PullRequestNotExpectedError(type.name, type.handsBack);
+    }
     const inserted = db
       .prepare(
         `INSERT INTO pull_requests (task_id, url) VALUES (?, ?)
@@ -4387,7 +4415,7 @@ function pullRequestOf(
 // is the head the daemon last saw, and when, with a line in the task's conversation.
 // `number` says which when the task has several open ones. Refused when no head is
 // recorded yet, when the pull request is not open, when the task is closed, and while
-// its agent works (it may be about to push). Approving again the commit already
+// its agent works (it may be about to push); a human task's is approved in Doing too. Approving again the commit already
 // approved changes nothing: `added` is then false, and its place in time is kept.
 export function approvePullRequest(
   db: DatabaseSync,
@@ -4396,8 +4424,6 @@ export function approvePullRequest(
 ): { task: Task; pullRequest: PullRequest; added: boolean } {
   return inTransaction(db, () => {
     const task = getTask(db, taskId);
-    // Until a human task can have a pull request linked (slice F of human-tasks#362).
-    if (isHuman(task.type)) throw new HumanTaskNoAgentError(task, "approve");
     const all = listPullRequests(db, taskId);
     const pr = pullRequestOf(
       task,
@@ -4409,7 +4435,8 @@ export function approvePullRequest(
     const name = pullRequestName(pr.url);
     if (pr.state !== "open") throw new ApprovalRefusedError(`${name} is ${pr.state}, not open: there is nothing to approve.`);
     if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
-    if (task.state === "doing") {
+    // A human task in Doing is the developer at work, with no agent to push (ADR 0018).
+    if (task.state === "doing" && !isHuman(task.type)) {
       throw new ApprovalRefusedError(
         `An agent is working on ${task.project}#${task.id} and may be about to push: approve ${name} once it hands back.`,
       );
@@ -5171,7 +5198,8 @@ export function replyTryEnded(db: DatabaseSync, target: ReplyTarget): void {
   db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND github_id = ?").run(target.pullRequestId, target.githubId);
 }
 
-// Open tasks a merge can close now: no agent is running on them (not Doing), at
+// Open tasks a merge can close now: no agent is running on them (not Doing, but for a
+// human task, which has no agent: ADR 0018), at
 // least one of their pull requests is merged and none is still open. Each comes
 // with its first merged pull request. Closing is `closeTask`. A task reopened
 // (`reopened_at`, decision 5 of the Brief of task-reopen#295) counts only the pull
@@ -5185,7 +5213,8 @@ export function tasksClosableByMerge(db: DatabaseSync): { taskId: number; url: s
               (SELECT url FROM pull_requests WHERE ${counted} AND state = 'merged'
                ORDER BY id ASC LIMIT 1) AS url
        FROM tasks t
-       WHERE t.state NOT IN ('doing','done','dropped')
+       WHERE t.state NOT IN ('done','dropped')
+         AND (t.state <> 'doing' OR t.type IN (${HUMAN_TYPES_SQL}))
          AND EXISTS (SELECT 1 FROM pull_requests WHERE ${counted} AND state = 'merged')
          AND NOT EXISTS (SELECT 1 FROM pull_requests WHERE ${counted} AND state = 'open')
        ORDER BY t.id ASC`,

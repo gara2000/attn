@@ -2197,6 +2197,27 @@ describe("the actions' API", () => {
       expect(model.status).toBe(400);
     });
 
+    it("links a pull request to a human task (slice F of human-tasks#362), shown on its page, and refuses what the core refuses", async () => {
+      const PR = "https://github.com/acme/widgets/pull/7";
+      const { human, agent } = withDb((db) => ({
+        human: createTask(db, "Mine", work, "human", undefined, "ready").id,
+        agent: createTask(db, "Theirs", work, "investigator", undefined, "backlog").id,
+      }));
+      const url = await serve();
+      expect((await post(`${url}/api/tasks/${human}/link`, { url: PR })).body).toEqual({ id: human, project: "default", state: "ready" });
+      expect((await post(`${url}/api/tasks/${human}/link`, { url: PR })).status).toBe(200); // The same link again changes nothing.
+      expect((await get(`${url}/api/tasks/${human}`)).body).toMatchObject({ pullRequests: [{ url: PR, number: 7, state: "open", head: null, approvedHead: null }] });
+      const bad = await post(`${url}/api/tasks/${human}/link`, { url: "https://github.com/acme/widgets/issues/7" });
+      expect(bad.status).toBe(400);
+      expect(bad.body).toEqual({ error: expect.stringContaining("is not a pull request link") });
+      const notHuman = await post(`${url}/api/tasks/${agent}/link`, { url: PR });
+      expect(notHuman.status).toBe(409);
+      expect(notHuman.body).toEqual({ error: "default#2 is an investigator task: its agent registers its own pull requests. attn task link is for a task you work yourself." });
+      expect((await post(`${url}/api/tasks/${human}/link`, {})).status).toBe(400);
+      withDb((db) => closeTask(db, human, "dropped"));
+      expect((await post(`${url}/api/tasks/${human}/link`, { url: "https://github.com/acme/widgets/pull/8" })).status).toBe(409);
+    });
+
     it("drops a task with drop: true", async () => {
       const id = withDb((db) => createTask(db, "Abandoned", work, "investigator", undefined, "backlog").id);
       const url = await serve();

@@ -106,6 +106,7 @@ import {
   type PermissionLevel,
 } from "../core/index.js";
 import { env } from "../core/env.js";
+import { isHuman } from "../core/task-types.js";
 import { phonePairing } from "../core/phone.js";
 import { queueAskForPhone } from "../core/phone-asks.js";
 import { startTelegram, telegramTokenPath, type TelegramLoop, type TelegramLoopOptions } from "./telegram.js";
@@ -138,7 +139,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -1581,7 +1582,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Read again: an approval withdrawn, or an agent started, while GitHub was being asked.
     const now = listPullRequests(db, pr.taskId).find((p) => p.id === pr.id);
     if (now === undefined || now.state !== "open" || now.approvedHead !== head) return undefined;
-    if (agents.has(pr.taskId) || getTask(db, pr.taskId).state === "doing") return undefined;
+    // A human task in Doing is the developer at work: no agent to push meanwhile (ADR 0018).
+    const task = getTask(db, pr.taskId);
+    if (agents.has(pr.taskId) || (task.state === "doing" && !isHuman(task.type))) return undefined;
     recordMergeWait(db, pr.id, head, "merging");
     const method = mergeMethod(db, pr.url);
     try {
@@ -1633,6 +1636,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         head,
         `${name} conflicts with its base at ${shortHash(head)}, and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again`,
       );
+      return;
+    }
+    // A human task has no agent to send: the developer resolves it (slice F of human-tasks#362).
+    if (isHuman(getTask(db, pr.taskId).type)) {
+      dismiss(pr, head, humanConflictReason(name, head));
       return;
     }
     if (base === undefined) return waitAtHead(pr, "conflict", "it conflicts with its base, which GitHub has not named");

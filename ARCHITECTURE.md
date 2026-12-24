@@ -185,6 +185,7 @@ The daemon owns:
   An ask that is with its lead, and a lead's `waiting` ask, send no notification; an ask passed on does.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
 - The check of registered pull requests that closes a task once its pull request is merged and nudges its agent when a check fails on it (answering the task's open ask itself).
+  A pull request is registered by an agent's `pull_request` tool, or linked by the developer to a human task (`task link`, `linkPullRequest` in the core); the check, the approval and the merge need nothing of the task but its pull request's rows and link, and a human task in Doing is merged and closed by its merge, with no agent to nudge or send.
 - The comments on the lines and files of each open pull request of an open task, in that check, when its repository's `review.comments` is on (slice 2 of main#248).
   They are read with `reviewThreads` in `src/daemon/github.ts` (one `gh api graphql` query on the review threads, paged, pending comments left out) and recorded by `recordReviewComments` in the core.
   The new ones are sent by `sendReviewComments` once none has appeared for `REVIEW_QUIET_MS` (2 minutes), as an automatic answer to the task's open ask under the CI nudge's rules (`reviewCommentsAnswer` in `src/daemon/messages.ts`).
