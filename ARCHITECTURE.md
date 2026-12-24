@@ -33,6 +33,8 @@ Core owns:
   A type may have no routine (ADR 0018): `human`, whose entry says `developer`, has no routine, deliverable, worktree or model, and is read through that one field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES`), never its name.
   Its tasks are moved by the developer (`startTask`, `readyTask` from Doing, `closeTask` from Doing), each move a `system` line (`STARTED_LINE`, `PUT_BACK_LINE`, `closedLine`, `REOPENED_LINE`); the claim and `interruptDoingTasks` leave them out, so the daemon never starts one.
   The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`).
+  The page's routes call those functions and copy no rule: `POST /api/tasks/<n>/start` is `startTask`, the existing `ready` and `close` routes serve the put-back and the closing, and `refusalStatus` in `src/daemon/page.ts` maps their refusals.
+  The page learns that a task is the developer's from `developer` on `GET /api/types` and on `GET /api/tasks/<n>` (`isHuman` there), never from the type's name.
 - The developer's own types of task (`src/core/custom-types.ts`, ADR 0016): the table `custom_types`, one row each (name, icon, summary, hand-back, doc title, opening text, phases as JSON), and their rules and limits, there and nowhere else.
   The CLI (`attn type …`) and the page's Types screen write them, through the same functions; no agent tool reaches them.
   What a task's type decides, built in or custom (its hand-back and its kind of worktree), is read through `typeRules` there, by the core's type check, hand-back check and `pull_request` refusal and by the daemon's choice of worktree.
@@ -112,6 +114,7 @@ The CLI owns:
 - Argument parsing and output.
 - `task watch`, which follows a task's log file and prints its blocks.
 - `stats`, which prints where closed tasks' time went.
+  It shows the agents' tasks and, apart, "Your tasks" (human tasks' times, ADR 0018), both made by `flowStats`.
 - `usage`, which prints the limits of the Claude subscription as the agents last reported them.
   It also says the hold on a limit, as `status` does, and `usage --lift` lifts it.
 - `phone pair|status|test|remove` (`src/phone-command.ts`): the token asked on the input with echo off, checked with Telegram and kept as `telegram.token` in the home; the code printed and the wait for it, reading the pairing row each second.
@@ -229,6 +232,7 @@ The daemon owns:
     - `tasks/<number>/unapprove`
     - `tasks` (create)
     - `tasks/<number>/ready`
+    - `tasks/<number>/start` (a human task)
     - `tasks/<number>/close`
     - `tasks/<number>/retry`
     - `tasks/<number>/move`
@@ -279,7 +283,7 @@ Every screen but the one of a browser without the page's key sits beside a sideb
 
 Its screens:
 
-- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
+- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed, and Agents wait for you: the human tasks an agent's task waits for, `waitedForBy` in the core), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
   The lane `Merging` holds the tasks that wait to merge.
   The lane `With lead`, between Doing and Merging and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, two columns: its heading, actions and details at the left, staying in view; at the right a switch between its whole conversation and its whole description, a hold above both, and on the conversation's side a panel of what waits (the open ask, a pause, a failure, a lead waiting) and its message box, in that panel or above the conversation, whose hint says what sending will do from the situation the API gives)

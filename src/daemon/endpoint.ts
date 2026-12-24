@@ -1,4 +1,4 @@
-import { customHandsBackText, customTypes } from "../core/custom-types.js";
+import { customHandsBackText, customTypes, typeNames } from "../core/custom-types.js";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, resolve, sep } from "node:path";
@@ -147,7 +147,7 @@ import {
   HumanTaskModelError,
   HumanTypeForAgentError,
 } from "../core/index.js";
-import { isHuman } from "../core/task-types.js";
+import { HUMAN_TYPE_LINE, HUMAN_TYPES, isHuman } from "../core/task-types.js";
 
 export const ASK_DESCRIPTION =
   "Ask the developer a question, or tell them the work is finished and ready to check. This is the only way to reach the developer. Your turn must end right after calling it. kind says what you want from them: question (a decision or information; the default), plan (a plan waits for their approval) or handback (the work is finished, please check it). decisions (optional) are choices the developer can answer by picking: use them for a real choice between named alternatives, with the one you recommend. The developer can always answer in their own words instead. You get the answer as plain text.";
@@ -275,24 +275,29 @@ export const TITLE_ARGUMENT_DESCRIPTION = `The new task's title: a short name fo
 const BUILT_IN_TYPE_GUIDE =
   "builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc";
 
+/** What the human type is, in the guide of the tools that offer it (create_task alone, slice H of human-tasks#362). */
+const HUMAN_TYPE_GUIDE = HUMAN_TYPES.map((n) => `${n}: ${HUMAN_TYPE_LINE}, created with no model`).join("; ");
+
 /**
  * The names of every type, built in and the developer's, as the store has them now: read each time a server is built, so a type added meanwhile is offered.
- * The human type (ADR 0018) is left out: agents are not offered it yet (slice H of human-tasks#362).
+ * The human type (ADR 0018) is named only where `withHuman` says so: create_task offers it, file_triage and edit_task do not.
  */
-const typeList = (db: DatabaseSync): string => agentTypeNames(db).join(", ");
+const typeList = (db: DatabaseSync, withHuman = false): string => (withHuman ? typeNames(db) : agentTypeNames(db)).join(", ");
 
 /** The developer's own types, each with its summary and what it hands back; "" when there is none. */
 const customGuide = (db: DatabaseSync): string =>
   customTypes(db).map((t) => `${t.name}: ${t.summary} (hands back ${customHandsBackText(t)})`).join("; ");
 
 /** What each type is for: the built-in guide, then each custom type with its summary and what it hands back. */
-const typeGuide = (db: DatabaseSync): string => [BUILT_IN_TYPE_GUIDE, customGuide(db)].filter((g) => g !== "").join("; ");
+const typeGuide = (db: DatabaseSync, withHuman = false): string =>
+  [BUILT_IN_TYPE_GUIDE, withHuman ? HUMAN_TYPE_GUIDE : "", customGuide(db)].filter((g) => g !== "").join("; ");
 
-/** What the agent is told about the `type` argument of create_task and file_triage. */
-export const typeArgumentDescription = (db: DatabaseSync): string => `The new task's type, required: one of ${typeList(db)} (${typeGuide(db)}).`;
+/** What the agent is told about the `type` argument of create_task (`withHuman`) and file_triage. */
+export const typeArgumentDescription = (db: DatabaseSync, withHuman = false): string =>
+  `The new task's type, required: one of ${typeList(db, withHuman)} (${typeGuide(db, withHuman)}).`;
 
 /** create_task's description for the agent of task `taskId`, which it names so that a new task can depend on it. */
-export const createTaskDescription = (db: DatabaseSync, taskId: number, limit: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${typeList(db)}; it chooses the new task's routine and what it hands back (${typeGuide(db)}). priority (optional) is one of highest, high, medium, low, lowest; left out, a task created by a lead gets the lead's priority as it is now, and any other task is medium. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${limit} tasks per task (the setting ${TASKS_PER_TASK_KEY}, closed and dropped ones counted). It does not reach the developer: report with ask as usual.`;
+export const createTaskDescription = (db: DatabaseSync, taskId: number, limit: number): string => `Create a new task for attn: the title names it in a few words, and the description says what its agent is to do. It is created in the developer's backlog and does not start until it is made ready: by the developer, or by you with ready_task when the developer asked for it. project and dir are optional: by default the new task is in this task's project and works in this task's directory; a relative dir is taken from this task's directory. Choose its model: ${MODEL_CHOICE} depends_on (optional) lists the numbers of existing tasks, this one (number ${taskId}) included, that must be Done before the new task starts: use it when the new task needs an earlier one merged. type (required) is one of ${typeList(db, true)}; it chooses the new task's routine and what it hands back (${typeGuide(db, true)}). priority (optional) is one of highest, high, medium, low, lowest; left out, a task created by a lead gets the lead's priority as it is now, and any other task is medium. To order several tasks, create them in order, naming in each call the numbers earlier replies gave you. At most ${limit} tasks per task (the setting ${TASKS_PER_TASK_KEY}, closed and dropped ones counted). It does not reach the developer: report with ask as usual.`;
 
 /** The reply to a task created by `create_task`; `label` is `<project>#<number>`, `dependsOn` the tasks it depends on. */
 export function taskCreatedReply(label: string, dependsOn: readonly TaskRef[] = []): string {
@@ -345,7 +350,7 @@ export function triageText(t: TriageDetail): string {
   return [head, t.description, ...sightings].join("\n\n");
 }
 
-export const editTaskDescription = (db: DatabaseSync): string => `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type, priority and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${typeList(db)} (a task always has one${customGuide(db) === "" ? "" : `; the developer's own types: ${customGuide(db)}`}), and can change only until the task first starts. priority is one of highest, high, medium, low, lowest. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
+export const editTaskDescription = (db: DatabaseSync): string => `Change a task of this task's project, this one included, by its number: give at least one of description, title, model, type, priority and depends_on; what you leave out is kept. Only an open task (not Done or Dropped). description replaces the old one whole; its agent reads it when the task first starts, so a task that has started keeps the one it started with. title is its short name (one line, at most ${MAX_TASK_TITLE} characters), null to remove it. model is the model its agent runs on (an alias or a full id), null for the default; a working agent keeps its model until its next run. type is one of ${typeList(db)} (a task always has one${customGuide(db) === "" ? "" : `; the developer's own types: ${customGuide(db)}`}), and can change only until the task first starts, and never to or from ${HUMAN_TYPES.join(", ")} (${HUMAN_TYPE_LINE}): that change is the developer's. priority is one of highest, high, medium, low, lowest. depends_on replaces the list of the tasks it depends on (their numbers; [] clears it); a task never started waits until each is Done, and a list that would close a circle is refused. A refused call changes nothing. It does not reach the developer: report with ask as usual.`;
 
 /** What the agent is told about the arguments of `edit_task`. */
 export const EDIT_TASK_ARGUMENTS = {
@@ -829,7 +834,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           dir: z.string().optional(),
           model: z.string().optional().describe(MODEL_ARGUMENT_DESCRIPTION),
           depends_on: z.array(z.number().int()).optional(),
-          type: z.string().describe(typeArgumentDescription(db)),
+          type: z.string().describe(typeArgumentDescription(db, true)),
           priority: z.string().optional().describe(PRIORITY_ARGUMENT_DESCRIPTION),
         })
         .strict(),
@@ -854,6 +859,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof TypeNeedsRepositoryError ||
           err instanceof TaskTitleError ||
           err instanceof HumanTypeForAgentError ||
+          err instanceof HumanTaskModelError ||
           err instanceof UnknownPriorityError;
         if (!refused) throw err;
         return { content: [{ type: "text", text: refusalText(err) }], isError: true };

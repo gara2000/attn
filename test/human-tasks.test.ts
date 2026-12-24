@@ -1,6 +1,7 @@
 // Human tasks (ADR 0018, slice A of human-tasks#362): the built-in type `human`, a task the
 // developer works themselves. Created, started, put back, closed and reopened from the CLI;
-// never started by the daemon; depended on both ways; refused to agents' tools.
+// never started by the daemon; depended on both ways. Slice H: agents create them with
+// create_task, and a lead is told of its human slice's close as of any slice.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, mkdtempSync } from "node:fs";
@@ -11,6 +12,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   addProject,
+  askDeveloper,
+  createTaskForAgent,
+  leadsToWake,
+  wakeLead,
   approvePullRequest,
   claimNextReadyTask,
   closeTask,
@@ -42,9 +47,10 @@ import {
   usageSummary,
   claudeUsage,
 } from "../src/core/index.js";
-import { AGENT_TYPES, HUMAN_TYPES, isHuman, SLICE_TYPES, TASK_TYPES, typeLabel } from "../src/core/task-types.js";
+import { AGENT_TYPES, HUMAN_TYPE_LINE, HUMAN_TYPES, isHuman, SLICE_TYPES, TASK_TYPES, typeLabel } from "../src/core/task-types.js";
 import { listTypes, typeRules } from "../src/core/custom-types.js";
-import { SETTING_OPTIONS } from "../src/core/settings.js";
+import { SETTING_OPTIONS, setSetting } from "../src/core/settings.js";
+import { leadWakeAnswer } from "../src/daemon/messages.js";
 import { startToolEndpoint, type ToolEndpoint } from "../src/daemon/endpoint.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { agentInstructions, previewInstructions } from "../src/daemon/instructions.js";
@@ -356,30 +362,84 @@ describe("the agents' tools", () => {
     await endpoint.close();
   });
 
-  it("are described byte for byte as before human tasks: no tool offers the type human", async () => {
+  // Slice H, criterion 2: the tools' descriptions as buildServer serves them.
+  it("describe human in create_task and edit_task with its line, and file_triage does not offer it", async () => {
     const { tools } = await client.listTools();
-    const before = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "agent-tools-before-human.json"), "utf8"));
-    expect(JSON.parse(JSON.stringify(tools))).toEqual(before);
-    expect(JSON.stringify(tools)).not.toContain("human");
+    const tool = (name: string) => tools.find((t) => t.name === name)!;
+    const typeArgument = (name: string) => (tool(name).inputSchema.properties as Record<string, { description?: string }>).type!.description!;
+    const guide = `human: ${HUMAN_TYPE_LINE}, created with no model`;
+    expect(tool("create_task").description).toContain("type (required) is one of builder, fixer, investigator, designer, lead, human;");
+    expect(tool("create_task").description).toContain(`designer: a decision in a doc; ${guide})`);
+    expect(typeArgument("create_task")).toBe(
+      `The new task's type, required: one of builder, fixer, investigator, designer, lead, human (builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc; ${guide}).`,
+    );
+    expect(tool("edit_task").description).toContain(
+      `and can change only until the task first starts, and never to or from human (${HUMAN_TYPE_LINE}): that change is the developer's.`,
+    );
+    expect(tool("file_triage").description).not.toContain("human");
+    expect(typeArgument("file_triage")).not.toContain("human");
+    expect(typeArgument("file_triage")).toBe(
+      "The new task's type, required: one of builder, fixer, investigator, designer, lead (builder: plan, build with tests, pull request, in a git repository; fixer: the same for a bug, found and fixed; investigator: findings in a doc; designer: a decision in a doc).",
+    );
   });
 
-  it("create_task and file_triage refuse the type human, creating nothing", async () => {
-    const created = await client.callTool({ name: "create_task", arguments: { type: "human", title: "T", description: "d" } });
-    expect(created.isError).toBe(true);
-    expect(text(created)).toBe('"human" is the developer\'s own type of task: an agent cannot create one.');
+  // Slice H, criterion 1.
+  it("create_task creates a Backlog human task recording its creator, with no model", async () => {
+    const created = await client.callTool({ name: "create_task", arguments: { type: "human", title: "Rotate the key", description: "Rotate the deploy key", priority: "high" } });
+    expect(created.isError).toBeFalsy();
+    expect(text(created)).toContain("demo#2");
+    expect(getTask(db, 2)).toMatchObject({ type: "human", state: "backlog", model: null, title: "Rotate the key", project: "demo", priority: "high" });
+    expect((db.prepare("SELECT created_by, triage FROM tasks WHERE id = 2").get() as { created_by: number; triage: number })).toEqual({ created_by: 1, triage: 0 });
+    expect(cli("task", "list", "--mine").out).toContain("demo#2");
+  });
+
+  it("create_task refuses a model for a human task, worded for an agent, creating nothing", async () => {
+    const refused = await client.callTool({ name: "create_task", arguments: { type: "human", title: "T", description: "d", model: "haiku" } });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toBe("A human task has no model: the developer works it, no agent runs it. Give it no model.");
+    expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
+  });
+
+  it("create_task counts a human task in agents.tasks-per-task", async () => {
+    setSetting(db, "agents.tasks-per-task", "2", { level: "user" });
+    expect((await client.callTool({ name: "create_task", arguments: { type: "human", title: "One", description: "d" } })).isError).toBeFalsy();
+    expect((await client.callTool({ name: "create_task", arguments: { type: "investigator", title: "Two", description: "d" } })).isError).toBeFalsy();
+    const third = await client.callTool({ name: "create_task", arguments: { type: "human", title: "Three", description: "d" } });
+    expect(third.isError).toBe(true);
+    expect(text(third)).toContain("agents.tasks-per-task");
+    const filed = await client.callTool({ name: "file_triage", arguments: { type: "fixer", title: "Four", description: "d", confirm: true } });
+    expect(filed.isError).toBe(true);
+    expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 3 });
+  });
+
+  // Slice H, criterion 5: an agent's human task is edited, readied and closed as any task.
+  it("edit_task, ready_task and close_task work on a human task an agent created", async () => {
+    await client.callTool({ name: "create_task", arguments: { type: "human", title: "Mine", description: "d" } });
+    expect((await client.callTool({ name: "edit_task", arguments: { task: 2, title: "Yours", priority: "low" } })).isError).toBeFalsy();
+    expect(getTask(db, 2)).toMatchObject({ title: "Yours", priority: "low", type: "human" });
+    expect(text(await client.callTool({ name: "edit_task", arguments: { task: 2, type: "builder" } }))).toBe(
+      'A change of type to or from "human" is the developer\'s to make: an agent cannot make it.',
+    );
+    expect((await client.callTool({ name: "ready_task", arguments: { task: 2 } })).isError).toBeFalsy();
+    expect(getTask(db, 2).state).toBe("ready");
+    expect((await client.callTool({ name: "close_task", arguments: { task: 2, drop: true } })).isError).toBeFalsy();
+    expect(getTask(db, 2).state).toBe("dropped");
+  });
+
+  it("file_triage still refuses the type human, filing nothing", async () => {
     const filed = await client.callTool({ name: "file_triage", arguments: { type: "human", title: "T", description: "d" } });
     expect(filed.isError).toBe(true);
     expect(text(filed)).toBe('"human" is the developer\'s own type of task: an agent cannot create one.');
     expect(db.prepare("SELECT count(*) AS n FROM tasks").get()).toEqual({ n: 1 });
   });
 
-  it("refusals that list the types do not offer human to an agent", async () => {
+  it("refusals that list the types offer human in create_task only", async () => {
     const unknown = await client.callTool({ name: "create_task", arguments: { type: "reviewer", title: "T", description: "d" } });
-    expect(text(unknown)).toBe('"reviewer" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
+    expect(text(unknown)).toBe('"reviewer" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.');
     const renamed = await client.callTool({ name: "file_triage", arguments: { type: "feature", title: "T", description: "d" } });
     expect(text(renamed)).toBe('"feature" is no longer a type of task: it was renamed "builder". The types are: builder, fixer, investigator, designer, lead.');
     const blank = await client.callTool({ name: "create_task", arguments: { type: " ", title: "T", description: "d" } });
-    expect(text(blank)).toBe("A task needs a type. The types are: builder, fixer, investigator, designer, lead.");
+    expect(text(blank)).toBe("A task needs a type. The types are: builder, fixer, investigator, designer, lead, human.");
     createTask(db, "x", join(home, "repo"), "investigator", undefined, "backlog", "demo");
     const edited = await client.callTool({ name: "edit_task", arguments: { task: 2, type: "nope" } });
     expect(text(edited)).toBe('"nope" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
@@ -427,10 +487,43 @@ describe("the agents' tools", () => {
     expect(text(from)).toBe('A change of type to or from "human" is the developer\'s to make: an agent cannot make it.');
     expect([getTask(db, 2).type, getTask(db, 3).type]).toEqual(["investigator", "human"]);
     const model = await client.callTool({ name: "edit_task", arguments: { task: 3, model: "haiku" } });
-    expect(text(model)).toBe("A human task has no model: you work it yourself, no agent runs it. Give it no model.");
+    expect(text(model)).toBe("A human task has no model: the developer works it, no agent runs it. Give it no model.");
     const titled = await client.callTool({ name: "edit_task", arguments: { task: 3, title: "Mine" } });
     expect(titled.isError).toBeFalsy();
     expect(getTask(db, 3).title).toBe("Mine");
+  });
+});
+
+// Slice H, criterion 4: a lead is told of its human slice's close as of any slice (U2 of the Brief).
+describe("a lead's human slice", () => {
+  function leadWithHumanSlice(): { lead: number; slice: number } {
+    const lead = createTask(db, "lead the keys", work, "lead").id;
+    expect(claimNextReadyTask(db)).toMatchObject({ id: lead });
+    const slice = createTaskForAgent(db, lead, { title: "Rotate the key", description: "the contract", type: "human" }).id;
+    return { lead, slice };
+  }
+
+  it("closed Done, wakes its lead when that unblocks a Backlog slice, telling it the close", () => {
+    const { lead, slice } = leadWithHumanSlice();
+    const next = createTaskForAgent(db, lead, { title: "After the key", description: "the next", type: "investigator", dependsOn: [slice] }).id;
+    askDeveloper(db, lead, "waiting for the slices", "waiting");
+    readyTask(db, slice);
+    startTask(db, slice);
+    expect(leadsToWake(db)).toEqual([]);
+    closeTask(db, slice, "done", { by: "you" });
+    expect(leadsToWake(db)).toEqual([lead]);
+    const woken = wakeLead(db, lead, leadWakeAnswer)!;
+    expect(woken.events.map((e) => [e.kind, e.slice.id, e.slice.state])).toEqual([["closed", slice, "done"]]);
+    expect(getTask(db, next).state).toBe("backlog");
+  });
+
+  it("closed Dropped, is told to its lead, which it wakes when it was its last open slice", () => {
+    const { lead, slice } = leadWithHumanSlice();
+    askDeveloper(db, lead, "waiting for the slices", "waiting");
+    closeTask(db, slice, "dropped", { by: "you" });
+    expect(leadsToWake(db)).toEqual([lead]);
+    const woken = wakeLead(db, lead, leadWakeAnswer)!;
+    expect(woken.events.map((e) => [e.kind, e.slice.id, e.slice.state])).toEqual([["dropped", slice, "dropped"]]);
   });
 });
 

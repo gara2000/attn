@@ -102,7 +102,13 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
   `task list --mine` keeps human tasks and `--agents` the others.
-  The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`); `test/fixtures/agent-tools-before-human.json` pins their descriptions until slice H of human-tasks#362.
+  Which human tasks an agent's task waits for (the board's Agents wait for you, under Needs you) is `waitedForBy` in `src/core/index.ts`, and nowhere else.
+  The page reads `developer` and `waitedForBy` from `GET /api/tasks`, and `developer` from `GET /api/types` and `GET /api/tasks/<id>`, never a type's name; the board's Mine / Agents / All is `byWho` in `web/src/BoardView.tsx`, kept as `?who=`.
+  `countOpenTasks` counts a Doing human task as `doing by you`, never in `doing`, so that "doing N of max" counts agents only.
+  The page reads the same field from the daemon, as `developer` on `GET /api/types` and `GET /api/tasks/<n>` (`TaskTypeSummary`, `TaskDetail` in `src/daemon/page.ts`), never the name: the New task form hides Model for it, and the task page (`web/src/TaskView.tsx`, `actionsFor` in `web/src/TaskActions.tsx`) shows Start, Put back to Ready and the closings and no agent's controls.
+  The page's start is `POST /api/tasks/<n>/start` (`startTask`); its put-back is the `ready` route.
+  An agent's `create_task` accepts it (in the Backlog, with no model), `file_triage` refuses it, and `edit_task` refuses a change of type to or from it (`agentTypeNames`, `HumanTypeForAgentError`).
+  The instruction texts that list the types a slice or a follow-up can have name it with `HUMAN_TYPE_LINE` of `src/core/task-types.ts` (`sliceTypeList` in `src/daemon/instructions/blocks/slice-types.ts`).
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.
   The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.
@@ -117,6 +123,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Every list of types (`GET /api/types`, `type list`, the help and refusals naming the types, `task list` and `task show`'s label) reads `listTypes`, `typeNames` or `typeLabelFor` in `src/core/custom-types.ts`, never `TASK_TYPES` alone.
   The agent tools' descriptions of `type` (`typeArgumentDescription`, `createTaskDescription`, `fileTriageDescription`, `editTaskDescription` in `src/daemon/endpoint.ts`) take the store and are built in `buildServer`, so a type added meanwhile is named for the agents started after it.
   The instruction text of built-in types lists only built-in slice types (`SLICE_TYPES`).
+- The times of "Your tasks" in `attn stats` (a human task's time not started, in Doing and in total) are made by `yourTasks` in `src/core/index.ts`, called by `flowStats`, and nowhere else; `flowStats` leaves human tasks out of its agents' figures (`HUMAN_TYPES_SQL`).
+  `statsText` and `yourTasksText` in `src/cli.ts` only show them.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
   Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.
@@ -265,6 +273,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The shell is a sidebar, and its classes are `logo-mark`, `side-link`, `side-link-icon`, `project-swatch`, `project-swatch-all`, `count-pill`, `count-pill-warn` and `rail-dot`.
   The Board's classes are `lane` (a lane of In flight or Closed), `task-card` (its cards) and `need-card` (a card of Needs you, with `need-attention` or `need-failed` for its edge).
   The Board's bar and menus use `filter` (the type select), `segmented` and `segment` (the priority toggles), `switch` (a checkbox drawn as a switch, Show closed), `popover` (a card's actions, opened from its ⋯) and `menu-btn` (the ⋯, at 60% until its card is hovered or it is focused), with `menu-row` for each action in the popover.
+  A human task's mark on the Board is `chip-human` (its type), `task-card-human` (a lane's card) and `need-waited` (a card of Agents wait for you), on the tokens `--color-human`, `--color-human-soft` and `--color-human-ink`.
   The Task page's classes are `state-pill` (its state's pill, round) and `reveal` (Copy, shown with its row's hover or keyboard focus), and its tokens `--color-lead-soft` and `--color-lead-ink` (a lead's marks).
   Its left column's sections are `ctx-group` (a folding `<details>`, with `ctx-chevron` in its summary, turning when open), and a pull request's approval is `approve-toggle` (with `is-approved` once approved: the green pill that opens a confirmation, never withdraws by itself).
   Its right column's panel of what waits is `ask-panel` (edged in Attention's colour, with `ask-failed`, `ask-held` or `ask-lead` for another edge).

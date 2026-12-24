@@ -267,9 +267,9 @@ describe("tool endpoint", () => {
     expect(tools[6]!.inputSchema.properties!.model).toMatchObject({ type: "string", description: MODEL_ARGUMENT_DESCRIPTION });
     // Both tools ask the agent to choose the new task's model rather than keep the default.
     // Both take a type, required: there is no task without one.
-    for (const t of [tools[5]!, tools[6]!]) {
-      expect(t.inputSchema.properties!.type).toMatchObject({ type: "string", description: typeArgumentDescription(db) });
-    }
+    // create_task's names the developer's own type too (slice H of human-tasks#362); file_triage's does not.
+    expect(tools[5]!.inputSchema.properties!.type).toMatchObject({ type: "string", description: typeArgumentDescription(db, true) });
+    expect(tools[6]!.inputSchema.properties!.type).toMatchObject({ type: "string", description: typeArgumentDescription(db) });
     for (const t of [tools[5]!, tools[6]!]) {
       expect(t.description).toContain(MODEL_CHOICE);
       expect(t.description).toMatch(/haiku.*sonnet.*opus/);
@@ -824,7 +824,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const unknown = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "nonsense" } });
       expect(unknown.isError).toBe(true);
-      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead.');
+      expect(text(unknown)).toBe('"nonsense" is not a type of task. The types are: builder, fixer, investigator, designer, lead, human.');
       const outside = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "builder" } });
       expect(outside.isError).toBe(true);
       expect(text(outside)).toMatch(/^A builder task works in a git worktree on its own branch, and .* is not in a git repository\./);
@@ -840,7 +840,7 @@ describe("tool endpoint", () => {
       const client = await setUp();
       const created = await client.callTool({ name: "create_task", arguments: { title: "A title", description: "x", type: "investigation" } });
       expect(created.isError).toBe(true);
-      expect(text(created)).toBe('"investigation" is no longer a type of task: it was renamed "investigator". The types are: builder, fixer, investigator, designer, lead.');
+      expect(text(created)).toBe('"investigation" is no longer a type of task: it was renamed "investigator". The types are: builder, fixer, investigator, designer, lead, human.');
       expect(listTasks(db, { all: true })).toHaveLength(1);
       await client.close();
     });
@@ -1978,11 +1978,13 @@ describe("custom types in the agent tools (ADR 0016)", () => {
     expect(fileTriageDescription(db, DEFAULT_TASKS_PER_TASK)).toBe(old.fileTriage);
     expect(editTaskDescription(db)).toBe(old.editTask);
     expect(typeArgumentDescription(db)).toBe(old.typeArgument);
+    // Since slice H of human-tasks#362, create_task names the type human; the pin's createTask and editTask changed with it.
+    expect(typeArgumentDescription(db, true)).toBe(old.createTaskTypeArgument);
     expect(editTaskTypeArgument(db)).toBe(old.editTaskType);
     const client = await connect(endpoint.issueToken(doingTask("x")));
     const tools = (await client.listTools()).tools;
     const arg = (tool: string) => (tools.find((t) => t.name === tool)!.inputSchema.properties!.type as { description: string }).description;
-    expect(arg("create_task")).toBe(old.typeArgument);
+    expect(arg("create_task")).toBe(old.createTaskTypeArgument);
     expect(arg("file_triage")).toBe(old.typeArgument);
     expect(arg("edit_task")).toBe(old.editTaskType);
     await client.close();
@@ -1998,7 +2000,7 @@ describe("custom types in the agent tools (ADR 0016)", () => {
     for (const tool of ["create_task", "file_triage"]) {
       const t = await description(client, tool);
       const type = (t.inputSchema.properties!.type as { description: string }).description;
-      expect(type).toContain("builder, fixer, investigator, designer, lead, releaser, reviewer");
+      expect(type).toContain(tool === "create_task" ? "builder, fixer, investigator, designer, lead, human, releaser, reviewer" : "builder, fixer, investigator, designer, lead, releaser, reviewer");
       expect(type).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");
       expect(type).toContain("releaser: Prepares a release (hands back a pull request)");
       expect(t.description).toContain("reviewer: Reviews a pull request (hands back a doc titled Review)");

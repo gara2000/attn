@@ -1061,8 +1061,12 @@ export class TaskTypeRequiredError extends Error {
 
 /** A model given for a human task (ADR 0018, m3): no agent runs it, so it has none. */
 export class HumanTaskModelError extends Error {
-  constructor(type: string) {
-    super(`A ${type} task has no model: you work it yourself, no agent runs it. Give it no model.`);
+  constructor(type: string, to: "developer" | "agent" = "developer") {
+    super(
+      to === "developer"
+        ? `A ${type} task has no model: you work it yourself, no agent runs it. Give it no model.`
+        : `A ${type} task has no model: the developer works it, no agent runs it. Give it no model.`,
+    );
     this.name = "HumanTaskModelError";
   }
 }
@@ -1075,7 +1079,7 @@ export class HumanTaskHasModelError extends Error {
   }
 }
 
-/** An agent's tool naming a human type (ADR 0018, decision 14): until agents may create them, and a change of type to or from one is always the developer's. */
+/** An agent's tool naming a human type (ADR 0018): file_triage never files one (m10), and a change of type to or from one is always the developer's (decision 14). */
 export class HumanTypeForAgentError extends Error {
   constructor(type: string, action: "create" | "change") {
     super(
@@ -1186,7 +1190,7 @@ function checkNewTask(
   base?: string,
   type?: string,
   title?: string,
-  forAgent = false,
+  agent?: "create" | "triage",
 ) {
   const trimmed = description.trim();
   if (trimmed === "") throw new EmptyDescriptionError();
@@ -1194,14 +1198,15 @@ function checkNewTask(
   const chosen = model === undefined ? null : model.trim();
   if (chosen === "") throw new EmptyModelError();
   const absolute = checkDirectory(dir, base);
-  // An agent's tool is neither offered nor given the developer's own type (until slice H of human-tasks#362).
-  if (forAgent && type !== undefined && isHuman(type.trim())) throw new HumanTypeForAgentError(type.trim(), "create");
-  const checked = checkType(db, type, absolute, forAgent ? agentTypeNames(db) : typeNames(db));
-  if (isHuman(checked) && chosen !== null) throw new HumanTaskModelError(checked);
+  // An agent may create a task for the developer (decision 8 of ADR 0018), but never file one
+  // as triage (m10 of human-tasks#362): file_triage is neither offered nor given the type.
+  if (agent === "triage" && type !== undefined && isHuman(type.trim())) throw new HumanTypeForAgentError(type.trim(), "create");
+  const checked = checkType(db, type, absolute, agent === "triage" ? agentTypeNames(db) : typeNames(db));
+  if (isHuman(checked) && chosen !== null) throw new HumanTaskModelError(checked, agent === undefined ? "developer" : "agent");
   return { title: named, description: trimmed, dir: absolute, model: chosen, type: checked };
 }
 
-/** The types an agent's tool offers and names in its refusals: every type but the developer's own (ADR 0018). */
+/** The types file_triage and edit_task offer and name in their refusals: every type but the developer's own (ADR 0018); create_task offers them all. */
 export function agentTypeNames(db: DatabaseSync): string[] {
   return typeNames(db).filter((n) => !isHuman(n));
 }
@@ -1308,7 +1313,7 @@ export function createTaskForAgent(
     const limit = taskCreationLimit(db, caller);
     if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
     const base = caller.dir ?? process.cwd();
-    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title, true);
+    const checked = checkNewTask(db, request.description, request.dir ?? base, request.model, base, request.type, request.title, "create");
     // A priority given wins; else a lead's slice has its lead's priority now, any other task is Medium.
     const priority =
       request.priority !== undefined ? checkPriority(request.priority) : isLead(caller.type) ? caller.priority : DEFAULT_PRIORITY;
@@ -1347,7 +1352,7 @@ export function fileTriageTask(
     const caller = getTask(db, callerId);
     const limit = taskCreationLimit(db, caller);
     if (countTasksCreatedBy(db, callerId) >= limit) throw new TaskLimitError(callerId, limit);
-    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title, true);
+    const checked = checkNewTask(db, description, caller.dir ?? process.cwd(), model, undefined, type, title, "triage");
     return insertTask(db, {
       ...checked,
       priority: priority === undefined ? DEFAULT_PRIORITY : checkPriority(priority),
@@ -1604,10 +1609,11 @@ export function listTaskDirs(db: DatabaseSync, project: string): string[] {
 }
 
 /** What `countOpenTasks` counts: a state, or one of the three conditions of a task in Attention that does not wait for the developer. */
-export type CountedState = TaskState | "approved" | "with lead" | "leading";
+export type CountedState = TaskState | "doing by you" | "approved" | "with lead" | "leading";
 
 /**
- * How many open tasks are in each open state, in the order backlog, ready, doing, attention, with lead, leading, approved, failed; states with none are left out.
+ * How many open tasks are in each open state, in the order backlog, ready, doing, doing by you, attention, with lead, leading, approved, failed; states with none are left out.
+ * `doing` counts only agents' tasks, so that "doing N of max" is about agents; `doing by you` counts the human tasks in Doing (ADR 0018), which no agent works.
  * `approved` is not a state: it counts the tasks in Attention that wait to merge, not for the developer (`waitsToMerge`), which `attention` leaves out.
  * Nor are `with lead` (the tasks whose ask is with their lead, `waitsForLead`) and `leading` (the leads that wait for their slices, `leadWaits`): `attention` leaves them out too.
  */
@@ -1615,11 +1621,12 @@ export function countOpenTasks(db: DatabaseSync): { state: CountedState; count: 
   const rows = db
     .prepare(
       `SELECT CASE WHEN ${WAITS_TO_MERGE} THEN 'approved' WHEN ${LEAD_WAITS("t")} THEN 'leading'
-                   WHEN ${WAITS_FOR_LEAD} THEN 'with lead' ELSE t.state END AS state, count(*) AS count
+                   WHEN ${WAITS_FOR_LEAD} THEN 'with lead'
+                   WHEN t.state = 'doing' AND t.type IN (${HUMAN_TYPES_SQL}) THEN 'doing by you' ELSE t.state END AS state, count(*) AS count
        FROM tasks t WHERE t.state NOT IN ('done','dropped') GROUP BY 1`,
     )
     .all() as { state: CountedState; count: number }[];
-  const order: CountedState[] = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"];
+  const order: CountedState[] = ["backlog", "ready", "doing", "doing by you", "attention", "with lead", "leading", "approved", "failed"];
   return order.flatMap((state) => {
     const row = rows.find((r) => r.state === state);
     return row ? [{ state, count: Number(row.count) }] : [];
@@ -1724,6 +1731,7 @@ function changeTask(
   current: TaskRow,
   changes: { model?: string | null; title?: string | null; description?: string; dependsOn?: readonly number[]; type?: string; dir?: string; priority?: Priority },
   offered: readonly string[] = typeNames(db),
+  to: "developer" | "agent" = "developer",
 ): { task: Task; previousModel: string | null; previousDescription: string } {
   const model = typeof changes.model === "string" ? changes.model.trim() : changes.model;
   if (model === "") throw new EmptyModelError();
@@ -1749,7 +1757,7 @@ function changeTask(
     type = checkType(db, current.type, dir, offered);
   }
   // A human task has no model (m3): none given for it, and none kept when a task becomes one.
-  if (isHuman(type) && typeof model === "string") throw new HumanTaskModelError(type);
+  if (isHuman(type) && typeof model === "string") throw new HumanTaskModelError(type, to);
   if (isHuman(type) && !isHuman(current.type) && current.model !== null && model !== null) {
     throw new HumanTaskHasModelError(current.id, type, current.model);
   }
@@ -1841,7 +1849,7 @@ export function editTaskForAgent(
     if (changes.type !== undefined && changes.type.trim() !== current.type && (isHuman(current.type) || isHuman(changes.type.trim()))) {
       throw new HumanTypeForAgentError(isHuman(current.type) ? current.type : changes.type.trim(), "change");
     }
-    return changeTask(db, current, changes, agentTypeNames(db));
+    return changeTask(db, current, changes, agentTypeNames(db), "agent");
   });
 }
 
@@ -1919,8 +1927,9 @@ const HELD = `(t.state = 'ready' AND t.started_at IS NULL AND t.session_id IS NU
                            WHERE x.task_id = t.id AND b.state <> 'done'))`;
 
 // The columns of a TaskRef, for the task `b`.
-const REF_COLUMNS =
-  "b.id, b.state, b.title, b.description, (SELECT p.name FROM projects p WHERE p.id = b.project_id) AS project";
+const refColumns = (b: string): string =>
+  `${b}.id, ${b}.state, ${b}.title, ${b}.description, (SELECT p.name FROM projects p WHERE p.id = ${b}.project_id) AS project`;
+const REF_COLUMNS = refColumns("b");
 
 interface RefRow {
   id: number;
@@ -2009,6 +2018,24 @@ export function listHeld(db: DatabaseSync): Map<number, TaskRef[]> {
 // empty when it is not (no such dependency, not Ready, or already started).
 export function heldBy(db: DatabaseSync, taskId: number): TaskRef[] {
   return heldRows(db, "AND t.id = ?", [taskId]).get(taskId) ?? [];
+}
+
+// Every human task an agent's task waits for (m6 of ADR 0018), with the tasks that wait for it: a human task in Ready
+// or Doing, and a task of another type that depends on it directly and is held (HELD), by number. The one place of the
+// rule that puts a human task under the board's Needs you; a task no agent's task waits for is not in the map.
+export function waitedForBy(db: DatabaseSync): Map<number, TaskRef[]> {
+  const rows = db
+    .prepare(
+      `SELECT x.depends_on AS waited, ${refColumns("t")}
+       FROM tasks h JOIN task_dependencies x ON x.depends_on = h.id JOIN tasks t ON t.id = x.task_id
+       WHERE h.type IN (${HUMAN_TYPES_SQL}) AND h.state IN ('ready', 'doing')
+         AND t.type NOT IN (${HUMAN_TYPES_SQL}) AND ${HELD}
+       ORDER BY x.depends_on, t.id`,
+    )
+    .all() as unknown as (RefRow & { waited: number })[];
+  const waited = new Map<number, TaskRef[]>();
+  for (const r of rows) waited.set(r.waited, [...(waited.get(r.waited) ?? []), toRef(r)]);
+  return waited;
 }
 
 function heldRows(db: DatabaseSync, only: string, args: number[]): Map<number, TaskRef[]> {
@@ -2428,8 +2455,10 @@ export const FAILED_LINE_START = "Failed: ";
 // The system line a close writes: who closed it is "you" (the developer), "merge" (the
 // daemon, for a merged pull request) or an agent's name, `<project>#<n>`, as the caller says.
 export type CloseActor = string;
+/** What every close line begins with, whoever closed. */
+export const CLOSED_LINE_START = "Closed as ";
 export const closedLine = (outcome: CloseOutcome, by: CloseActor): string =>
-  by === "merge" ? `Closed as ${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `Closed as ${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
+  by === "merge" ? `${CLOSED_LINE_START}${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `${CLOSED_LINE_START}${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
 /** The line attn writes in a task's conversation when the developer reopens it. */
 export const REOPENED_LINE = "Reopened by you";
@@ -2985,6 +3014,8 @@ function delivered(db: DatabaseSync, taskId: number, deliverable: TypeRules["han
 // Whether a doc titled `title` on a task is what a type that hands back `deliverable`
 // needs, as `delivered` recognises it.
 function isHandBackDoc(deliverable: TypeRules["handsBack"], title: string): boolean {
+  // A human type (ADR 0018) hands back nothing, so no doc of it is held on it.
+  if (deliverable === null) return false;
   if (typeof deliverable !== "string") return title === deliverable.doc;
   switch (deliverable) {
     case "pull-request":
@@ -5240,6 +5271,8 @@ export interface FlowStats {
   automatic: number;
   /** Asks a lead answered (answer_task): in no count either, their time left to the agent. */
   byLead: number;
+  /** "Your tasks": human tasks closed as Done in the period, left out of everything above. */
+  yours: { tasks: HumanTaskTimes[]; total: { totalMs: number; notStartedMs: number; doingMs: number } };
 }
 
 /** Spans of time, `[from, to]` in milliseconds. */
@@ -5301,7 +5334,9 @@ export function flowStats(
   const isAutomatic = options.isAutomatic ?? (() => false);
   const projectId = options.project === undefined ? null : projectNamed(db, options.project).id;
   const since = new Date((options.now ?? new Date()).getTime() - days * 86_400_000).toISOString();
-  const closed = "t.state_since >= ? AND (? IS NULL OR t.project_id = ?)";
+  const inPeriod = "t.state_since >= ? AND (? IS NULL OR t.project_id = ?)";
+  // The agents' figures leave human tasks out (ADR 0018, decision 13): they have a section of their own.
+  const closed = `${inPeriod} AND t.type NOT IN (${HUMAN_TYPES_SQL})`;
   const args = [since, projectId, projectId];
   const rows = db
     .prepare(
@@ -5464,6 +5499,7 @@ export function flowStats(
     };
   });
   const kinds: (AskKind | null)[] = ["plan", "handback", "question", null];
+  const yours = yourTasks(db, inPeriod, args);
   const allWaits = [...waitsOfTask.values()].flat();
   return {
     days,
@@ -5486,7 +5522,55 @@ export function flowStats(
     medianWaitMs: allWaits.length === 0 ? null : median(allWaits),
     automatic,
     byLead,
+    yours,
   };
+}
+
+/**
+ * The times of the human tasks closed as Done in the period (`inPeriod`, with its `args`), read from
+ * their own lines (`STARTED_LINE`, `PUT_BACK_LINE`, the close line) and timestamps. Not started runs
+ * from creation to the first start (all of it when never started, even closed from the Backlog),
+ * Doing is each start to the put back or the close, added up; a reopened task is read as `flowStats`
+ * reads one: by its last close, from its creation.
+ */
+function yourTasks(db: DatabaseSync, inPeriod: string, args: (string | number | null)[]): FlowStats["yours"] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.title, t.description, t.created_at, t.state_since, p.name AS project
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod} ORDER BY t.state_since ASC, t.id ASC`,
+    )
+    .all(...args) as unknown as { id: number; title: string | null; description: string; created_at: string; state_since: string; project: string }[];
+  const lines = db
+    .prepare(
+      `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE m.kind = 'system' AND t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod}
+         AND (m.body IN (?, ?, ?) OR m.body LIKE ? || '%') ORDER BY m.id ASC`,
+    )
+    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE, CLOSED_LINE_START) as unknown as { task_id: number; body: string; created_at: string }[];
+  const tasks = rows.map((r): HumanTaskTimes => {
+    const created = Date.parse(r.created_at);
+    const done = Date.parse(r.state_since);
+    const totalMs = Math.max(0, done - created);
+    let firstStart: number | null = null;
+    let since: number | null = null;
+    let doingMs = 0;
+    for (const line of lines.filter((l) => l.task_id === r.id)) {
+      const time = Math.min(Date.parse(line.created_at), done);
+      if (line.body === STARTED_LINE) {
+        firstStart ??= time;
+        since ??= time;
+      } else if (since !== null && line.body !== REOPENED_LINE) {
+        doingMs += Math.max(0, time - since);
+        since = null;
+      }
+    }
+    if (since !== null) doingMs += Math.max(0, done - since);
+    const notStartedMs = firstStart === null ? totalMs : Math.min(totalMs, Math.max(0, firstStart - created));
+    return { id: r.id, project: r.project, title: taskName(r), totalMs, notStartedMs, doingMs: Math.min(doingMs, totalMs) };
+  });
+  const sum = (f: (t: HumanTaskTimes) => number): number => tasks.reduce((a, t) => a + f(t), 0);
+  return { tasks, total: { totalMs: sum((t) => t.totalMs), notStartedMs: sum((t) => t.notStartedMs), doingMs: sum((t) => t.doingMs) } };
 }
 
 /** A named group of tasks. Exactly one project is the default; it is never archived. */
@@ -6560,6 +6644,19 @@ export interface PhaseRounds {
   rounds: number;
   sentBack: number;
   corrected: number;
+}
+
+/** One human task's time, in milliseconds; `notStartedMs + doingMs` is at most `totalMs` (the rest is time put back to Ready, Backlog after a reopen or Done). */
+export interface HumanTaskTimes {
+  id: number;
+  project: string;
+  title: string;
+  /** Creation to Done. */
+  totalMs: number;
+  /** Creation to the first start; the whole total when it was never started. */
+  notStartedMs: number;
+  /** The sum of its times in Doing: each from a start to the put back or the close. */
+  doingMs: number;
 }
 
 /** What `attn stats --lead` shows: every figure is made by `leadStats`, and nowhere else. */

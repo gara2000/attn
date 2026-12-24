@@ -447,12 +447,13 @@ describe("the types named after roles (task 136)", () => {
 
   it.each(Object.entries(RENAMED_TYPES))("refuses the old name %s everywhere a type is given, naming %s", (old, renamed) => {
     const message = `"${old}" is no longer a type of task: it was renamed "${renamed}". The types are: builder, fixer, investigator, designer, lead, human.`;
-    // An agent's tool is not offered the developer's own type (ADR 0018).
+    // file_triage is not offered the developer's own type (ADR 0018, m10); create_task is (slice H).
     const toAgent = `"${old}" is no longer a type of task: it was renamed "${renamed}". The types are: builder, fixer, investigator, designer, lead.`;
     expect(() => createTask(db, "x", repo, old, undefined, "backlog")).toThrow(RenamedTaskTypeError);
     expect(() => createTask(db, "x", repo, old, undefined, "backlog")).toThrow(message);
     const caller = createTask(db, "caller", repo, "builder", undefined, "backlog").id;
-    expect(() => createTaskForAgent(db, caller, { description: "x", type: old })).toThrow(toAgent);
+    expect(() => createTaskForAgent(db, caller, { description: "x", type: old })).toThrow(message);
+    expect(() => fileTriageTask(db, caller, "x", old)).toThrow(toAgent);
     expect(() => editTask(db, caller, { type: old })).toThrow(message);
     // Still an unknown type to every place that catches one.
     expect(() => editTask(db, caller, { type: old })).toThrow(UnknownTaskTypeError);

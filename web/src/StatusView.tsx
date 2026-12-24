@@ -17,11 +17,12 @@ const awakeText = (a: StatusResponse["awake"]) =>
         ? "Not kept awake (not available here)"
         : "Not kept awake (no agent is working)";
 
-/** Each counted state's icon and name, in `countOpenTasks`' order; "with lead", "leading" and "approved" are counts of their own. */
+/** Each counted state's icon and name, in `countOpenTasks`' order; "doing by you", "with lead", "leading" and "approved" are counts of their own. */
 const COUNTED: Record<StatusResponse["counts"][number]["state"], { icon: ColumnState; name: string }> = {
   backlog: { icon: "backlog", name: "Backlog" },
   ready: { icon: "ready", name: "Ready" },
   doing: { icon: "doing", name: "Doing" },
+  "doing by you": { icon: "doing", name: "Doing by you" },
   attention: { icon: "attention", name: "Attention" },
   "with lead": { icon: "withLead", name: "With lead" },
   leading: { icon: "withLead", name: "Leading" },
