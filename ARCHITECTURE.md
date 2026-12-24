@@ -233,6 +233,7 @@ The daemon owns:
     - `tasks` (create)
     - `tasks/<number>/ready`
     - `tasks/<number>/start` (a human task)
+    - `tasks/<number>/notes` (the developer's note on a human task, with `attachments`)
     - `tasks/<number>/close`
     - `tasks/<number>/retry`
     - `tasks/<number>/move`

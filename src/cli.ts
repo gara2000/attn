@@ -29,6 +29,9 @@ import {
   NewerStoreError,
   SchemaStepRefusedError,
   tellTask,
+  noteTask,
+  HumanTaskTellError,
+  NotHumanNoteError,
   type Decision,
   type Picks,
   PicksError,
@@ -295,6 +298,11 @@ const helpText = (types: string): string => `Usage:
                                   --pick answers with one option number per
                                   decision, in order, and --recommended with
                                   every recommended option
+  attn task note <task-id> "<text>"
+                                  Write a note on a task you work yourself (type
+                                  human), kept in its conversation; it changes
+                                  nothing else. A closed task refuses it, and an
+                                  agent's task too: tell its agent with task tell
   attn task pause <task-id>     Stop a working agent; its task waits in Attention
                                   until you tell it something, which resumes it
   attn task approve <task-id> [--pr <number>]
@@ -490,6 +498,7 @@ const helpText = (types: string): string => `Usage:
 `;
 
 const TELL_USAGE = `Usage: attn task tell <task-id> "<text>"\n       attn task tell <task-id> --file <path>\n       attn task tell <task-id> --now "<text>" | --file <path>\n       attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
+const NOTE_USAGE = `Usage: attn task note <task-id> "<text>"\n`;
 const SHOW_USAGE = `Usage: attn task show <task-id>\n`;
 const ASK_SHOW_USAGE = `Usage: attn ask show <ask>\n`;
 const CLOSE_USAGE = `Usage: attn task close <task-id> [--drop]\n`;
@@ -517,6 +526,7 @@ const TASK_USAGE = `Usage:
   attn task show <task-id>
   attn task tell <task-id> [--now] "<text>" | --file <path>
   attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
+  attn task note <task-id> "<text>"
   attn task pause <task-id>
   attn task approve <task-id> [--pr <number>]
   attn task unapprove <task-id> [--pr <number>]
@@ -536,7 +546,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `attn task`, `attn ask` and `attn phone`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "pause", "approve", "unapprove", "ready", "start", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "note", "pause", "approve", "unapprove", "ready", "start", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
   phone: { subcommands: ["pair", "status", "test", "remove"], usage: PHONE_USAGE },
 };
@@ -1925,6 +1935,9 @@ async function main(argv: string[]): Promise<number> {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
         lines.push("", `${isAutomaticAnswer(m.body) ? "Attn's automatic answer" : "Your answer"}${waiting}:`, m.body, ...attached(m));
+      } else if (m.kind === "developer" && human) {
+        // On a task you work yourself, what you wrote is a note (ADR 0018, decision 10).
+        lines.push("", rule(`Your note (${localMinute(m.createdAt)})`), m.body, ...attached(m));
       } else if (m.kind === "developer") {
         // Context you sent, stamped when Claude Code gave it to the agent: when its current
         // action ended if it was at work, else at the start of its next run.
@@ -2008,6 +2021,7 @@ async function main(argv: string[]): Promise<number> {
       const refused =
         err instanceof UnknownTaskError ||
         err instanceof TaskIsClosedError ||
+        err instanceof HumanTaskTellError ||
         err instanceof EmptyMessageError ||
         err instanceof PicksError;
       if (!refused) throw err;
@@ -2018,6 +2032,28 @@ async function main(argv: string[]): Promise<number> {
     }
   }
 
+
+  if (command === "task note") {
+    const [id, ...words] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || words.length === 0) {
+      process.stderr.write(NOTE_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const { task } = noteTask(db, Number(id), words.join(" "));
+      process.stdout.write(`Noted on ${label(task)}.\n`);
+      return 0;
+    } catch (err) {
+      const refused =
+        err instanceof UnknownTaskError || err instanceof NotHumanNoteError || err instanceof TaskIsClosedError || err instanceof EmptyMessageError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
 
   if (command === "task pause") {
     const [id, ...extra] = rest;

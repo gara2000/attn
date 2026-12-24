@@ -75,7 +75,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
   The commands:
-  - `task create|list|show|tell|pause|approve|unapprove|ready|start|move|edit|close|retry|reopen|watch`
+  - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -107,6 +107,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A `human` task is the developer's own (ADR 0018): its entry in `TASK_TYPES` says `developer: true`, and what asks "is this a human task" reads that field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES` in `src/core/task-types.ts`), never the name.
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
+  The developer's notes on it are `noteTask` there (`task note`, `POST /api/tasks/<n>/notes`): a `developer` entry never handed over, changing no state and withdrawing no approval (decision 19); `tellTaskWithin` refuses a human task (`HumanTaskTellError`), and `noteTask` any other (`NotHumanNoteError`).
   `task list --mine` keeps human tasks and `--agents` the others.
   Which human tasks an agent's task waits for (the board's Agents wait for you, under Needs you) is `waitedForBy` in `src/core/index.ts`, and nowhere else.
   The page reads `developer` and `waitedForBy` from `GET /api/tasks`, and `developer` from `GET /api/types` and `GET /api/tasks/<id>`, never a type's name; the board's Mine / Agents / All is `byWho` in `web/src/BoardView.tsx`, kept as `?who=`.

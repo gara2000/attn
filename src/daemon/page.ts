@@ -121,6 +121,9 @@ import {
   reopenPreview,
   TaskIsClosedError,
   tellTask,
+  noteTask,
+  HumanTaskTellError,
+  NotHumanNoteError,
   TaskNotInBacklogError,
   taskSituation,
   taskName,
@@ -821,6 +824,10 @@ export const MessageRequest = z.union([
 ]);
 export type MessageRequest = z.infer<typeof MessageRequest>;
 
+/** The body of `POST /api/tasks/<number>/notes`: the developer's note on a human task (ADR 0018), with its files in base64 as a message's. Answered with `TaskChanged`. */
+export const NoteRequest = z.strictObject({ text: z.string(), attachments: z.array(AttachmentUpload).optional() });
+export type NoteRequest = z.infer<typeof NoteRequest>;
+
 /**
  * What `POST /api/tasks/<number>/messages` answers: what the message turned out to
  * be (`answered`: the answer to the question `label`, the task back in Ready;
@@ -1159,6 +1166,8 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   }
   if (
     err instanceof TaskIsClosedError ||
+    err instanceof HumanTaskTellError ||
+    err instanceof NotHumanNoteError ||
     err instanceof ApprovalRefusedError ||
     err instanceof AskNotWaitingError ||
     err instanceof TaskDoingError ||
@@ -1673,6 +1682,24 @@ export function pageApp(
           ? { outcome: "answered", label: told.label, id, project, state, withdrawn: told.withdrawn }
           : { outcome: told.outcome, id, project, state, withdrawn: told.withdrawn }) satisfies MessageResponse,
       );
+    } catch (err) {
+      return refused(err);
+    }
+  });
+
+  // The developer's note on a human task, as `attn task note` writes it: kept in its conversation, changing nothing else.
+  app.post("/api/tasks/:number/notes", bodyLimit({ maxSize: MESSAGE_BODY_LIMIT, onError: (c) => c.json({ error: TOO_LARGE } satisfies ErrorResponse, 413) }), async (c) => {
+    const parsed = NoteRequest.safeParse(await body(c));
+    if (!parsed.success) return badBody();
+    const text = c.req.param("number");
+    const number = taskNumber(text);
+    if (number === undefined) return c.json({ error: `No such task: ${text}` } satisfies ErrorResponse, 404);
+    try {
+      const { attachments } = parsed.data;
+      const { task } = noteTask(db, number, parsed.data.text, {
+        ...(attachments !== undefined && { attachments: attachments.map(({ name, data }) => ({ name, content: Buffer.from(data, "base64") })) }),
+      });
+      return c.json({ id: task.id, project: task.project, state: task.state } satisfies TaskChanged);
     } catch (err) {
       return refused(err);
     }

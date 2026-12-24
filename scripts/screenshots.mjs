@@ -1410,6 +1410,9 @@ async function main(only) {
     const humanDoing = create("Write the launch story for the website.", "--type", "human", "--title", "Write the launch story");
     cli("task", "ready", String(humanDoing));
     cli("task", "start", String(humanDoing));
+    // Its notes (slice E): what the developer wrote on it, shown as their notes over the box.
+    cli("task", "note", String(humanDoing), "Draft sent to Sam for a first read.");
+    cli("task", "note", String(humanDoing), "Sam suggests opening with the board picture, not the CLI.");
     const humanHeld = create("Publish the package once the theme is in.", "--type", "human", "--title", "Publish to npm", "--depends-on", String(held2));
     cli("task", "ready", String(humanHeld));
     // The Backlog, in both projects.
