@@ -123,6 +123,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Every list of types (`GET /api/types`, `type list`, the help and refusals naming the types, `task list` and `task show`'s label) reads `listTypes`, `typeNames` or `typeLabelFor` in `src/core/custom-types.ts`, never `TASK_TYPES` alone.
   The agent tools' descriptions of `type` (`typeArgumentDescription`, `createTaskDescription`, `fileTriageDescription`, `editTaskDescription` in `src/daemon/endpoint.ts`) take the store and are built in `buildServer`, so a type added meanwhile is named for the agents started after it.
   The instruction text of built-in types lists only built-in slice types (`SLICE_TYPES`).
+- The times of "Your tasks" in `attn stats` (a human task's time not started, in Doing and in total) are made by `yourTasks` in `src/core/index.ts`, called by `flowStats`, and nowhere else; `flowStats` leaves human tasks out of its agents' figures (`HUMAN_TYPES_SQL`).
+  `statsText` and `yourTasksText` in `src/cli.ts` only show them.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
   Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.
