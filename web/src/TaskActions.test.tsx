@@ -360,6 +360,41 @@ describe("a card's menu", () => {
     expect(document.querySelector("[data-task='1'] [data-menu]")).toBeNull();
   });
 
+  describe("of a human task (ADR 0018)", () => {
+    const human = (id: number, state: TaskState, heldBy: TaskCard["heldBy"] = []): TaskCard => ({ ...card(id, state), type: "human", developer: true, heldBy });
+    const menuOf = async (id: number) => {
+      fireEvent.click(screen.getByRole("button", { name: `Menu of demo#${id}` }));
+      const menu = document.querySelector(`[data-task='${id}'] [data-menu]`) as HTMLElement;
+      await within(menu).findByRole("button", { name: "Move to project…" });
+      return menu;
+    };
+    const labels = (menu: HTMLElement) => within(menu).getAllByRole("button").map((b) => b.textContent);
+
+    it.each([
+      ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Change type…"]],
+      ["ready", ["Start", "Close as done", "Drop", "Move to project…"]],
+      ["doing", ["Put back to Ready", "Close as done", "Drop", "Move to project…"]],
+    ] as const)("offers in %s what its page offers, and never the model", async (state, expected) => {
+      renderBoard([human(1, state)]);
+      expect(labels(await menuOf(1))).toEqual(expected);
+    });
+
+    it("starts and puts back like the page's buttons", async () => {
+      renderBoard([human(1, "ready"), human(2, "doing")]);
+      fireEvent.click(within(await menuOf(1)).getByRole("button", { name: "Start" }));
+      await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ action: "start" }]));
+      fireEvent.click(within(await menuOf(2)).getByRole("button", { name: "Put back to Ready" }));
+      await waitFor(() => expect(posts.map((p) => p.body)).toEqual([{ action: "start" }, { action: "putback" }]));
+    });
+
+    it("does not start a held one, as on its page", async () => {
+      renderBoard([human(1, "ready", [{ id: 5, project: "demo", state: "doing", title: "Base" }])]);
+      const start = within(await menuOf(1)).getByRole("button", { name: "Start" });
+      expect(start).toBeDisabled();
+      expect(start).toHaveAttribute("title", "Waits for demo#5 to be Done");
+    });
+  });
+
   it("closes on Escape, on a click elsewhere, and after an action", async () => {
     renderBoard([card(1, "backlog")]);
     const toggle = screen.getByRole("button", { name: "Menu of demo#1" });
