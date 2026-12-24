@@ -317,7 +317,7 @@ Its screens:
 - `Page → Daemon` for notifications (`POST /api/notify/next`, keyed like every `/api` route): the one tab of a browser that holds the Web Lock `attn-notifications` and whose browser allows notifications holds this request open, saying which notifications it showed, and is answered with what to show next (`web/src/notifications.ts`); the daemon keeps the tabs and the last 20 notifications in memory only (`BrowserNotices` in `src/daemon/browser-notices.ts`), and `/api/events` is not used for it.
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
-- `Daemon → caffeinate` (held as a child while agents run, through `src/daemon/awake.ts`)
+- `Daemon → caffeinate` (held as a child through `src/daemon/awake.ts`, when the setting `keep-awake` says: while agents run, or for the daemon's whole life with `-s` on the adapter or `-i` always)
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply

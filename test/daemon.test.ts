@@ -426,7 +426,7 @@ describe("daemon", () => {
       version: "attn 9.9.9 (abc1234)",
       startedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
       port: daemon.daemon.port,
-      awake: { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" },
+      awake: { holding: false, agents: 0, mode: "off", unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" },
       maxAgents: 10, // the default: no limit was given
       pageUrl: daemon.daemon.pageUrl,
       variables: { ATTN_KEEP_AWAKE: "off", ATTN_NOTIFY: "off" }, // the suite's; no other option variable set
@@ -4571,11 +4571,11 @@ describe("daemon keeps the Mac awake", () => {
     addTask("x");
     const daemon = await start();
     await until(() => events().length > 0, "the mechanism to start");
-    expect(events()).toEqual([`start ${process.pid}`]);
-    expect(info().awake).toEqual({ holding: true, agents: 1 });
+    expect(events()).toEqual([`start -i -w ${process.pid}`]);
+    expect(info().awake).toEqual({ holding: true, agents: 1, mode: "agents" });
     await until(() => settled(1)(), "the task to end");
     await until(() => events().includes("end"), "the mechanism to end");
-    expect(info().awake).toEqual({ holding: false, agents: 0 });
+    expect(info().awake).toEqual({ holding: false, agents: 0, mode: "agents" });
     await daemon.stop();
   });
 
@@ -4595,7 +4595,7 @@ describe("daemon keeps the Mac awake", () => {
     const daemon = await start();
     await until(() => records().length > 0, "the agent to start");
     expect(events()).toEqual([]);
-    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" });
+    expect(info().awake).toEqual({ holding: false, agents: 0, mode: "off", unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" });
     await daemon.stop();
   });
 
@@ -4604,7 +4604,7 @@ describe("daemon keeps the Mac awake", () => {
     addTask("x");
     const daemon = await start();
     await until(() => events().length > 0, "the mechanism to start");
-    expect(info().awake).toEqual({ holding: true, agents: 1 });
+    expect(info().awake).toEqual({ holding: true, agents: 1, mode: "agents" });
     const set = (value: string) => {
       const db = openDatabase();
       setSetting(db, "keep-awake", value, { level: "user" });
@@ -4613,10 +4613,48 @@ describe("daemon keeps the Mac awake", () => {
     set("off");
     await until(() => events().includes("end"), "the mechanism to end");
     await until(() => info().awake.unavailable === "off", "the state to say off");
-    expect(info().awake).toEqual({ holding: false, agents: 0, unavailable: "off", offBy: "keep-awake is off" });
+    expect(info().awake).toEqual({ holding: false, agents: 0, mode: "off", unavailable: "off", offBy: "keep-awake is off" });
     set("on");
     await until(() => info().awake.holding === true, "the mechanism to start again");
     await until(() => events().filter((e) => e.startsWith("start")).length === 2, "its second start");
+    await daemon.stop();
+  });
+
+  it("holds for the daemon's whole life with adapter (-s) and always (-i), with no agent, and lets go with agents", async () => {
+    const set = (value: string) => {
+      const db = openDatabase();
+      setSetting(db, "keep-awake", value, { level: "user" });
+      db.close();
+    };
+    set("adapter");
+    const daemon = await start();
+    await until(() => events().length > 0, "the mechanism to start");
+    expect(events()).toEqual([`start -s -w ${process.pid}`]);
+    await until(() => info().awake?.holding === true, "the state to say holding");
+    expect(info().awake).toEqual({ holding: true, agents: 0, mode: "adapter" });
+    set("always");
+    await until(() => events().length === 3, "the mechanism to start again with -i");
+    expect(events()).toEqual([`start -s -w ${process.pid}`, "end", `start -i -w ${process.pid}`]);
+    await until(() => info().awake?.mode === "always", "the state to say always");
+    expect(info().awake).toEqual({ holding: true, agents: 0, mode: "always" });
+    set("agents");
+    await until(() => events().length === 4, "the mechanism to end");
+    expect(events().at(-1)).toBe("end");
+    await until(() => info().awake?.mode === "agents", "the state to say agents");
+    expect(info().awake).toEqual({ holding: false, agents: 0, mode: "agents" });
+    await daemon.stop();
+  });
+
+  it("reads an old stored on as agents", async () => {
+    const db = openDatabase();
+    db.prepare("INSERT INTO settings (level, key, value) VALUES ('user', 'keep-awake', 'true')").run();
+    db.close();
+    process.env.FAKE_AGENT_SLEEP_MS = "1500";
+    addTask("x");
+    const daemon = await start();
+    await until(() => events().length > 0, "the mechanism to start");
+    expect(events()).toEqual([`start -i -w ${process.pid}`]);
+    expect(info().awake).toEqual({ holding: true, agents: 1, mode: "agents" });
     await daemon.stop();
   });
 

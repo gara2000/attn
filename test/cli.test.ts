@@ -1775,6 +1775,18 @@ describe("cli", () => {
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
     });
 
+    it("says the chosen keep-awake in status: always on the power adapter, always (task 389)", async () => {
+      const fake = join(import.meta.dirname, "fixtures", "fake-keep-awake.mjs");
+      expect(sw({ ATTN_KEEP_AWAKE: "adapter", ATTN_KEEP_AWAKE_CMD: fake }, "start").code).toBe(0);
+      await until(() => sw({}, "status").out.includes("Keeping the Mac awake"), "the daemon to hold");
+      expect(sw({}, "status").out).toMatch(/\nKeeping the Mac awake, always on the power adapter\.\nNo open tasks\.\n$/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+      expect(sw({ ATTN_KEEP_AWAKE: "always", ATTN_KEEP_AWAKE_CMD: fake }, "start").code).toBe(0);
+      await until(() => sw({}, "status").out.includes("Keeping the Mac awake"), "the daemon to hold");
+      expect(sw({}, "status").out).toMatch(/\nKeeping the Mac awake, always\.\nNo open tasks\.\n$/);
+      expect(sw({}, "stop").out).toBe("Stopped.\n");
+    });
+
     it("says in config list which agents.max and keep-awake act: the option, the variable, or the store", () => {
       sw({}, "config", "set", "agents.max", "6");
       expect(sw({}, "config", "get", "agents.max").out).toBe("6 (user)\n");
@@ -3588,7 +3600,7 @@ describe("config", () => {
           "lead.conversation-limit  300000                            default\n" +
           "agents.tasks-per-task    20                                default\n" +
           "agents.max               10                                default\n" +
-          "keep-awake               on                                default\n" +
+          "keep-awake               agents                            default\n" +
           "usage.hold-at            90 / 100 / 100                    default\n" +
           "usage.hold-at-weekly     100 / 100 / 100                   default\n" +
           "notify.enabled           on                                default\n" +
@@ -3785,7 +3797,9 @@ describe("config", () => {
     expect(run("config", "get", "keep-awake")).toEqual(ok("off (user)\n"));
     expect(run("config", "set", "agents.max", "0")).toEqual(refused("agents.max must be a whole number from 1 to 1000, not \"0\".\n"));
     expect(run("config", "set", "agents.max", "two")).toEqual(refused("agents.max must be a whole number from 1 to 1000, not \"two\".\n"));
-    expect(run("config", "set", "keep-awake", "maybe")).toEqual(refused("keep-awake must be on or off, not \"maybe\".\n"));
+    expect(run("config", "set", "keep-awake", "maybe")).toEqual(refused("keep-awake takes one of: agents, adapter, always, off.\n"));
+    expect(run("config", "set", "keep-awake", "adapter")).toEqual(ok("Set keep-awake to adapter for you.\n"));
+    expect(run("config", "get", "keep-awake")).toEqual(ok("adapter (user)\n"));
     expect(run("config", "set", "agents.max", "2", "--project", "default")).toEqual(
       refused("agents.max cannot be set for a project: only for the user.\n"),
     );

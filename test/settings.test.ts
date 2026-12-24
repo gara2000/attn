@@ -114,7 +114,7 @@ describe("the list of options", () => {
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
     expect(settingOption("permissions").variable).toBeUndefined();
     expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
-    expect(settingOption("keep-awake")).toMatchObject({ kind: "onoff", default: true, variable: "ATTN_KEEP_AWAKE" });
+    expect(settingOption("keep-awake")).toMatchObject({ kind: "choice", choices: ["agents", "adapter", "always", "off"], default: "agents", variable: "ATTN_KEEP_AWAKE" });
   });
 
   it("has usage.hold-at (90 / 100 / 100) and usage.hold-at-weekly (100 / 100 / 100), three shares from 1 to 100, at the user level only, under Claude usage (task 278, task 345)", () => {
@@ -232,13 +232,36 @@ describe("the kinds of value", () => {
   });
 
   it("on or off is typed on or off, stored as a boolean, shown the same way", () => {
-    expect(settingValue(db, "keep-awake", USER)).toEqual({ value: true, origin: { kind: "default" } });
-    expect(setSetting(db, "keep-awake", "off", USER)).toBe(false);
-    expect(db.prepare("SELECT value FROM settings WHERE key = 'keep-awake'").get()).toEqual({ value: "false" });
-    expect(valueText(settingOption("keep-awake"), settingValue(db, "keep-awake", USER).value)).toBe("off");
+    expect(settingValue(db, "notify.enabled", USER)).toEqual({ value: true, origin: { kind: "default" } });
+    expect(setSetting(db, "notify.enabled", "off", USER)).toBe(false);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'notify.enabled'").get()).toEqual({ value: "false" });
+    expect(valueText(settingOption("notify.enabled"), settingValue(db, "notify.enabled", USER).value)).toBe("off");
     expect(valueText(settingOption("agents.max"), 4)).toBe("4");
-    expect(() => setSetting(db, "keep-awake", "maybe", USER)).toThrow('keep-awake must be on or off, not "maybe".');
-    expect(() => setSetting(db, "keep-awake", "true", USER)).toThrow(SettingValueError);
+    expect(() => setSetting(db, "notify.enabled", "maybe", USER)).toThrow('notify.enabled must be on or off, not "maybe".');
+    expect(() => setSetting(db, "notify.enabled", "true", USER)).toThrow(SettingValueError);
+  });
+
+  it("keep-awake chooses when the Mac is kept awake, reading the old on and off (task 389)", () => {
+    expect(settingValue(db, "keep-awake", USER)).toEqual({ value: "agents", origin: { kind: "default" } });
+    for (const mode of ["adapter", "always", "off", "agents"]) {
+      setSetting(db, "keep-awake", mode, USER);
+      expect(settingValue(db, "keep-awake", USER).value).toBe(mode);
+    }
+    expect(() => setSetting(db, "keep-awake", "maybe", USER)).toThrow("keep-awake takes one of: agents, adapter, always, off.");
+    // The old typed on is agents, and stored as such.
+    setSetting(db, "keep-awake", "on", USER);
+    expect(db.prepare("SELECT value FROM settings WHERE key = 'keep-awake'").get()).toEqual({ value: '"agents"' });
+    // The old stored booleans, rows left as they are.
+    db.prepare("UPDATE settings SET value = 'true' WHERE key = 'keep-awake'").run();
+    expect(settingValue(db, "keep-awake", USER)).toEqual({ value: "agents", origin: { kind: "user", key: "keep-awake" } });
+    db.prepare("UPDATE settings SET value = 'false' WHERE key = 'keep-awake'").run();
+    expect(settingValue(db, "keep-awake", USER)).toEqual({ value: "off", origin: { kind: "user", key: "keep-awake" } });
+    expect(valueText(settingOption("keep-awake"), settingValue(db, "keep-awake", USER).value)).toBe("off");
+    // The variable takes the four and the old on.
+    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "adapter" }).value).toBe("adapter");
+    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "on" }).value).toBe("agents");
+    // Only the aliases' own keys: nothing of Object's prototype.
+    expect(() => setSetting(db, "keep-awake", "constructor", USER)).toThrow(SettingValueError);
   });
 
   it("several of a list: typed comma-separated, stored in the list's order, an unknown one and an empty list refused", () => {
@@ -279,7 +302,7 @@ describe("the kinds of value", () => {
     });
     expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
     expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "off" })).toEqual({
-      value: false,
+      value: "off",
       origin: { kind: "variable", name: "ATTN_KEEP_AWAKE" },
     });
     expect(originText({ kind: "variable", name: "--max-agents" })).toBe("set by --max-agents for this daemon");
