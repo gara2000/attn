@@ -307,8 +307,8 @@ function who(m: Exclude<ConversationMessage, { kind: "system" }>): { name: React
   }
 }
 
-/** What the writer did, after the name: "asked 12-1 plan", "answered ask 12-1", "noted", "wrote". */
-function verb(m: Exclude<ConversationMessage, { kind: "system" }>): ReactNode {
+/** What the writer did, after the name: "asked 12-1 plan", "answered ask 12-1", "noted", "wrote"; on a human task, the developer's entry "noted" too. */
+function verb(m: Exclude<ConversationMessage, { kind: "system" }>, human: boolean): ReactNode {
   switch (m.kind) {
     case "question":
       return (
@@ -333,6 +333,8 @@ function verb(m: Exclude<ConversationMessage, { kind: "system" }>): ReactNode {
         );
       }
       if (m.answeredBy !== null) return m.answers !== null ? <>answer to ask {m.answers}</> : null;
+      // On a task the developer works themselves, what they wrote is their note (ADR 0018, decision 10).
+      if (human && m.answers === null) return "noted";
       return m.answers !== null ? <>answered ask <span className="tabular-nums">{m.answers}</span></> : "wrote";
   }
 }
@@ -348,6 +350,7 @@ function CommentCard({
   folded,
   onToggle,
   lead,
+  human,
 }: {
   message: ConversationMessage;
   now: number;
@@ -356,6 +359,8 @@ function CommentCard({
   onToggle: () => void;
   /** The task's lead, who wrote the recommendation of a question passed on. */
   lead: TaskDetail["lead"];
+  /** Whether the task is the developer's own (ADR 0018): what they wrote on it is a note, handed to no one. */
+  human: boolean;
 }) {
   if (m.kind === "system") {
     return (
@@ -393,14 +398,14 @@ function CommentCard({
           <Icon aria-hidden="true" className="size-3.5" />
         </span>
         <span className="font-semibold text-ink-strong">{name}</span>
-        <span className="text-ink-muted">{verb(m)}</span>
+        <span className="text-ink-muted">{verb(m, human)}</span>
         {m.kind === "developer" && m.urgent && (
           <span data-field="urgent" className="text-ink-muted">
             sent now
           </span>
         )}
         <span className="flex-1" />
-        {m.kind === "developer" && <span className="text-xs text-ink-muted"><HandedOver message={m} /></span>}
+        {m.kind === "developer" && !human && <span className="text-xs text-ink-muted"><HandedOver message={m} /></span>}
         <Ago iso={m.createdAt} now={now} className="text-xs text-ink-muted" />
         {folded !== null && (
           <button
@@ -624,8 +629,16 @@ function HoldPanel({ task }: { task: TaskDetail }) {
 /** The box of a task whose agent works or has not run, in a card under what waits (a question and a pause have theirs in their panel). */
 function WorkingBox({ task, draft }: { task: TaskDetail; draft: Draft }) {
   const { situation } = task;
-  // The developer's own task has no agent to tell (ADR 0018): no box here (its notes are slice E's).
-  if (task.developer || situation === "closed" || situation === "question" || situation === "paused") return null;
+  if (situation === "closed") return null;
+  // The developer's own task has no agent to tell (ADR 0018): its box writes their note, whatever its state.
+  if (task.developer) {
+    return (
+      <div data-box className="card p-3">
+        <MessageBox task={task} situation="notRunning" where="below" draft={draft} note />
+      </div>
+    );
+  }
+  if (situation === "question" || situation === "paused") return null;
   return (
     <div data-box className="card p-3">
       <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} />
@@ -665,7 +678,7 @@ function Conversation({ task, now, folding, newestFirst }: { task: TaskDetail; n
   if (shown.length === 0) {
     return (
       <p className="rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">
-        {waiting !== undefined ? "Nothing before the question above." : "No messages yet."}
+        {waiting !== undefined ? "Nothing before the question above." : task.developer ? "No notes yet." : "No messages yet."}
       </p>
     );
   }
@@ -681,6 +694,7 @@ function Conversation({ task, now, folding, newestFirst }: { task: TaskDetail; n
             folded={label === null ? null : folded(label)}
             onToggle={() => label !== null && toggle(label)}
             lead={task.lead}
+            human={task.developer}
           />
         );
       })}

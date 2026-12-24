@@ -71,3 +71,29 @@ test("a held human task says what it waits for and cannot be started; a Doing on
   await expect(page.getByRole("button", { name: "Reopen" })).toBeVisible();
   expect(daemon.sw("task", "list", "--all")).toMatch(new RegExp(`#${id}\\s+dropped`));
 });
+
+// Slice E: the developer's notes on a human task, written in its box and shown at once as theirs.
+test("a note written in a human task's box appears in its conversation as the developer's note, changing nothing else", async ({ page }) => {
+  const problems: string[] = [];
+  page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+  page.on("pageerror", (e) => problems.push(e.message));
+  const id = /#(\d+)/.exec(daemon.sw("task", "create", "--type", "human", "--title", "Call the bank", "Ask about the transfer"))![1]!;
+  daemon.sw("task", "start", id);
+  await page.goto(`${daemon.url}/tasks/${id}`);
+  await page.getByRole("button", { name: /^Conversation/ }).click();
+  await expect(page.getByRole("form", { name: new RegExp(`^Message to`) })).toHaveCount(0);
+  const box = page.getByRole("form", { name: `Note on default#${id}` });
+  await expect(box).toContainText("Kept on this task, for you");
+  await box.getByRole("textbox", { name: `Your note on default#${id}` }).fill("Called the bank: they call back Monday");
+  await box.getByRole("button", { name: /Add note/ }).click();
+  const card = page.locator("[data-message=developer]").filter({ hasText: "Called the bank: they call back Monday" });
+  await expect(card).toBeVisible();
+  await expect(card).toContainText("You");
+  await expect(card).toContainText("noted");
+  await expect(card.locator("[data-field=handed-over]")).toHaveCount(0);
+  await expect(box.getByRole("textbox", { name: `Your note on default#${id}` })).toHaveValue("");
+  const shown = daemon.sw("task", "show", id);
+  expect(shown).toContain("Your note (");
+  expect(shown).toContain(`Task default#${id} · doing`);
+  expect(problems).toEqual([]);
+});

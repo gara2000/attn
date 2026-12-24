@@ -16,6 +16,7 @@ import {
   UnknownDocError,
   PicksError,
   TaskIsClosedError,
+  HumanTaskTellError,
   tellTaskWithin,
   type OpenAsk,
 } from "./index.js";
@@ -123,7 +124,7 @@ const taskLabel = (ask: Pick<OpenAsk, "taskProject" | "taskId">): string => `${a
 const sentLine = (ask: OpenAsk, only: boolean): string => `Sent to ${taskLabel(ask)}${only ? " (the only ask open)." : ". Its agent resumes."}`;
 
 /** What the core refuses an answer for: said to the developer, nothing written. */
-const REFUSALS = [AskNotWaitingError, TaskIsClosedError, EmptyMessageError, PicksError];
+const REFUSALS = [AskNotWaitingError, TaskIsClosedError, HumanTaskTellError, EmptyMessageError, PicksError];
 
 /** Why an ask that no longer waits for the developer cannot be answered, as the bot says it. */
 function refusalLine(db: DatabaseSync, ask: OpenAsk): string {

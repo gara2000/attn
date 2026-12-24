@@ -344,6 +344,7 @@ It starts where `task.start` says, as any task you create, and records its direc
 
 ```bash
 attn task create --type human --title "Rotate the key" "Rotate the deploy key"  # Created task default#1 (ready, human) in /work/app
+attn task note 1 "Asked ops for the new key"                                 # Noted on default#1.
 attn task create --type investigator --depends-on 1 "Say hello"                # held until default#1 is Done
 attn task start 1      # Started default#1: it is Doing. …
 attn task ready 1      # back from Doing to Ready
@@ -357,8 +358,11 @@ It is refused on a task of another type (`default#2 is an investigator task: the
 Each move (start, back to Ready, close, reopen) writes a line in the task's conversation: `Started by you`, `Put back to Ready by you`, `Closed as Done by you`, `Reopened by you`.
 Dependencies work both ways: an agent's task that depends on yours is held until yours is Done, and yours, made Ready while it depends on an open task, is shown held in `task list` and `task show` and cannot be started.
 `task pause`, `task retry`, `task watch` and `task approve` refuse a human task: it has no agent.
-`task tell` still keeps a message on it, as on any task not running.
+`attn task note 1 "Called the bank"` writes your note on a human task in the Backlog, Ready or Doing (`Noted on default#1.`), and `task show` heads it `Your note (<time>)`.
+A note changes no state and withdraws no approval; a closed task refuses it, and so does an agent's task, naming `task tell`.
+`task tell` refuses a human task, naming `task note`: no agent reads messages on it.
 On the page, the New task form offers `human`: with it chosen there is no Model field, and Ready means you start it.
+A human task's page has a box for your note instead, with Attach files and Add note, until the task is closed; each note shows at once in its conversation as **You noted**.
 A human task's page shows no Model, Permissions or usage and no box for telling an agent, and its buttons are Start (Ready; disabled while it is held, the page saying what it waits for), Put back to Ready (Doing) and Close as done or Drop (from any open state), each the same move as the command.
 `task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
 An agent's `create_task` can create a human task for you, in the Backlog with no model, and a lead is told when you close its human slice, as for any slice.

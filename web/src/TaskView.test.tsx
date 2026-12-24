@@ -1217,7 +1217,6 @@ describe("a human task, the developer's own (ADR 0018)", () => {
     expect(buttons()).not.toContain("Make ready");
     const details = screen.getByRole("region", { name: "Details" });
     for (const row of ["Model", "Permissions", "Usage"]) expect(within(details).queryByText(row)).toBeNull();
-    expect(document.querySelector("[data-box]")).toBeNull();
     expect(screen.queryByRole("form", { name: /^Message to/ })).toBeNull();
     fireEvent.click(within(rail()).getByRole("button", { name: "Start" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/start", body: {} }]));
@@ -1228,7 +1227,7 @@ describe("a human task, the developer's own (ADR 0018)", () => {
     expect(buttons()).toEqual(expect.arrayContaining(["Put back to Ready", "Close as done", "Drop"]));
     expect(buttons()).not.toContain("Start");
     expect(screen.queryByRole("button", { name: /Pause|Send now/ })).toBeNull();
-    expect(document.querySelector("[data-box]")).toBeNull();
+    expect(screen.queryByRole("form", { name: /^Message to/ })).toBeNull();
     fireEvent.click(within(rail()).getByRole("button", { name: "Put back to Ready" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/ready", body: {} }]));
   });
@@ -1241,6 +1240,33 @@ describe("a human task, the developer's own (ADR 0018)", () => {
     expect(screen.getByRole("button", { name: "Start" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Start" }).getAttribute("title")).toBe("Waits for demo#3 to be Done");
     expect(document.querySelector("[data-field=held]")?.textContent).toContain("waits for");
+  });
+
+  it("has a box for the developer's note in Backlog, Ready and Doing, posting to the notes route, and none once closed (slice E)", async () => {
+    for (const [state, situation] of [["backlog", "notRunning"], ["ready", "notRunning"], ["doing", "working"]] as const) {
+      const posts = renderHuman(human({ state, situation }));
+      // With nothing said yet in Backlog or Ready the description shows first, as on an agent's page.
+      fireEvent.click(screen.getByRole("button", { name: /^Conversation/ }));
+      const box = screen.getByRole("form", { name: "Note on demo#12" });
+      expect(within(box).getByText("Kept on this task, for you")).toBeTruthy();
+      expect(within(box).queryByRole("button", { name: /Pause|Send now/ })).toBeNull();
+      expect(within(box).getByText("Attach files")).toBeTruthy();
+      fireEvent.change(within(box).getByRole("textbox", { name: "Your note on demo#12" }), { target: { value: "Called the bank" } });
+      fireEvent.click(within(box).getByRole("button", { name: /Add note/ }));
+      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/notes", body: { text: "Called the bank" } }]));
+      cleanup();
+    }
+    renderHuman(human({ state: "done", situation: "closed" }));
+    expect(screen.queryByRole("form", { name: /^Note on/ })).toBeNull();
+  });
+
+  it("words the developer's entries as their notes: You noted, with nothing about handing over", () => {
+    renderHuman(human({ conversation: [yours(1, "Called the bank", { handedOver: false })] }));
+    const card = document.querySelector("[data-message=developer]")!;
+    expect(card.textContent).toContain("You");
+    expect(card.textContent).toContain("noted");
+    expect(card.textContent).not.toContain("wrote");
+    expect(card.querySelector("[data-field=handed-over]")).toBeNull();
   });
 
   it("an agent's task keeps its Model, Permissions and message box, and no Start", () => {

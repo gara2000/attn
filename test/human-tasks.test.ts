@@ -43,6 +43,13 @@ import {
   TaskNotInBacklogError,
   TaskNotReadyError,
   closedLine,
+  EmptyMessageError,
+  HumanTaskTellError,
+  noteTask,
+  NotHumanNoteError,
+  TaskIsClosedError,
+  tellTask,
+  tellTaskWithin,
   flowStats,
   usageSummary,
   claudeUsage,
@@ -260,6 +267,94 @@ describe("moving a human task", () => {
     expect(cli("task", "watch", "1").err).toBe("default#1 is a human task: it has no agent to watch; you work it yourself.\n");
     expect(cli("task", "approve", "1").err).toBe("default#1 is a human task: it has no agent whose pull request to approve; you work it yourself.\n");
     expect(getTask(db, id).state).toBe("doing");
+  });
+});
+
+// Slice E: the developer's notes on a human task, stored as the existing `developer` entry (decision 19).
+describe("notes on a human task", () => {
+  const developerRows = (id: number) =>
+    db.prepare("SELECT kind, body, delivered_at, urgent, answers FROM messages WHERE task_id = ? AND kind = 'developer'").all(id) as {
+      kind: string;
+      body: string;
+      delivered_at: string | null;
+      urgent: number;
+      answers: number | null;
+    }[];
+  const version = () => (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+
+  it("are kept as a developer entry never handed over, in the Backlog, Ready and Doing, with no schema step", () => {
+    const before = version();
+    const backlog = human("a", "backlog");
+    const ready = human("b");
+    const doing = human("c");
+    startTask(db, doing);
+    for (const id of [backlog, ready, doing]) {
+      const state = getTask(db, id).state;
+      expect(noteTask(db, id, `  Called the bank about ${id}  `).task.state).toBe(state);
+      expect(getTask(db, id).state).toBe(state);
+      expect(developerRows(id)).toEqual([{ kind: "developer", body: `Called the bank about ${id}`, delivered_at: null, urgent: 0, answers: null }]);
+    }
+    // No new kind of entry, no new column: the store's version is what it was (decision 19).
+    expect(version()).toBe(before);
+  });
+
+  it("change no state and withdraw no approval", () => {
+    const id = human();
+    startTask(db, id);
+    db.prepare("INSERT INTO pull_requests (task_id, url, approved_head, approved_at) VALUES (?, 'https://github.com/o/r/pull/1', 'abc', '2026-12-24T10:00:00.000Z')").run(id);
+    const lines = systemLines(id);
+    noteTask(db, id, "Waiting for the review");
+    expect(getTask(db, id).state).toBe("doing");
+    expect(db.prepare("SELECT approved_head, approved_at FROM pull_requests WHERE task_id = ?").get(id)).toEqual({
+      approved_head: "abc",
+      approved_at: "2026-12-24T10:00:00.000Z",
+    });
+    expect(systemLines(id)).toEqual(lines);
+  });
+
+  it("are refused on an agent's task naming task tell, on a closed human task, and when empty", () => {
+    const a = agent();
+    expect(() => noteTask(db, a, "hi")).toThrow(NotHumanNoteError);
+    expect(() => noteTask(db, a, "hi")).toThrow(`default#${a} is an investigator task: notes are for a task you work yourself. Write to its agent with attn task tell ${a}.`);
+    const closed = human();
+    closeTask(db, closed, "done");
+    expect(() => noteTask(db, closed, "late")).toThrow(TaskIsClosedError);
+    const open = human();
+    expect(() => noteTask(db, open, "  ")).toThrow(EmptyMessageError);
+    expect(() => noteTask(db, open, "  ")).toThrow("The note is empty. Write what you want to keep on the task.");
+    for (const id of [a, closed, open]) expect(developerRows(id)).toEqual([]);
+  });
+
+  it("are what the developer writes on a human task: task tell, the page's message and the phone's answer refuse it, naming task note", () => {
+    const id = human();
+    expect(() => tellTask(db, id, "hi")).toThrow(HumanTaskTellError);
+    expect(() => tellTask(db, id, "hi")).toThrow(`default#${id} is a human task: no agent reads messages on it. Write a note with attn task note ${id}.`);
+    // The phone answers inside its own transaction, through tellTaskWithin.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      expect(() => tellTaskWithin(db, id, "hi", {})).toThrow(HumanTaskTellError);
+    } finally {
+      db.exec("ROLLBACK");
+    }
+    expect(developerRows(id)).toEqual([]);
+  });
+
+  it("from the CLI: task note, then task show heads it as a note; task note and task tell refuse the other's tasks", () => {
+    human();
+    const added = cli("task", "note", "1", "Called", "the", "bank");
+    expect(added).toMatchObject({ code: 0, out: "Noted on default#1.\n", err: "" });
+    const shown = cli("task", "show", "1").out;
+    expect(shown).toMatch(/── Your note \(\d{4}-\d\d-\d\d \d\d:\d\d\) ─+\nCalled the bank\n/);
+    expect(shown).not.toContain("not handed over");
+    expect(shown).not.toContain("Your message");
+    const told = cli("task", "tell", "1", "hi");
+    expect(told).toMatchObject({ code: 1, out: "", err: "default#1 is a human task: no agent reads messages on it. Write a note with attn task note 1.\n" });
+    const a = agent();
+    const noted = cli("task", "note", String(a), "hi");
+    expect(noted).toMatchObject({ code: 1, out: "", err: `default#${a} is an investigator task: notes are for a task you work yourself. Write to its agent with attn task tell ${a}.\n` });
+    closeTask(db, 1, "done");
+    expect(cli("task", "note", "1", "late")).toMatchObject({ code: 1, err: "default#1 is closed.\n" });
+    expect(cli("task", "note", "1").err).toBe('Usage: attn task note <task-id> "<text>"\n');
   });
 });
 
