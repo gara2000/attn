@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { TypeFormView, TypesView } from "./TypesView.js";
 import type { TaskTypeSummary, TypeDefinition } from "./api.js";
 
-const BUILT_IN: TaskTypeSummary = { name: "builder", icon: "👷", handsBack: "a pull request", summary: null, custom: false };
+const BUILT_IN: TaskTypeSummary = { name: "builder", icon: "👷", handsBack: "a pull request", summary: null, custom: false, developer: false };
 const WRITER: TypeDefinition = {
   name: "writer",
   icon: "✍️",

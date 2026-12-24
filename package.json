@@ -25,7 +25,8 @@
   },
   "files": [
     "dist",
-    "LICENSE"
+    "LICENSE",
+    "THIRD-PARTY-NOTICES"
   ],
   "bin": {
     "attn": "dist/bin.js"
@@ -35,7 +36,8 @@
     "check:claude": "tsc && node scripts/check-claude-channel.mjs",
     "build": "tsc && vite build -c web/vite.config.ts --logLevel warn && node scripts/write-build-info.mjs",
     "dev:web": "vite -c web/vite.config.ts",
-    "install-global": "npm run build && f=$(npm pack --silent) && { npm install -g ./$f; s=$?; rm -f $f; exit $s; }",
+    "prepack": "npm run build",
+    "install-global": "f=$(npm pack --silent) && { npm install -g ./$f; s=$?; rm -f $f; exit $s; }",
     "screenshots": "node scripts/screenshots.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test -c e2e",

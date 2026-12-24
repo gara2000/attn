@@ -92,6 +92,7 @@ import {
   listTaskDirs,
   listTasks,
   listHeld,
+  waitedForBy,
   listDependencies,
   listDependents,
   heldBy,
@@ -221,7 +222,10 @@ export interface StatusResponse {
   startedAt: string;
   /** How many agents it runs at the same time. */
   maxAgents: number;
-  /** Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out. */
+  /**
+   * Open tasks per state, states with none left out; `approved` counts the tasks in Attention that wait to merge, which `attention` leaves out.
+   * `doing` counts only agents' tasks; `doing by you` the human tasks in Doing (ADR 0018).
+   */
   counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
@@ -436,6 +440,13 @@ export interface TaskCard {
   modelFrom: string | null;
   /** The task's type (`GET /api/types`). */
   type: string;
+  /** Whether it is a human task, the developer's to work and no agent's (ADR 0018): read from its type's entry. */
+  developer: boolean;
+  /**
+   * The agents' tasks that wait for this human task (`waitedForBy` in the core, m6 of ADR 0018): held, depending on it
+   * directly; empty for any other task. A task with some is shown under Needs you.
+   */
+  waitedForBy: TaskRef[];
   /** Its priority, a level's name in lower case (`PRIORITIES` in the core). */
   priority: Priority;
   /** When the task entered its state, as an ISO timestamp (UTC). */
@@ -1442,6 +1453,7 @@ export function pageApp(
       const leads = leadsOfSlices(db);
       const counts = sliceCounts(db);
       const queued = nearestByTask(mergeQueuePlaces(db));
+      const waited = waitedForBy(db);
       return c.json(
         listTasks(db, { project, closed }).map((t) => ({
           id: t.id,
@@ -1450,8 +1462,11 @@ export function pageApp(
           title: taskName(t),
           folder: t.dir === null ? null : basename(t.dir),
           model: t.model,
-          ...modelShown(t),
+          // A human task has no agent: no model it runs on, no level it runs at (criterion 5 of slice D).
+          ...(isHuman(t.type) ? { modelUsed: null, modelFrom: null } : modelShown(t)),
           type: t.type,
+          developer: isHuman(t.type),
+          waitedForBy: waited.get(t.id) ?? [],
           priority: t.priority,
           stateSince: t.stateSince,
           triage: t.triage,

@@ -319,7 +319,7 @@ describe("a card's menu", () => {
     folder: null,
     model: null, modelUsed: null, modelFrom: null,
     priority: "medium", stateSince: new Date().toISOString(),
-    triage: false, type: "builder",
+    triage: false, type: "builder", developer: false, waitedForBy: [],
     filedBy: null, seen: 0,
     heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   });

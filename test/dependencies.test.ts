@@ -64,7 +64,7 @@ describe("the schema step", () => {
     db.close();
 
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     expect(db.prepare("SELECT * FROM tasks").all()).toEqual(before);
     expect(rows()).toEqual([]);
     expect(listDependencies(db, 1)).toEqual([]);

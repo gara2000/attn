@@ -1,4 +1,4 @@
-import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, GitMerge, Users, type LucideIcon } from "lucide-react";
+import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleSlash, CircleX, GitMerge, Hand, Users, type LucideIcon } from "lucide-react";
 import type { TaskState } from "./api.js";
 
 /**
@@ -19,8 +19,11 @@ const STATE: Record<TaskState, { name: string; pill: string }> = {
 
 export const stateName = (state: TaskState): string => STATE[state].name;
 
-/** What a board column shows besides a task's states: the tasks merging, and the ones whose agent waits for its lead. */
-export type ColumnState = TaskState | "merging" | "withLead";
+/**
+ * What a board column shows besides a task's states: the tasks merging, the ones whose agent waits for its lead, and the
+ * human tasks an agent's task waits for (`waited`, under Needs you).
+ */
+export type ColumnState = TaskState | "merging" | "withLead" | "waited";
 
 const ICON: Record<ColumnState, { icon: LucideIcon; tone: string }> = {
   backlog: { icon: CircleDashed, tone: "text-state-backlog" },
@@ -29,6 +32,7 @@ const ICON: Record<ColumnState, { icon: LucideIcon; tone: string }> = {
   withLead: { icon: Users, tone: "text-lead" },
   attention: { icon: CircleAlert, tone: "text-state-attention" },
   merging: { icon: GitMerge, tone: "text-merge" },
+  waited: { icon: Hand, tone: "text-human" },
   failed: { icon: CircleX, tone: "text-state-failed" },
   done: { icon: CircleCheck, tone: "text-state-done" },
   dropped: { icon: CircleSlash, tone: "text-state-dropped" },

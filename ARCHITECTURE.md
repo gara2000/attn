@@ -114,6 +114,7 @@ The CLI owns:
 - Argument parsing and output.
 - `task watch`, which follows a task's log file and prints its blocks.
 - `stats`, which prints where closed tasks' time went.
+  It shows the agents' tasks and, apart, "Your tasks" (human tasks' times, ADR 0018), both made by `flowStats`.
 - `usage`, which prints the limits of the Claude subscription as the agents last reported them.
   It also says the hold on a limit, as `status` does, and `usage --lift` lifts it.
 - `phone pair|status|test|remove` (`src/phone-command.ts`): the token asked on the input with echo off, checked with Telegram and kept as `telegram.token` in the home; the code printed and the wait for it, reading the pairing row each second.
@@ -146,6 +147,7 @@ The daemon owns:
   A second loop, the sender, never waits behind the poll: it registers the command list for the paired chat, marks the asks that stopped waiting for the developer and sends the asks chosen for the phone, one message a second at most, each recorded as Telegram answers it; `close` waits for a send in flight.
   `choose` in `src/daemon/notify.ts` names the phone as a destination of the `ask` event, before the filters of `notify.enabled` and `notify.events`.
   A token Telegram refused stops both loops, is checked again with `getMe` at the longest back-off (5 minutes) and lifted when accepted; the loop tells the daemon through `onPhoneState`, which notifies the event `phone` when the phone stops and when it works again (task 355).
+  A 409 that lasts 10 minutes (an episode ending only after 10 minutes without one), and asks to the paired chat refused for 10 minutes with none accepted, are recorded in `phone_pairing` (`conflict_since`, `sends_refused_since`, schema step 54, through `recordPhoneTrouble` and `clearPhoneTrouble`) and told through `onPhoneState` once each, as is their end (task 359).
   The token's file is named in the confined runs' hidden list beside `page.key`.
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.
@@ -282,7 +284,7 @@ Every screen but the one of a browser without the page's key sits beside a sideb
 
 Its screens:
 
-- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
+- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed, and Agents wait for you: the human tasks an agent's task waits for, `waitedForBy` in the core), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
   The lane `Merging` holds the tasks that wait to merge.
   The lane `With lead`, between Doing and Merging and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, two columns: its heading, actions and details at the left, staying in view; at the right a switch between its whole conversation and its whole description, a hold above both, and on the conversation's side a panel of what waits (the open ask, a pause, a failure, a lead waiting) and its message box, in that panel or above the conversation, whose hint says what sending will do from the situation the API gives)

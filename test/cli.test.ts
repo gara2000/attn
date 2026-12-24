@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 53; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 54; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -3122,7 +3122,8 @@ describe("usage", () => {
 });
 
 describe("stats", () => {
-  const NO_USAGE = "\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n";
+  const noYours = (period: string) => `\nYour tasks (tasks of the type human, done in the same period)\n\nNo task of yours closed as done in the last ${period}.\n`;
+  const NO_USAGE = `${noYours("7 days")}\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n`;
   // A time `minutes` from now, as SQL, in the form the store writes.
   const t = (minutes: number) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','${minutes} minutes')`;
   const closeAs = (id: number, state: string, created: number, started: number, closed: number) =>
@@ -3204,7 +3205,7 @@ ${NO_USAGE}`,
     expect(run("stats", "--days", "1", "--project", "demo")).toEqual({
       code: 0,
       err: "",
-      out: `No task closed as done in the last day, project demo.\n${NO_USAGE}`,
+      out: `No task closed as done in the last day, project demo.\n${noYours("day")}\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n`,
     });
   });
 
@@ -3212,7 +3213,7 @@ ${NO_USAGE}`,
     expect(run("stats")).toEqual({
       code: 0,
       err: "",
-      out: "No task closed as done in the last 7 days, all projects.\n\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n",
+      out: "No task closed as done in the last 7 days, all projects.\n\nYour tasks (tasks of the type human, done in the same period)\n\nNo task of yours closed as done in the last 7 days.\n\nUsage (estimated cost, at API prices)\n\nNo usage recorded yet.\n",
     });
   });
 

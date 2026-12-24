@@ -22,7 +22,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   folder: "work",
   model: null, modelUsed: null, modelFrom: null,
   priority: "medium", stateSince: ago(5),
-  triage: false, type: "builder",
+  triage: false, type: "builder", developer: false, waitedForBy: [],
   filedBy: null, seen: 0,
   heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   ...more,
@@ -98,7 +98,7 @@ describe("Board", () => {
   it("lays the board out by what needs the developer: Needs you, In flight and, with closed tasks, Closed", () => {
     renderBoard(tasks, true);
     const section = (name: string) => screen.getByRole("region", { name });
-    expect(within(section("Needs you")).getByRole("heading", { level: 2 }).textContent).toBe("Needs you3asks waiting and failed runs");
+    expect(within(section("Needs you")).getByRole("heading", { level: 2 }).textContent).toBe("Needs you3asks waiting, failed runs and your tasks agents wait for");
     const regions = (name: string) => [...section(name).querySelectorAll("section[data-state]")].map((r) => r.getAttribute("aria-label"));
     expect(regions("Needs you")).toEqual(["Attention", "Failed"]);
     expect(regions("In flight")).toEqual(["Backlog", "Ready", "Doing", "Merging"]);
@@ -328,7 +328,7 @@ describe("Board", () => {
   });
 });
 
-const TYPES = [{ name: "builder", icon: "👷", handsBack: "a pull request" }];
+const TYPES = [{ name: "builder", icon: "👷", handsBack: "a pull request", developer: false }];
 
 let holdAnswer: unknown = null;
 
@@ -861,5 +861,105 @@ describe("BoardView", () => {
     expect(await screen.findByText('Could not read the tasks: There is no project named nope.')).toBeTruthy();
     // The address's project stays the one picked, though it is not listed.
     await waitFor(() => expect(picked()).toEqual(["Nnope"]));
+  });
+});
+
+describe("human tasks on the board (ADR 0018, slice D)", () => {
+  const ref = (id: number, state: TaskCard["state"]) => ({ id, project: "default", state, title: `Task ${id}` });
+  const mixed: TaskCard[] = [
+    card(1, "ready", { type: "human", developer: true, waitedForBy: [ref(2, "ready")] }),
+    card(2, "ready", { type: "investigator", heldBy: [ref(1, "ready")] }),
+    card(3, "doing", { type: "human", developer: true, model: "haiku", modelUsed: "haiku", permissions: "full" }),
+    card(4, "doing", { type: "builder", modelUsed: "sonnet" }),
+    card(5, "ready", { type: "human", developer: true, heldBy: [ref(4, "doing")] }),
+    card(6, "done", { type: "human", developer: true }),
+    card(7, "done", { type: "builder" }),
+  ];
+
+  it("marks a human task's card in every lane and in Closed, and an agent's not", () => {
+    renderBoard(mixed, true);
+    const cardOf = (id: number) => document.querySelector<HTMLElement>(`[data-task="${id}"]`)!;
+    for (const id of [1, 3, 5, 6]) {
+      expect(cardOf(id).dataset.developer).toBe("true");
+      expect(cardOf(id).querySelector('[data-field="human"]')).not.toBeNull();
+    }
+    for (const id of [2, 4, 7]) {
+      expect(cardOf(id).dataset.developer).toBeUndefined();
+      expect(cardOf(id).querySelector('[data-field="human"]')).toBeNull();
+    }
+    expect(cardOf(3).classList.contains("task-card-human")).toBe(true);
+    expect(cardOf(4).classList.contains("task-card-human")).toBe(false);
+  });
+
+  it("shows nothing of an agent on a human Doing card: no model, no permissions", () => {
+    renderBoard(mixed, false);
+    const doing = document.querySelector<HTMLElement>('[data-task="3"]')!;
+    expect(doing.querySelector('[data-field="model"]')).toBeNull();
+    expect(doing.textContent).not.toContain("full permissions");
+    expect(document.querySelector('[data-task="4"] [data-field="model"]')?.textContent).toBe("sonnet");
+  });
+
+  it("says a held human task is held, as an agent's", () => {
+    renderBoard(mixed, false);
+    // The same line as an agent's held card: what it depends on.
+    expect(document.querySelector('[data-task="5"] [data-field="held"]')!.textContent).toBe("depends on default#4 Doing");
+  });
+
+  it("puts a human task an agent's task waits for under Needs you, out of its lane, counted, naming what waits", () => {
+    renderBoard(mixed, false);
+    expect(columns()).toMatchObject({ "Agents wait for you": [1], Ready: [2, 5], Doing: [3, 4] });
+    const needs = screen.getByRole("region", { name: "Needs you" });
+    expect(within(needs).getByRole("heading", { level: 2 }).textContent).toMatch(/^Needs you1/);
+    const waited = document.querySelector<HTMLElement>('[data-task="1"]')!;
+    expect(waited.classList.contains("need-waited")).toBe(true);
+    expect(waited.querySelector('[data-field="waited-for-by"]')!.textContent).toBe("waited for by default#2");
+    expect(waited.textContent).toContain("Ready for");
+  });
+
+  it("draws no Agents wait for you region when no agent's task waits", () => {
+    renderBoard([card(1, "ready", { type: "human", developer: true })], false);
+    expect(columns()).not.toHaveProperty("Agents wait for you");
+    expect(columns().Ready).toEqual([1]);
+  });
+
+  it("offers Mine / Agents / All, All at first; each keeps its tasks, in the address, beside the other filters", async () => {
+    const view = renderView("/", (url) => (url.pathname === "/api/projects" ? projects : api2(mixed, url)));
+    await screen.findByText("Task 4");
+    const group = screen.getByRole("group", { name: "Whose tasks" });
+    const buttons = within(group).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Mine", "Agents", "All"]);
+    expect(buttons.map((b) => b.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
+
+    fireEvent.click(within(group).getByRole("button", { name: "Mine" }));
+    await waitFor(() => expect(columns()).toMatchObject({ "Agents wait for you": [1], Ready: [5], Doing: [3] }));
+    expect(view.address()).toBe("/?who=mine");
+    expect(screen.getByText(/Board, 3 open tasks/)).toBeTruthy();
+
+    fireEvent.click(within(group).getByRole("button", { name: "Agents" }));
+    await waitFor(() => expect(columns()).toMatchObject({ Ready: [2], Doing: [4] }));
+    expect(columns()).not.toHaveProperty("Agents wait for you");
+    expect(view.address()).toBe("/?who=agents");
+
+    // With the priority and Show closed filters.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Show closed" }));
+    await waitFor(() => expect(columns().Done).toEqual([7]));
+    fireEvent.click(within(group).getByRole("button", { name: "Mine" }));
+    await waitFor(() => expect(columns().Done).toEqual([6]));
+    fireEvent.click(screen.getByRole("button", { name: "Medium" }));
+    await waitFor(() => expect(columns()).toMatchObject({ Ready: [], Doing: [], Done: [] }));
+    expect(decodeURIComponent(view.address())).toBe("/?who=mine&closed=1&priority=highest,high,low,lowest");
+
+    fireEvent.click(within(group).getByRole("button", { name: "All" }));
+    await waitFor(() => expect(decodeURIComponent(view.address())).toBe("/?closed=1&priority=highest,high,low,lowest"));
+  });
+
+  it("combines with the type filter: Agents and human leaves nothing, said in the empty state", async () => {
+    renderView("/?who=agents&type=human", (url) => (url.pathname === "/api/projects" ? projects : api2(mixed, url)));
+    expect(await screen.findByText("No open agents' human tasks.")).toBeTruthy();
+  });
+
+  it("names Mine in the empty state", async () => {
+    renderView("/?who=mine", (url) => (url.pathname === "/api/projects" ? projects : [card(2, "ready")]));
+    expect(await screen.findByText("No open tasks of yours.")).toBeTruthy();
   });
 });

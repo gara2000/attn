@@ -174,14 +174,33 @@ export function thresholdNotification(hold: { name: string; until: string }, sha
   };
 }
 
-// The notification of the paired phone stopping (Telegram refused the bot's token) or working again, the event \`phone\` (task 355).
-export function phoneNotification(state: "stopped" | "working"): { title: string; message: string } {
-  return state === "stopped"
-    ? {
+// The notifications of the paired phone, the event \`phone\`: Telegram refused the bot's token or accepts it again (task 355);
+// another program has read the bot's updates for a lasting while, or no longer does; Telegram has refused the asks sent to the
+// paired chat for a lasting while, or accepts one again (task 359).
+export function phoneNotification(state: "stopped" | "working" | "conflict" | "conflict-ended" | "sends-refused" | "sends-accepted"): { title: string; message: string } {
+  switch (state) {
+    case "stopped":
+      return {
         title: "attn — the phone no longer gets the asks",
         message: "Telegram refused the bot's token. attn checks it again every 5 minutes; if it was revoked, run attn phone remove, then attn phone pair.",
-      }
-    : { title: "attn — the phone works again", message: "Telegram accepts the bot's token again: the asks reach the phone." };
+      };
+    case "working":
+      return { title: "attn — the phone works again", message: "Telegram accepts the bot's token again: the asks reach the phone." };
+    case "conflict":
+      return {
+        title: "attn — the phone's answers may not reach attn",
+        message: "Another program reads this bot's updates (Telegram answers 409): another attn daemon or client using the bot's token. Stop it; attn phone status says since when.",
+      };
+    case "conflict-ended":
+      return { title: "attn — the phone works again", message: "No other program reads this bot's updates any more: the phone's answers reach attn." };
+    case "sends-refused":
+      return {
+        title: "attn — the phone no longer gets the asks",
+        message: "Telegram refuses the asks sent to the paired chat (it may have blocked the bot). Unblock the bot, or run attn phone pair again.",
+      };
+    case "sends-accepted":
+      return { title: "attn — the phone works again", message: "Telegram accepts the asks sent to the paired chat again." };
+  }
 }
 
 // The notification of a new hold of the levels 2 and 3 of a window's thresholds, told once (the event \`hold\`).

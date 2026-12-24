@@ -716,6 +716,21 @@ function statsText(stats: FlowStats): string {
   return text;
 }
 
+/** The section "Your tasks" of `attn stats`: the human tasks closed as Done in the period, from `flowStats`. */
+function yourTasksText(stats: FlowStats): string {
+  const head = "Your tasks (tasks of the type human, done in the same period)\n\n";
+  const { tasks, total } = stats.yours;
+  if (tasks.length === 0) return `${head}No task of yours closed as done in the last ${stats.days === 1 ? "day" : `${stats.days} days`}.\n`;
+  return (
+    head +
+    table([
+      ["Task", "Total", "Not started", "In Doing", ""],
+      ...tasks.map((t) => [label(t), duration(t.totalMs), duration(t.notStartedMs), duration(t.doingMs), oneLine(t.title)]),
+      ["Total", duration(total.totalMs), duration(total.notStartedMs), duration(total.doingMs), ""],
+    ])
+  );
+}
+
 /** The figures of some waits as the cells of a row: asks, median, 90th percentile, longest, total. */
 function waitCells(w: WaitFigures): string[] {
   return [String(w.asks), duration(w.medianMs), duration(w.p90Ms), duration(w.longestMs), duration(w.totalMs)];
@@ -2485,8 +2500,9 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     try {
       const days = daysOption === undefined ? undefined : Number(daysOption);
+      const flows = flowStats(db, { days, project, isAutomatic: isAutomaticAnswer });
       process.stdout.write(
-        `${statsText(flowStats(db, { days, project, isAutomatic: isAutomaticAnswer }))}\n${usageSection(usageSummary(db, { project }))}`,
+        `${statsText(flows)}\n${yourTasksText(flows)}\n${usageSection(usageSummary(db, { project }))}`,
       );
       return 0;
     } catch (err) {

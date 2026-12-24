@@ -59,6 +59,10 @@ export interface PhonePairing {
   /** The text kept while the developer says which ask it is for, and when (ADR 0017, decision 8). */
   keptText: string | null;
   keptTextAt: string | null;
+  /** Since when another program reads the bot's updates, once it has lasted (task 359). */
+  conflictSince: string | null;
+  /** Since when Telegram refuses the asks sent to the paired chat, once it has lasted (task 359). */
+  sendsRefusedSince: string | null;
 }
 
 /** The part of a Telegram update this slice reads. */
@@ -120,6 +124,8 @@ export function phonePairing(db: DatabaseSync): PhonePairing | undefined {
     tokenRefusedAt: row.token_refused_at as string | null,
     keptText: row.kept_text as string | null,
     keptTextAt: row.kept_text_at as string | null,
+    conflictSince: row.conflict_since as string | null,
+    sendsRefusedSince: row.sends_refused_since as string | null,
   };
 }
 
@@ -143,6 +149,23 @@ export function startPairing(db: DatabaseSync, now: Date = new Date()): { code: 
 /** Records that Telegram refused the token, once: the first time is kept. False when it was recorded already, or nothing is set up. */
 export function recordTokenRefused(db: DatabaseSync, now: Date = new Date()): boolean {
   return db.prepare("UPDATE phone_pairing SET token_refused_at = ? WHERE id = 1 AND token_refused_at IS NULL").run(now.toISOString()).changes > 0;
+}
+
+/** A lasting trouble of the phone (task 359): `conflict`, another program reads the bot's updates; `sends-refused`, Telegram refuses the asks sent to the paired chat. */
+export type PhoneTrouble = "conflict" | "sends-refused";
+
+const TROUBLE_COLUMN: Record<PhoneTrouble, string> = { conflict: "conflict_since", "sends-refused": "sends_refused_since" };
+
+/** Records a trouble that has lasted since `since`, once: false when it was recorded already, or nothing is set up. */
+export function recordPhoneTrouble(db: DatabaseSync, trouble: PhoneTrouble, since: Date): boolean {
+  const column = TROUBLE_COLUMN[trouble];
+  return db.prepare(`UPDATE phone_pairing SET ${column} = ? WHERE id = 1 AND ${column} IS NULL`).run(since.toISOString()).changes > 0;
+}
+
+/** Clears a trouble that ended: false when none was recorded. */
+export function clearPhoneTrouble(db: DatabaseSync, trouble: PhoneTrouble): boolean {
+  const column = TROUBLE_COLUMN[trouble];
+  return db.prepare(`UPDATE phone_pairing SET ${column} = NULL WHERE id = 1 AND ${column} IS NOT NULL`).run().changes > 0;
 }
 
 /**
@@ -274,7 +297,7 @@ function effectOf(db: DatabaseSync, row: PhonePairing, update: TelegramUpdate, n
   if (attempt === row.code) {
     const name = message.chat.first_name?.trim() || "an unnamed account";
     db.prepare(
-      "UPDATE phone_pairing SET chat_id = ?, chat_name = ?, paired_at = ?, code = NULL, code_expires_at = NULL, code_attempts = 0, kept_text = NULL, kept_text_at = NULL WHERE id = 1",
+      "UPDATE phone_pairing SET chat_id = ?, chat_name = ?, paired_at = ?, code = NULL, code_expires_at = NULL, code_attempts = 0, kept_text = NULL, kept_text_at = NULL, sends_refused_since = NULL WHERE id = 1",
     ).run(chatId, name, now.toISOString());
     const replies: Reply[] = [{ chatId, text: PAIRED_TEXT }];
     // The sender registers the command list for the new chat; the old chat loses its list and the buttons of the asks sent to it.
@@ -371,6 +394,12 @@ export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boole
   if (row.tokenRefusedAt !== null) {
     lines.push(`Telegram refused the token on ${dateTime(row.tokenRefusedAt)}: run attn phone remove, then attn phone pair with a new token.`);
     lines.push("The daemon checks it again every 5 minutes: if Telegram accepts it, the phone works again by itself.");
+  }
+  if (row.conflictSince !== null) {
+    lines.push(`Another program reads this bot's updates (Telegram answers 409) since ${dateTime(row.conflictSince)}: the phone's answers may not reach attn. Stop the other attn daemon or client of this bot.`);
+  }
+  if (row.sendsRefusedSince !== null && row.chatId !== null) {
+    lines.push(`Telegram refuses the asks sent to ${chatLabel(row)} since ${dateTime(row.sendsRefusedSince)} (the chat may have blocked the bot): run attn phone pair again.`);
   }
   if (!asksOn) lines.push("phone.asks is off.");
   return lines;
