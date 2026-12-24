@@ -147,6 +147,7 @@ The daemon owns:
   A second loop, the sender, never waits behind the poll: it registers the command list for the paired chat, marks the asks that stopped waiting for the developer and sends the asks chosen for the phone, one message a second at most, each recorded as Telegram answers it; `close` waits for a send in flight.
   `choose` in `src/daemon/notify.ts` names the phone as a destination of the `ask` event, before the filters of `notify.enabled` and `notify.events`.
   A token Telegram refused stops both loops, is checked again with `getMe` at the longest back-off (5 minutes) and lifted when accepted; the loop tells the daemon through `onPhoneState`, which notifies the event `phone` when the phone stops and when it works again (task 355).
+  A 409 that lasts 10 minutes (an episode ending only after 10 minutes without one), and asks to the paired chat refused for 10 minutes with none accepted, are recorded in `phone_pairing` (`conflict_since`, `sends_refused_since`, schema step 54, through `recordPhoneTrouble` and `clearPhoneTrouble`) and told through `onPhoneState` once each, as is their end (task 359).
   The token's file is named in the confined runs' hidden list beside `page.key`.
 - The polling loop.
 - The agent processes (first starts, resumes with an answer, and retries) and their pid files in `runs/`.

@@ -709,6 +709,12 @@ const MIGRATIONS: string[] = [
    DROP TABLE review_comments;
    ALTER TABLE review_comments_new RENAME TO review_comments;
    CREATE INDEX review_comments_thread ON review_comments(pull_request_id, thread, created_at)`,
+  // The phone's lasting troubles (task 359), written and read only by src/core/phone.ts: since
+  // when another program reads the bot's updates (409s for 10 minutes), and since when Telegram
+  // refuses the asks sent to the paired chat (10 minutes without one accepted). Each is set once
+  // per episode, which is when the developer is told, and cleared when it ends.
+  `ALTER TABLE phone_pairing ADD COLUMN conflict_since TEXT;
+   ALTER TABLE phone_pairing ADD COLUMN sends_refused_since TEXT`,
 ];
 
 /**

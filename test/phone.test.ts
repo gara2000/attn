@@ -18,6 +18,9 @@ import {
   phoneStatusLines,
   recordBot,
   recordTokenRefused,
+  recordPhoneTrouble,
+  dateTime,
+  clearPhoneTrouble,
   REMOVED_TEXT,
   startPairing,
   TEST_TEXT,
@@ -31,7 +34,7 @@ import {
 } from "../src/core/phone.js";
 import { NO_ASK_WAITS } from "../src/core/phone-asks.js";
 import { getMe, hideToken, readTelegramToken, sendMessage, startTelegram, TelegramError, telegramTokenPath, writeTelegramToken } from "../src/daemon/telegram.js";
-import { BEFORE_PHONE_PAIRING } from "./asks.js";
+import { BEFORE_PHONE_PAIRING, BEFORE_PHONE_TROUBLE } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 // @ts-expect-error: a plain JavaScript fixture
 import { startFakeTelegram } from "./fixtures/fake-telegram.mjs";
@@ -85,7 +88,7 @@ function pairedAt(chatId: number, at = T0): void {
 
 describe("the store", () => {
   it("adds the table phone_pairing as a schema step, with every column of the design", () => {
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     const columns = (db.prepare("PRAGMA table_info(phone_pairing)").all() as { name: string }[]).map((c) => c.name);
     expect(columns).toEqual([
       "id",
@@ -101,14 +104,25 @@ describe("the store", () => {
       "token_refused_at",
       "kept_text",
       "kept_text_at",
+      "conflict_since",
+      "sends_refused_since",
     ]);
+  });
+
+  it("upgrades a store of step 53 keeping its pairing, with no trouble recorded (task 359)", () => {
+    recordBot(db, BOT);
+    db.exec(BEFORE_PHONE_TROUBLE);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
+    expect(phonePairing(db)).toMatchObject({ botUsername: BOT, conflictSince: null, sendsRefusedSince: null });
   });
 
   it("upgrades a store of step 49, and holds one row at most", () => {
     db.exec(BEFORE_PHONE_PAIRING);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     expect(phonePairing(db)).toBeUndefined();
     recordBot(db, BOT);
     recordBot(db, "other_bot");
@@ -239,6 +253,25 @@ describe("pairing's rules", () => {
 });
 
 describe("phone status's lines", () => {
+  it("says a lasting trouble while it is recorded, each told once, and a new pairing clears the refused asks (task 359)", () => {
+    recordBot(db, BOT);
+    pairedAt(PHONE);
+    expect(recordPhoneTrouble(db, "conflict", T0)).toBe(true);
+    expect(recordPhoneTrouble(db, "conflict", later(5))).toBe(false); // once per episode: the first time is kept
+    expect(recordPhoneTrouble(db, "sends-refused", later(1))).toBe(true);
+    expect(phoneStatusLines(phonePairing(db), true, later(10)).slice(1)).toEqual([
+      "Another program reads this bot's updates (Telegram answers 409) since " + dateTime(T0.toISOString()) + ": the phone's answers may not reach attn. Stop the other attn daemon or client of this bot.",
+      "Telegram refuses the asks sent to the Telegram chat of Firas since " + dateTime(later(1).toISOString()) + " (the chat may have blocked the bot): run attn phone pair again.",
+    ]);
+    expect(clearPhoneTrouble(db, "conflict")).toBe(true);
+    expect(clearPhoneTrouble(db, "conflict")).toBe(false);
+    // Pairing a chat again starts its sends afresh.
+    const { code } = startPairing(db, later(20));
+    handleUpdate(db, text(PHONE, code), later(20));
+    expect(phonePairing(db)).toMatchObject({ conflictSince: null, sendsRefusedSince: null });
+    expect(phoneStatusLines(phonePairing(db), true, later(21))).toHaveLength(1);
+  });
+
   it("says each state with the design's lines", () => {
     expect(phoneStatusLines(undefined, false, T0)).toEqual([NOTHING_SET_UP]);
     recordBot(db, BOT);
@@ -434,6 +467,47 @@ describe("the daemon's loop", () => {
     expect(lines.filter((l) => l === TOKEN_ACCEPTED_LOG)).toHaveLength(1);
     expect(states).toEqual(["stopped", "working"]);
   }, 15_000);
+
+  it("tells two pollers taking turns on one bot as one lasting conflict, not reset by the polls that work between their 409s (task 359)", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    start();
+    // Another poller takes the bot now and then: a 409, then a few polls that work (lasting is 6 seconds here).
+    for (let i = 0; i < 9 && !states.includes("conflict"); i++) {
+      const said = lines.filter((l) => l.includes("(409)")).length;
+      fake!.refuseMethod("getUpdates", 409);
+      await until(() => lines.filter((l) => l.includes("(409)")).length > said, 3000);
+      fake!.allowMethod("getUpdates");
+      await sleep(1000);
+    }
+    expect(states).toEqual(["conflict"]);
+    expect(phonePairing(db)!.conflictSince).not.toBeNull();
+  }, 30_000);
+
+  it("keeps a conflict recorded before a restart, and tells its end once (task 359)", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    recordPhoneTrouble(db, "conflict", new Date(Date.now() - 3600_000));
+    start();
+    await until(() => states.includes("conflict-ended"), 12_000);
+    expect(states).toEqual(["conflict-ended"]);
+    expect(phonePairing(db)!.conflictSince).toBeNull();
+  }, 20_000);
+
+  it("tells a 409 that lasts (another program reads this bot's updates), not only in daemon.log (task 359)", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    db.prepare("UPDATE phone_pairing SET chat_id = ?, chat_name = 'Firas', paired_at = ? WHERE id = 1").run(PHONE, new Date().toISOString());
+    // Another daemon, or another client of the bot, polls the same token: every getUpdates is refused with 409.
+    fake!.refuseMethod("getUpdates", 409);
+    start();
+    // Lasting is 10 minutes, scaled with retryMs 50: 6 seconds.
+    await until(() => states.includes("conflict"), 12_000);
+    expect(states).toEqual(["conflict"]);
+    fake!.allowMethod("getUpdates");
+    await until(() => states.includes("conflict-ended"), 12_000);
+    expect(states).toEqual(["conflict", "conflict-ended"]);
+  }, 30_000);
 
   it("trusts no stored id after a quiet week, at every poll: an update with a lower id after an empty poll is handled", async () => {
     // The fake's ids start at 1000; the store last read 5000, eight days ago (F5: the next ids may be random).

@@ -147,7 +147,7 @@ describe("the store", () => {
     db.exec(BEFORE_PHONE_ASKS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 53 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
     expect(phoneAskRows(db)).toEqual([]);
   });
 
@@ -721,7 +721,7 @@ describe("the settings and the status", () => {
   it("shows phone.asks as an onoff option of Notifications, on by default, and says in the status when it is off", () => {
     recordBot(db, BOT);
     expect(phoneStatusLines(db.prepare("SELECT * FROM phone_pairing").get() ? undefined : undefined, true)).toEqual(["Nothing is set up: run attn phone pair."]);
-    const row = { chatId: null, chatName: null, pairedAt: null, botUsername: BOT, code: null, codeExpiresAt: null, codeAttempts: 0, lastUpdateId: null, lastUpdateAt: null, tokenRefusedAt: null };
+    const row = { chatId: null, chatName: null, pairedAt: null, botUsername: BOT, code: null, codeExpiresAt: null, codeAttempts: 0, lastUpdateId: null, lastUpdateAt: null, tokenRefusedAt: null, conflictSince: null, sendsRefusedSince: null };
     expect(phoneStatusLines(row, true)).toEqual([`Bot @${BOT}, no phone paired: run attn phone pair.`]);
     expect(phoneStatusLines(row, true, new Date(), false)).toEqual([`Bot @${BOT}, no phone paired: run attn phone pair.`, "phone.asks is off."]);
   });
@@ -946,6 +946,23 @@ describe("the sender's rules", () => {
     await until(() => fake.sent.length === 1, 8000);
     expect(bodies()[0]).toContain("Refused once");
   });
+
+  it("tells asks refused for a lasting while (the chat blocked the bot), not only in daemon.log (task 359)", async () => {
+    pair();
+    const states: string[] = [];
+    startLoop({ onPhoneState: (s) => states.push(s) });
+    await until(() => fake.commands.has(PHONE));
+    // The paired chat blocked the bot: Telegram answers 403 to every message.
+    fake.refuseMethod("sendMessage", 403);
+    choose(askDeveloper(db, working(), "Never reaches the phone"));
+    // Lasting is 10 minutes, scaled with retryMs 40: 4.8 seconds; the row is tried again every 2.4 seconds.
+    await until(() => states.includes("sends-refused"), 12_000);
+    expect(states).toEqual(["sends-refused"]);
+    fake.allowMethod("sendMessage");
+    await until(() => states.includes("sends-accepted"), 8000);
+    expect(states).toEqual(["sends-refused", "sends-accepted"]);
+    expect(fake.sent).toHaveLength(1);
+  }, 30_000);
 
   it("does not send an ask chosen before phone.asks was turned off", async () => {
     pair();
