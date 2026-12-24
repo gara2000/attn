@@ -435,6 +435,21 @@ describe("the daemon's loop", () => {
     expect(states).toEqual(["stopped", "working"]);
   }, 15_000);
 
+  it("tells a 409 that lasts (another program reads this bot's updates), not only in daemon.log (task 359)", async () => {
+    writeTelegramToken(home, TOKEN);
+    recordBot(db, BOT);
+    db.prepare("UPDATE phone_pairing SET chat_id = ?, chat_name = 'Firas', paired_at = ? WHERE id = 1").run(PHONE, new Date().toISOString());
+    // Another daemon, or another client of the bot, polls the same token: every getUpdates is refused with 409.
+    fake!.refuseMethod("getUpdates", 409);
+    start();
+    // Lasting is 10 minutes, scaled with retryMs 50: 6 seconds.
+    await until(() => states.includes("conflict"), 12_000);
+    expect(states).toEqual(["conflict"]);
+    fake!.allowMethod("getUpdates");
+    await until(() => states.includes("conflict-ended"), 12_000);
+    expect(states).toEqual(["conflict", "conflict-ended"]);
+  }, 30_000);
+
   it("trusts no stored id after a quiet week, at every poll: an update with a lower id after an empty poll is handled", async () => {
     // The fake's ids start at 1000; the store last read 5000, eight days ago (F5: the next ids may be random).
     writeTelegramToken(home, TOKEN);

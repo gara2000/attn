@@ -947,6 +947,23 @@ describe("the sender's rules", () => {
     expect(bodies()[0]).toContain("Refused once");
   });
 
+  it("tells asks refused for a lasting while (the chat blocked the bot), not only in daemon.log (task 359)", async () => {
+    pair();
+    const states: string[] = [];
+    startLoop({ onPhoneState: (s) => states.push(s) });
+    await until(() => fake.commands.has(PHONE));
+    // The paired chat blocked the bot: Telegram answers 403 to every message.
+    fake.refuseMethod("sendMessage", 403);
+    choose(askDeveloper(db, working(), "Never reaches the phone"));
+    // Lasting is 10 minutes, scaled with retryMs 40: 4.8 seconds; the row is tried again every 2.4 seconds.
+    await until(() => states.includes("sends-refused"), 12_000);
+    expect(states).toEqual(["sends-refused"]);
+    fake.allowMethod("sendMessage");
+    await until(() => states.includes("sends-accepted"), 8000);
+    expect(states).toEqual(["sends-refused", "sends-accepted"]);
+    expect(fake.sent).toHaveLength(1);
+  }, 30_000);
+
   it("does not send an ask chosen before phone.asks was turned off", async () => {
     pair();
     choose(askDeveloper(db, working(), "Chosen, then off"));
