@@ -27,6 +27,9 @@ test("a human task is created in the form and moved Ready, Doing, Ready, Doing, 
   await page.waitForURL(/\/tasks\/\d+|\/$/);
   await expect.poll(() => daemon.sw("task", "list", "--mine")).toContain("Rotate the key");
   const id = /#(\d+)/.exec(daemon.sw("task", "list", "--mine"))![1]!;
+  // Created in the state `task.start` says (Ready, its default), with no model.
+  expect(daemon.sw("config", "get", "task.start")).toContain("ready");
+  expect(daemon.sw("task", "list", "--mine")).toMatch(new RegExp(`#${id}\\s+ready`));
 
   await page.goto(`${daemon.url}/tasks/${id}`);
   const rail = page.getByRole("complementary", { name: "Task rail" });

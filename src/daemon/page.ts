@@ -920,9 +920,10 @@ export type CreateRequest = z.infer<typeof CreateRequest>;
 export const ReadyRequest = z.object({});
 export type ReadyRequest = z.infer<typeof ReadyRequest>;
 
-/** The body of `POST /api/tasks/<number>/pause`: nothing to say. */
+/** The body of `POST /api/tasks/<number>/start`: nothing to say. */
 export const StartRequest = z.object({});
 export type StartRequest = z.infer<typeof StartRequest>;
+/** The body of `POST /api/tasks/<number>/pause`: nothing to say. */
 export const PauseRequest = z.object({});
 export type PauseRequest = z.infer<typeof PauseRequest>;
 
