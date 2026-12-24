@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { APPROVED } from "../../src/core/approval.js";
 import { Check, CheckCheck, Circle, GitPullRequest, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
-import { approvePullRequest, closeTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
+import { approvePullRequest, closeTask, noteTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
 /** An open pull request of a hand-back that can be approved now: its head commit is known and not yet approved. */
 export type ApprovablePullRequest = { number: number; url: string; head: string };
@@ -222,6 +222,9 @@ export function Dismissal({ reason }: { reason: string | null }) {
  * Attach files picks pictures and PDFs, listed by name and removable until sent; they go
  * with what is typed (Send, Send now, or the choices' Send), never with Approve's fixed
  * answer. The daemon judges them, and a refusal is shown as said, the files kept.
+ *
+ * With `note`, on a task the developer works themselves (ADR 0018): the developer's note, kept on the task. It
+ * offers Add note and Attach files only, whatever the task's state, and says it is kept for them.
  */
 export function MessageBox({
   task,
@@ -234,6 +237,7 @@ export function MessageBox({
   approve = true,
   approvable = [],
   pinActions = false,
+  note = false,
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -263,6 +267,8 @@ export function MessageBox({
    * "Approve PR #n" and approves that pull request at its head, sending nothing to the task.
    */
   approvable?: readonly ApprovablePullRequest[];
+  /** The box writes the developer's note on a human task instead of a message to an agent. */
+  note?: boolean;
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
@@ -333,14 +339,14 @@ export function MessageBox({
   };
   const carriesFiles = (e: DragEvent) => [...e.dataTransfer.types].includes("Files");
   const name = `${task.project}#${task.id}`;
-  const working = situation === "working";
+  const working = !note && situation === "working";
   const closable = situation === "question" || situation === "paused";
 
   // What is typed carries the files picked; Approve's fixed answer carries none.
   const say = (said: string, now = false) => {
     const typed = said === text;
     const sent = typed ? files : [];
-    action.mutate({ run: () => tellTask(task.id, said, now, sent), sendsText: typed, sendsFiles: sent.length > 0 });
+    action.mutate({ run: () => (note ? noteTask(task.id, said, sent) : tellTask(task.id, said, now, sent)), sendsText: typed, sendsFiles: sent.length > 0 });
   };
   const choose = (said: (number | null)[] | "recommended") =>
     action.mutate({ run: () => pickAnswer(task.id, label!, said, text, files), sendsText: true, sendsFiles: files.length > 0 });
@@ -382,7 +388,7 @@ export function MessageBox({
   const pinned = pinActions ? "lg:sticky lg:bottom-0 lg:z-10 lg:-mb-3 lg:bg-lane lg:pt-1 lg:pb-3" : undefined;
   return (
     <form
-      aria-label={`Message to ${name}`}
+      aria-label={note ? `Note on ${name}` : `Message to ${name}`}
       data-situation={situation}
       className="flex flex-col gap-2"
       onDragOver={(e) => {
@@ -415,7 +421,7 @@ export function MessageBox({
       ))}
       <div className="flex items-baseline gap-2">
         <p id={hintId} data-field="hint" className="text-xs text-ink-muted">
-          {hint ?? hintFor(situation, where)}
+          {note ? "Kept on this task, for you" : (hint ?? hintFor(situation, where))}
         </p>
         {choosing && (
           <span data-field="chosen" className="ml-auto text-xs tabular-nums text-ink-muted">
@@ -460,10 +466,10 @@ export function MessageBox({
         </div>
       )}
       <textarea
-        aria-label={choosing ? `Your comment on ask ${label}` : `Your message to ${name}`}
+        aria-label={choosing ? `Your comment on ask ${label}` : note ? `Your note on ${name}` : `Your message to ${name}`}
         aria-describedby={hintId}
         className={`field ${choosing ? "min-h-12" : "min-h-20"} w-full`}
-        placeholder={choosing ? "Comment (optional)" : "Your message"}
+        placeholder={choosing ? "Comment (optional)" : note ? "Your note" : "Your message"}
         value={text}
         disabled={busy}
         onChange={(e) => setText(e.target.value)}
@@ -544,7 +550,7 @@ export function MessageBox({
             {/* A label over the file input, which it keeps focusable: a control to pick files, not one of the box's buttons. */}
             <label
               className={`${PLAIN} h-8 cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-focus ${busy ? "pointer-events-none opacity-55" : ""}`}
-              title="Attach pictures (PNG, JPEG, GIF, WebP) or PDFs to the message"
+              title={`Attach pictures (PNG, JPEG, GIF, WebP) or PDFs to the ${note ? "note" : "message"}`}
             >
               <Paperclip aria-hidden="true" className="size-4" />
               Attach files
@@ -613,8 +619,8 @@ export function MessageBox({
               </button>
             )}
             {primary === "send" && (
-              <button type="submit" className={`${BUTTON} btn-primary h-8`} disabled={busy || !sendable} title="Send (⌘↵ or Ctrl+Enter)">
-                Send
+              <button type="submit" className={`${BUTTON} btn-primary h-8`} disabled={busy || !sendable} title={`${note ? "Add note" : "Send"} (⌘↵ or Ctrl+Enter)`}>
+                {note ? "Add note" : "Send"}
                 <SendHorizontal aria-hidden="true" className="size-4" />
               </button>
             )}

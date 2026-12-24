@@ -3328,9 +3328,25 @@ export class AskNotWaitingError extends Error {
 }
 
 export class EmptyMessageError extends Error {
-  constructor() {
-    super("The message is empty. Write what the agent should know.");
+  constructor(what: "message" | "note" = "message") {
+    super(what === "note" ? "The note is empty. Write what you want to keep on the task." : "The message is empty. Write what the agent should know.");
     this.name = "EmptyMessageError";
+  }
+}
+
+/** A message to a human task (ADR 0018), which no agent reads: the developer writes notes on it instead (decision 15). */
+export class HumanTaskTellError extends Error {
+  constructor(task: { id: number; project: string; type: string }) {
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: no agent reads messages on it. Write a note with attn task note ${task.id}.`);
+    this.name = "HumanTaskTellError";
+  }
+}
+
+/** A note asked of an agent's task: notes are on human tasks only, and what the developer writes to an agent is a message (decision 10). */
+export class NotHumanNoteError extends Error {
+  constructor(task: { id: number; project: string; type: string }) {
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: notes are for a task you work yourself. Write to its agent with attn task tell ${task.id}.`);
+    this.name = "NotHumanNoteError";
   }
 }
 
@@ -3444,6 +3460,8 @@ export function tellTaskWithin(
   written: string[] = [],
 ): TellResult {
   const task = getTask(db, taskId);
+  // A human task has no agent to tell: what the developer writes on it is a note (`noteTask`).
+  if (isHuman(task.type)) throw new HumanTaskTellError(task);
   const { situation, ask } = situationWithAsk(db, task);
   if (situation === "closed") throw new TaskIsClosedError(task);
   const named = typeof message === "string" ? options.ask : message.ask;
@@ -3478,6 +3496,38 @@ export function tellTaskWithin(
   // Whatever the message is, the agent may push because of it: what was approved may not be what merges.
   const withdrawn = withdrawApprovals(db, taskId, undefined, ": you sent a message");
   return { ...result, withdrawn };
+}
+
+/**
+ * The developer's note on a human task (ADR 0018, decisions 10 and 19): stored as the existing
+ * `developer` entry, never handed over (`delivered_at` NULL), with its attachments. It changes no
+ * state and withdraws no approval: no agent reads it, so nothing may push because of it. Refused
+ * on a task of another type (`NotHumanNoteError`) and on a closed one (`TaskIsClosedError`).
+ */
+export function noteTask(
+  db: DatabaseSync,
+  taskId: number,
+  text: string,
+  options: { attachments?: readonly AttachmentInput[] } = {},
+): { task: Task; entry: number } {
+  const files = checkAttachments(options.attachments ?? []);
+  const written: string[] = [];
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const task = getTask(db, taskId);
+    if (!isHuman(task.type)) throw new NotHumanNoteError(task);
+    if (task.state === "done" || task.state === "dropped") throw new TaskIsClosedError(task);
+    const body = text.trim();
+    if (body === "") throw files.length > 0 ? new AttachmentError(ATTACHMENT_NEEDS_TEXT) : new EmptyMessageError("note");
+    const entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'developer', ?)").run(taskId, body).lastInsertRowid);
+    storeAttachments(db, entry, files, written);
+    db.exec("COMMIT");
+    return { task, entry };
+  } catch (err) {
+    db.exec("ROLLBACK");
+    removeWritten(written);
+    throw err;
+  }
 }
 
 // The rows are gone with the transaction: so are the files written for them.
