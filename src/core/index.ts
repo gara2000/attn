@@ -2979,6 +2979,7 @@ function delivered(db: DatabaseSync, taskId: number, deliverable: TypeRules["han
 // Whether a doc titled `title` on a task is what a type that hands back `deliverable`
 // needs, as `delivered` recognises it.
 function isHandBackDoc(deliverable: TypeRules["handsBack"], title: string): boolean {
+  if (deliverable === null) return false;
   if (typeof deliverable !== "string") return title === deliverable.doc;
   switch (deliverable) {
     case "pull-request":

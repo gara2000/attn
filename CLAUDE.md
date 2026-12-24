@@ -102,6 +102,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
   `task list --mine` keeps human tasks and `--agents` the others.
+  The page reads the same field from the daemon, as `developer` on `GET /api/types` and `GET /api/tasks/<n>` (`TaskTypeSummary`, `TaskDetail` in `src/daemon/page.ts`), never the name: the New task form hides Model for it, and the task page (`web/src/TaskView.tsx`, `actionsFor` in `web/src/TaskActions.tsx`) shows Start, Put back to Ready and the closings and no agent's controls.
+  The page's start is `POST /api/tasks/<n>/start` (`startTask`); its put-back is the `ready` route.
   The agents' tools neither offer nor accept it (`agentTypeNames`, `HumanTypeForAgentError`); `test/fixtures/agent-tools-before-human.json` pins their descriptions until slice H of human-tasks#362.
 - The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.

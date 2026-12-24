@@ -1404,6 +1404,14 @@ async function main(only) {
     cli("task", "ready", String(held));
     const held2 = create("Restyle the Task page.", "--type", "builder", "--title", "Task page in the new theme", "--depends-on", String(held));
     cli("task", "ready", String(held2));
+    // The developer's own tasks (human): one Ready, one Doing, one Ready and held by a task still open.
+    const humanReady = create("Rotate the deploy key before the release.", "--type", "human", "--title", "Rotate the deploy key");
+    cli("task", "ready", String(humanReady));
+    const humanDoing = create("Write the launch story for the website.", "--type", "human", "--title", "Write the launch story");
+    cli("task", "ready", String(humanDoing));
+    cli("task", "start", String(humanDoing));
+    const humanHeld = create("Publish the package once the theme is in.", "--type", "human", "--title", "Publish to npm", "--depends-on", String(held2));
+    cli("task", "ready", String(humanHeld));
     // The Backlog, in both projects.
     const backlog = create("Restyle the Docs screen.", "--type", "builder", "--title", "Docs in the new theme", "--priority", "lowest");
     create("Restyle the Settings screen.", "--type", "builder", "--title", "Settings in the new theme");
@@ -2320,6 +2328,9 @@ async function main(only) {
       }, "tall"],
       ["task-marks", `/tasks/${plan}`, taskMarks],
       ["task-failed", `/tasks/${failing}`, enrich(failing)],
+      ["task-human-ready", `/tasks/${humanReady}`, async () => {}],
+      ["task-human-doing", `/tasks/${humanDoing}`, async () => {}],
+      ["task-human-held", `/tasks/${humanHeld}`, async () => {}],
       // The priority's list opened by a click on its value.
       ["task-lead", `/tasks/${plan}`, leadTask, "tall"],
       // A hand-back's open pull request in the reply box: the row, and Approve PR #n as the primary (it sends nothing to the task).
@@ -2514,6 +2525,18 @@ async function main(only) {
         const dialog = page.locator("dialog[data-new-task]");
         await dialog.getByLabel("Title (optional)").fill("Show the board's load time");
         await dialog.locator("textarea").fill("Measure how long the board takes to draw with 200 tasks, and say where the time goes.");
+        await frames(page);
+        return async (after) => {
+          await after.keyboard.press("Escape");
+        };
+      }, "window"],
+      // The same with the developer's own type chosen: no Model field, and Ready says the developer starts it.
+      ["board-new-task-human", "/", async (page) => {
+        await page.getByRole("button", { name: "New task" }).click();
+        const dialog = page.locator("dialog[data-new-task]");
+        await dialog.getByLabel("Title (optional)").fill("Rotate the deploy key");
+        await dialog.locator("textarea").fill("Rotate the deploy key before the release.");
+        await dialog.getByLabel("Type").selectOption("human");
         await frames(page);
         return async (after) => {
           await after.keyboard.press("Escape");
@@ -2789,6 +2812,8 @@ async function main(only) {
         ["task-doing", `/tasks/${doing}`, async () => {}],
         ["task-failed", `/tasks/${failing}`, async () => enrich(failing)(page)],
         ["task-held", `/tasks/${held}`, async () => {}],
+        ["task-human-ready", `/tasks/${humanReady}`, async () => {}],
+        ["task-human-doing", `/tasks/${humanDoing}`, async () => {}],
         ["task-lead", `/tasks/${plan}`, async () => leadTask(page)],
         ["task-description", `/tasks/${plan}`, async () => page.getByRole("button", { name: /^Description/ }).click()],
         // The message box's footers: a plain question typed, decisions with one chosen, a plan, the close confirmation.

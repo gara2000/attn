@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
-import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reopenPreviewQuery, reopenTask, retryTask, typesQuery, type TaskReopened, type TaskState } from "./api.js";
+import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reopenPreviewQuery, reopenTask, retryTask, startTask, typesQuery, type TaskReopened, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
-export type Action = "ready" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
+export type Action = "start" | "ready" | "putback" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
 
 const LABEL: Record<Action, string> = {
+  start: "Start",
+  putback: "Put back to Ready",
   ready: "Make ready",
   done: "Close as done",
   drop: "Drop",
@@ -23,7 +25,28 @@ const LABEL: Record<Action, string> = {
  * the model can be changed while the task is open, the type while it is in the Backlog
  * (the core allows it until the task first starts, and refuses it after).
  */
-export function actionsFor(state: TaskState): Action[] {
+export function actionsFor(state: TaskState, developer = false): Action[] {
+  return developer ? developerActionsFor(state) : agentActionsFor(state);
+}
+
+/**
+ * The developer's own task (ADR 0018): started and put back by the developer, closed from any open state,
+ * with no model (it has no agent). Its type changes in the Backlog only, as an agent's does.
+ */
+function developerActionsFor(state: TaskState): Action[] {
+  switch (state) {
+    case "backlog":
+      return ["ready", "done", "drop", "move", "type"];
+    case "ready":
+      return ["start", "done", "drop", "move"];
+    case "doing":
+      return ["putback", "done", "drop", "move"];
+    default:
+      return ["move"];
+  }
+}
+
+function agentActionsFor(state: TaskState): Action[] {
   switch (state) {
     case "backlog":
       return ["ready", "done", "drop", "move", "model", "type"];
@@ -40,12 +63,15 @@ export function actionsFor(state: TaskState): Action[] {
   }
 }
 
-export type Request = { action: "ready" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
+export type Request = { action: "start" | "ready" | "putback" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
   | { action: "model"; model: string | null } | { action: "type"; type: string } | { action: "dir"; dir: string } | { action: "priority"; priority: string };
 
 function perform(id: number, request: Request) {
   switch (request.action) {
+    case "start":
+      return startTask(id);
     case "ready":
+    case "putback":
       return readyTask(id);
     case "done":
       return closeTask(id);
@@ -78,7 +104,7 @@ const FIELD = "field";
 /** A row of the card's popover: a quiet button the width of the popover; Drop, the first step of a closing, in `danger-ink`. */
 const ROW = `${BUTTON} btn-quiet menu-row`;
 
-type Task = { id: number; project: string; state: TaskState; model: string | null; type: string };
+type Task = { id: number; project: string; state: TaskState; model: string | null; type: string; developer?: boolean; heldBy?: readonly { id: number; project: string }[] };
 
 /** One request to the daemon about `task`; the board and the page read again once it succeeded. */
 export function useAction(task: { id: number }, onSuccess?: () => void) {
@@ -406,7 +432,7 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
  * Moving and changing the model, the type and the priority are done in the details. A refusal by the daemon is shown under the group it came from.
  */
 export function RailActions({ task }: { task: Task }) {
-  const offered = actionsFor(task.state);
+  const offered = actionsFor(task.state, task.developer === true);
   const next = useAction(task);
   const [confirming, setConfirming] = useState<"done" | "drop" | undefined>(undefined);
   const [reopening, setReopening] = useState(false);
@@ -420,7 +446,9 @@ export function RailActions({ task }: { task: Task }) {
   const [reopened, setReopened] = useState<TaskReopened | undefined>(undefined);
   const name = `${task.project}#${task.id}`;
   const busy = next.isPending;
-  const stepping = offered.includes("ready") || offered.includes("retry");
+  const stepping = offered.includes("ready") || offered.includes("retry") || offered.includes("start") || offered.includes("putback");
+  // A held human task cannot be started: the core refuses it, and the page says what it waits for.
+  const held = (task.heldBy ?? []).length > 0;
   const closing = (["done", "drop"] as const).filter((a) => offered.includes(a));
   const canReopen = reopenable(task.state);
   if (!stepping && closing.length === 0 && !canReopen && reopened === undefined) return null;
@@ -459,6 +487,23 @@ export function RailActions({ task }: { task: Task }) {
             {offered.includes("ready") && (
               <button type="button" data-next className={`${NEXT} col-span-2 h-8 w-full`} disabled={busy} onClick={() => next.mutate({ action: "ready" })}>
                 {LABEL.ready}
+              </button>
+            )}
+            {offered.includes("start") && (
+              <button
+                type="button"
+                data-next
+                className={`${NEXT} col-span-2 h-8 w-full`}
+                disabled={busy || held}
+                title={held ? `Waits for ${(task.heldBy ?? []).map((h) => `${h.project}#${h.id}`).join(", ")} to be Done` : undefined}
+                onClick={() => next.mutate({ action: "start" })}
+              >
+                {LABEL.start}
+              </button>
+            )}
+            {offered.includes("putback") && (
+              <button type="button" className={`${cell} col-span-2`} disabled={busy} onClick={() => next.mutate({ action: "putback" })}>
+                {LABEL.putback}
               </button>
             )}
             {offered.includes("retry") && (

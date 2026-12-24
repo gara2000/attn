@@ -100,6 +100,14 @@ import {
   ProjectArchivedError,
   removeDoc,
   readyTask,
+  startTask,
+  NotHumanTaskError,
+  TaskNotReadyError,
+  TaskHeldError,
+  HumanTaskNoAgentError,
+  DeveloperWorkingError,
+  HumanTaskModelError,
+  HumanTaskHasModelError,
   requestPause,
   retryTask,
   TaskAlreadyClosedError,
@@ -192,6 +200,7 @@ import {
   removeCustomType,
   UnknownCustomTypeError,
 } from "../core/custom-types.js";
+import { isHuman } from "../core/task-types.js";
 import { previewInstructions } from "./instructions.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
@@ -334,6 +343,8 @@ export interface TaskTypeSummary {
   summary?: string | null;
   /** Whether it is one of the developer's own (ADR 0016) and not built into attn. */
   custom?: boolean;
+  /** Whether the developer works its tasks themselves (ADR 0018): no agent, model or usage. Read from the type's entry, never its name. */
+  developer?: boolean;
 }
 
 /** One phase of a custom type, as the page's form reads and writes it. */
@@ -605,6 +616,8 @@ export interface TaskDetail {
   stateSince: string;
   /** The task's type. */
   type: string;
+  /** Whether the developer works it themselves (ADR 0018, `isHuman`): the page shows no agent's controls for it. */
+  developer: boolean;
   /** Its priority, a level's name in lower case. */
   priority: Priority;
   /** Filed by an agent with `file_triage`. */
@@ -908,6 +921,8 @@ export const ReadyRequest = z.object({});
 export type ReadyRequest = z.infer<typeof ReadyRequest>;
 
 /** The body of `POST /api/tasks/<number>/pause`: nothing to say. */
+export const StartRequest = z.object({});
+export type StartRequest = z.infer<typeof StartRequest>;
 export const PauseRequest = z.object({});
 export type PauseRequest = z.infer<typeof PauseRequest>;
 
@@ -1157,7 +1172,12 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof DependencyCircleError ||
     err instanceof TaskTypeFixedError ||
     err instanceof CustomTypeInUseError ||
-    err instanceof TaskDirFixedError
+    err instanceof TaskDirFixedError ||
+    err instanceof NotHumanTaskError ||
+    err instanceof TaskNotReadyError ||
+    err instanceof TaskHeldError ||
+    err instanceof HumanTaskNoAgentError ||
+    err instanceof DeveloperWorkingError
   ) {
     return 409;
   }
@@ -1187,7 +1207,9 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof EntryPresentError ||
     err instanceof EntryAbsentError ||
     err instanceof RepositoryNameError ||
-    err instanceof TaskNameError
+    err instanceof TaskNameError ||
+    err instanceof HumanTaskModelError ||
+    err instanceof HumanTaskHasModelError
   ) {
     return 400;
   }
@@ -1331,7 +1353,7 @@ export function pageApp(
 
   // The types a task can have, in the order they are offered.
   app.get("/api/types", (c) =>
-    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom })) satisfies TaskTypeSummary[]),
+    c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom, developer: isHuman(t.name) })) satisfies TaskTypeSummary[]),
   );
 
   // The developer's own types (ADR 0016), written by the page as `attn type …` does: the core's rules and refusals, nothing else.
@@ -1462,6 +1484,7 @@ export function pageApp(
         state: t.state,
         stateSince: t.stateSince,
         type: t.type,
+        developer: isHuman(t.type),
         priority: t.priority,
         triage: t.triage,
         filedBy: filedBy(db, t),
@@ -1750,6 +1773,8 @@ export function pageApp(
 
   // Release a Backlog task, as `attn task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
+  // Start a Ready human task, as `attn task start` does: the developer's own task goes to Doing.
+  taskAction("start", StartRequest, (id) => startTask(db, id));
   // Pause a working task, as `attn task pause` does: the daemon stops its agent on its next poll.
   taskAction("pause", PauseRequest, (id) => requestPause(db, id));
   // Close a task as Done, or Dropped with `drop`, as `attn task close [--drop]` does.
