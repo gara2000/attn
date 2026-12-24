@@ -2979,6 +2979,7 @@ function delivered(db: DatabaseSync, taskId: number, deliverable: TypeRules["han
 // Whether a doc titled `title` on a task is what a type that hands back `deliverable`
 // needs, as `delivered` recognises it.
 function isHandBackDoc(deliverable: TypeRules["handsBack"], title: string): boolean {
+  if (deliverable === null) return false;
   if (typeof deliverable !== "string") return title === deliverable.doc;
   switch (deliverable) {
     case "pull-request":
@@ -5234,6 +5235,8 @@ export interface FlowStats {
   automatic: number;
   /** Asks a lead answered (answer_task): in no count either, their time left to the agent. */
   byLead: number;
+  /** "Your tasks": human tasks closed as Done in the period, left out of everything above. */
+  yours: { tasks: HumanTaskTimes[]; total: { totalMs: number; notStartedMs: number; doingMs: number } };
 }
 
 /** Spans of time, `[from, to]` in milliseconds. */
@@ -5295,7 +5298,9 @@ export function flowStats(
   const isAutomatic = options.isAutomatic ?? (() => false);
   const projectId = options.project === undefined ? null : projectNamed(db, options.project).id;
   const since = new Date((options.now ?? new Date()).getTime() - days * 86_400_000).toISOString();
-  const closed = "t.state_since >= ? AND (? IS NULL OR t.project_id = ?)";
+  const inPeriod = "t.state_since >= ? AND (? IS NULL OR t.project_id = ?)";
+  // The agents' figures leave human tasks out (ADR 0018, decision 13): they have a section of their own.
+  const closed = `${inPeriod} AND t.type NOT IN (${HUMAN_TYPES_SQL})`;
   const args = [since, projectId, projectId];
   const rows = db
     .prepare(
@@ -5458,6 +5463,7 @@ export function flowStats(
     };
   });
   const kinds: (AskKind | null)[] = ["plan", "handback", "question", null];
+  const yours = yourTasks(db, inPeriod, args);
   const allWaits = [...waitsOfTask.values()].flat();
   return {
     days,
@@ -5480,7 +5486,55 @@ export function flowStats(
     medianWaitMs: allWaits.length === 0 ? null : median(allWaits),
     automatic,
     byLead,
+    yours,
   };
+}
+
+/**
+ * The times of the human tasks closed as Done in the period (`inPeriod`, with its `args`), read from
+ * their own lines (`STARTED_LINE`, `PUT_BACK_LINE`, the close line) and timestamps. Not started runs
+ * from creation to the first start (all of it when never started, even closed from the Backlog),
+ * Doing is each start to the put back or the close, added up; a reopened task is read as `flowStats`
+ * reads one: by its last close, from its creation.
+ */
+function yourTasks(db: DatabaseSync, inPeriod: string, args: (string | number | null)[]): FlowStats["yours"] {
+  const rows = db
+    .prepare(
+      `SELECT t.id, t.title, t.description, t.created_at, t.state_since, p.name AS project
+       FROM tasks t JOIN projects p ON p.id = t.project_id
+       WHERE t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod} ORDER BY t.state_since ASC, t.id ASC`,
+    )
+    .all(...args) as unknown as { id: number; title: string | null; description: string; created_at: string; state_since: string; project: string }[];
+  const lines = db
+    .prepare(
+      `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
+       WHERE m.kind = 'system' AND t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod}
+         AND (m.body IN (?, ?, ?) OR m.body LIKE 'Closed as %') ORDER BY m.id ASC`,
+    )
+    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE) as unknown as { task_id: number; body: string; created_at: string }[];
+  const tasks = rows.map((r): HumanTaskTimes => {
+    const created = Date.parse(r.created_at);
+    const done = Date.parse(r.state_since);
+    const totalMs = Math.max(0, done - created);
+    let firstStart: number | null = null;
+    let since: number | null = null;
+    let doingMs = 0;
+    for (const line of lines.filter((l) => l.task_id === r.id)) {
+      const time = Math.min(Date.parse(line.created_at), done);
+      if (line.body === STARTED_LINE) {
+        firstStart ??= time;
+        since ??= time;
+      } else if (since !== null && line.body !== REOPENED_LINE) {
+        doingMs += Math.max(0, time - since);
+        since = null;
+      }
+    }
+    if (since !== null) doingMs += Math.max(0, done - since);
+    const notStartedMs = firstStart === null ? totalMs : Math.min(totalMs, Math.max(0, firstStart - created));
+    return { id: r.id, project: r.project, title: taskName(r), totalMs, notStartedMs, doingMs: Math.min(doingMs, totalMs) };
+  });
+  const sum = (f: (t: HumanTaskTimes) => number): number => tasks.reduce((a, t) => a + f(t), 0);
+  return { tasks, total: { totalMs: sum((t) => t.totalMs), notStartedMs: sum((t) => t.notStartedMs), doingMs: sum((t) => t.doingMs) } };
 }
 
 /** A named group of tasks. Exactly one project is the default; it is never archived. */
@@ -6554,6 +6608,19 @@ export interface PhaseRounds {
   rounds: number;
   sentBack: number;
   corrected: number;
+}
+
+/** One human task's time, in milliseconds; `notStartedMs + doingMs` is at most `totalMs` (the rest is time put back to Ready, Backlog after a reopen or Done). */
+export interface HumanTaskTimes {
+  id: number;
+  project: string;
+  title: string;
+  /** Creation to Done. */
+  totalMs: number;
+  /** Creation to the first start; the whole total when it was never started. */
+  notStartedMs: number;
+  /** The sum of its times in Doing: each from a start to the put back or the close. */
+  doingMs: number;
 }
 
 /** What `attn stats --lead` shows: every figure is made by `leadStats`, and nowhere else. */

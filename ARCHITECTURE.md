@@ -112,6 +112,7 @@ The CLI owns:
 - Argument parsing and output.
 - `task watch`, which follows a task's log file and prints its blocks.
 - `stats`, which prints where closed tasks' time went.
+  It shows the agents' tasks and, apart, "Your tasks" (human tasks' times, ADR 0018), both made by `flowStats`.
 - `usage`, which prints the limits of the Claude subscription as the agents last reported them.
   It also says the hold on a limit, as `status` does, and `usage --lift` lifts it.
 - `phone pair|status|test|remove` (`src/phone-command.ts`): the token asked on the input with echo off, checked with Telegram and kept as `telegram.token` in the home; the code printed and the wait for it, reading the pairing row each second.

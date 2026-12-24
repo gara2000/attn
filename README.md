@@ -1824,6 +1824,17 @@ Waiting on you includes time paused and time Failed before a retry.
 - **Answered by a lead:** an ask a slice's lead answered was not waiting on you either: it is in no count, its time is in the agent's, and the line says how many there were.
   An ask the lead passed on waits on you from the moment it was passed, and a lead's own `waiting` asks are in no count.
 
+Below it, the section "Your tasks" is about the tasks of the type `human`, the ones you work yourself, which the table above leaves out.
+It lists each one closed as Done in the same period, with three times and their sums:
+- **Total:** from the task's creation to Done.
+- **Not started:** from its creation to the first time you started it (`task start`); all of its time when you closed it without starting it.
+- **In Doing:** the sum of its times in Doing, each from a start to the put back to Ready or to the close, so a task started, put back and started again adds both.
+  The times are read from the lines attn writes at each move (`Started by you`, `Put back to Ready by you`, `Closed as Done by you`), and a reopened task by its last close.
+
+With no such task the section says so in a line.
+A Dropped human task is not counted, and a human task has no cost: the usage tables never list it.
+`--project` and `--days` apply to both.
+
 #### A lead's figures
 
 `attn stats --lead <task-id>` shows, for a lead task and its slices over their whole life, whether the lead is getting slow, without reading the store by hand.
