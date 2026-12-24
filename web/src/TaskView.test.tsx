@@ -129,8 +129,8 @@ const renderTask = (task: TaskDetail) => {
 };
 
 const section = (name: string) => screen.getByRole("region", { name });
-/** The right column's switch, by the view's name: "Conversation" or "Description". */
-const view = (name: "Conversation" | "Description") => within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: new RegExp(`^${name}`) });
+/** The right column's switch, by the view's name: "Conversation", "Activity" or "Description". */
+const view = (name: "Conversation" | "Activity" | "Description") => within(screen.getByRole("group", { name: "View" })).getByRole("button", { name: new RegExp(`^${name}`) });
 /** The Description view, picked with the switch. */
 const showDescription = () => fireEvent.click(view("Description"));
 /** The callouts shown, by kind. */
@@ -499,10 +499,14 @@ describe("Task", () => {
 });
 
 describe("the callout", () => {
-  /** A panel's place: in the Conversation view, under the switch, before the box of a task at work and the messages. */
+  /**
+   * A panel's place: under the switch, above the Conversation view (and the Activity view, which shares it), before the box of a
+   * task at work and the messages.
+   */
   const firstInConversation = (block: HTMLElement) => {
     const conversation = section("Conversation");
-    expect(conversation.contains(block)).toBe(true);
+    expect(block.closest("[data-above-views]")).not.toBeNull();
+    expect(before(block, conversation)).toBe(true);
     expect(before(screen.getByRole("group", { name: "View" }), block)).toBe(true);
     const after = conversation.querySelector("ol[aria-label=Messages]") ?? within(conversation).queryByText(/^(No messages yet\.|Nothing before the question above\.)$/);
     expect(after !== null && before(block, after)).toBe(true);
@@ -797,7 +801,7 @@ describe("the conversation", () => {
 
   it("puts the box of a working task above the messages", () => {
     renderTask(detail({ state: "doing", situation: "working", conversation: [question(1, { status: "answered" })] }));
-    const box = within(section("Conversation")).getByRole("form", { name: "Message to demo#12" });
+    const box = screen.getByRole("form", { name: "Message to demo#12" });
     const list = within(section("Conversation")).getByRole("list", { name: "Messages" });
     expect(before(box, list)).toBe(true);
     expect(list.querySelector("form, textarea")).toBeNull();
@@ -1116,6 +1120,73 @@ describe("A long description", () => {
   });
 });
 
+
+describe("the Activity view and the view in the address (task 384)", () => {
+  const RUN = { run: 0, position: "0.2", doing: false, blocks: [{ kind: "run-start", text: "Run started · model haiku" }, { kind: "text", text: "Looking at the files." }] };
+  /** The task's page, its last run answered by the activity route. */
+  const at = (address: string, task: TaskDetail = detail()) =>
+    renderAt(address, (url) => (url.pathname === "/api/tasks/12/activity" ? (url.searchParams.has("after") ? { ...RUN, blocks: [] } : RUN) : task));
+
+  it("offers three views, Conversation, Activity and Description, in that order, Activity with no count", async () => {
+    at("/tasks/12");
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const buttons = within(screen.getByRole("group", { name: "View" })).getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Conversation 3", "Activity", "Description"]);
+    expect(view("Activity").querySelector(".count-pill")).toBeNull();
+  });
+
+  it("opens on the view the address names, and on today's default without one, asking nothing of the activity then", async () => {
+    const page = at("/tasks/12?view=activity");
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    expect(view("Activity").getAttribute("aria-pressed")).toBe("true");
+    expect(await within(section("Activity")).findByText("Looking at the files.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Conversation" })).toBeNull();
+    cleanup();
+    const plain = at("/tasks/12");
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    expect(view("Conversation").getAttribute("aria-pressed")).toBe("true");
+    expect(plain.address()).toBe("/tasks/12");
+    expect(plain.requests().some((p) => p.includes("/activity"))).toBe(false);
+    expect(page.requests().some((p) => p.startsWith("/api/tasks/12/activity"))).toBe(true);
+  });
+
+  it("ignores a view the address names that is none of the three", async () => {
+    at("/tasks/12?view=nonsense");
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    expect(view("Conversation").getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("puts the view chosen in the address, beside the Board's choices, which the breadcrumb carries without it", async () => {
+    const page = at("/tasks/12?project=demo&closed=1");
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    fireEvent.click(view("Activity"));
+    expect(page.address()).toBe("/tasks/12?project=demo&closed=1&view=activity");
+    expect(view("Activity").getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(view("Description"));
+    expect(page.address()).toBe("/tasks/12?project=demo&closed=1&view=description");
+    fireEvent.click(view("Conversation"));
+    expect(page.address()).toBe("/tasks/12?project=demo&closed=1&view=conversation");
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "Board" }).getAttribute("href")).toBe("/?project=demo&closed=1");
+    expect(within(crumbs).getByRole("link", { name: "demo" }).getAttribute("href")).toBe("/?project=demo&closed=1");
+  });
+
+  it("keeps what waits and the box above the activity, the same box as the conversation's, its draft kept across the views", async () => {
+    at("/tasks/12?view=activity", detail({ state: "doing", situation: "working", conversation: [] }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const list = await within(section("Activity")).findByRole("list", { name: "Activity" });
+    const box = screen.getByRole("form", { name: "Message to demo#12" });
+    expect(before(box, list)).toBe(true);
+    expect(within(box).getByRole("button", { name: "Pause" })).toBeTruthy();
+    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "half a thought" } });
+    fireEvent.click(view("Conversation"));
+    expect(screen.getByRole("form", { name: "Message to demo#12" })).toBe(box);
+    fireEvent.click(view("Description"));
+    expect(box.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(view("Activity"));
+    expect((within(screen.getByRole("form", { name: "Message to demo#12" })).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half a thought");
+  });
+});
 
 describe("a human task, the developer's own (ADR 0018)", () => {
   const human = (more: Partial<TaskDetail> = {}) =>

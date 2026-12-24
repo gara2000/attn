@@ -143,6 +143,8 @@ async function freePort() {
 // The page's own requests to the daemon still waiting for their answer, per browser context; those held open until there is something to
 // say (the event stream, and a tab's wait for a notification to show) left out.
 const HELD_OPEN = ["/api/events", "/api/notify/next"];
+// A request for a task's activity that carries a position is held by the daemon while the task works (task 384).
+const heldOpen = (url) => HELD_OPEN.includes(url.pathname) || (/^\/api\/tasks\/\d+\/activity$/.test(url.pathname) && url.searchParams.has("after"));
 const pending = new WeakMap();
 // Why the browser went, when it goes before the run's end (task 354): the kind of close, what was under way, and the page's last errors, on stderr
 // as it happens, since the error the run then ends with names neither.
@@ -187,8 +189,8 @@ async function newContext(browser, options) {
   const open = new Set();
   pending.set(context, open);
   context.on("request", (r) => {
-    const { pathname } = new URL(r.url());
-    if (pathname.startsWith("/api/") && !HELD_OPEN.includes(pathname)) open.add(r);
+    const url = new URL(r.url());
+    if (url.pathname.startsWith("/api/") && !heldOpen(url)) open.add(r);
   });
   for (const event of ["requestfinished", "requestfailed"]) context.on(event, (r) => open.delete(r));
   return context;
@@ -259,9 +261,9 @@ const RUNS = [
   // Two runs that fail.
   { exit: 1 },
   { exit: 1 },
-  // Three that keep working: two stay Doing, one is paused.
+  // Three that keep working: two stay Doing, one is paused. The second shows its activity (task-activity): its run's start and first step.
   { sleepMs: 3_600_000 },
-  { sleepMs: 3_600_000 },
+  { sleepMs: 3_600_000, activity: true },
   { sleepMs: 3_600_000 },
 ];
 
@@ -1465,6 +1467,11 @@ async function main(only) {
     const docId = docNumber("0005 Web page stack");
     const taskDocId = docNumber("Plan");
 
+    // The Activity view, once the run's first step shows (the fake agent writes it as its run starts).
+    const showActivity = async (page) => {
+      await page.locator("[data-block=action]").first().waitFor({ timeout: 30_000 });
+      await frames(page);
+    };
     // A screen's action runs after it loads, before its picture, and may give back what undoes it.
     const collapse = async (page) => {
       await page.getByRole("button", { name: "Collapse the sidebar" }).click();
@@ -2420,6 +2427,8 @@ async function main(only) {
       ["task-paused", `/tasks/${paused}`, enrich(paused)],
       // At work: the box with Send now and Pause, under the switch.
       ["task-doing", `/tasks/${doing}`, enrich(doing)],
+      // At work, on Activity (task 384): the box above, the run's lines as the agent writes them.
+      ["task-activity", `/tasks/${doing2}?view=activity`, showActivity],
       // Held by a dependency, nothing said yet: it opens on Description, the hold above it.
       ["task-held", `/tasks/${held}`],
       // A slice whose ask is with its lead.
@@ -2830,6 +2839,7 @@ async function main(only) {
         ["task", `/tasks/${plan}`, async () => enrich(plan)(page)],
         ["task-paused", `/tasks/${paused}`, async () => {}],
         ["task-doing", `/tasks/${doing}`, async () => {}],
+        ["task-activity", `/tasks/${doing2}?view=activity`, async () => showActivity(page)],
         ["task-failed", `/tasks/${failing}`, async () => enrich(failing)(page)],
         ["task-held", `/tasks/${held}`, async () => {}],
         ["task-human-ready", `/tasks/${humanReady}`, async () => {}],
