@@ -1,8 +1,24 @@
 {
   "name": "attn",
   "version": "0.1.0",
-  "private": true,
+  "description": "A task workspace for developers who run several Claude Code sessions in parallel: agents pick up tasks, and every decision that needs you arrives in one attention queue.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gara2000/attn.git"
+  },
+  "homepage": "https://github.com/gara2000/attn#readme",
+  "bugs": {
+    "url": "https://github.com/gara2000/attn/issues"
+  },
+  "keywords": [
+    "claude-code",
+    "ai-agents",
+    "agent-orchestration",
+    "task-board",
+    "cli",
+    "mcp"
+  ],
   "type": "module",
   "engines": {
     "node": ">=24"
