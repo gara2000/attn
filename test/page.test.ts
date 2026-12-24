@@ -2677,6 +2677,79 @@ describe("the docs' API", () => {
     }
     expect(snapshot()).toEqual(before);
   });
+
+  it("adds a doc to a task, open or closed, as doc add --task does; refuses an unknown task and a taken title (task 374)", async () => {
+    const ids = fixture();
+    const closed = withDb((db) => {
+      const id = createTask(db, "Closed", work, "investigator", undefined, "backlog", "demo").id;
+      closeTask(db, id, "done");
+      return id;
+    });
+    const url = await serve();
+    const added = await post(`${url}/api/tasks/${ids.task}/docs`, { title: " Notes ", body: "# N\n" });
+    expect(added).toMatchObject({ status: 200, body: { title: "Notes", body: "# N", project: "demo", taskId: ids.task, folder: null, writtenBy: "developer" } });
+    expect(withDb((db) => listDocs(db, { task: ids.task }).map((d) => d.title))).toEqual(["Plan", "Notes"]);
+    expect((await post(`${url}/api/tasks/${closed}/docs`, { title: "After", body: "a" })).body).toMatchObject({ taskId: closed });
+    expect(await post(`${url}/api/tasks/${ids.task}/docs`, { title: "Notes", body: "again" })).toEqual({
+      status: 409,
+      body: { error: `Task ${ids.task} already has a doc titled "Notes" (doc ${added.body.id}).` },
+    });
+    expect(await post(`${url}/api/tasks/999/docs`, { title: "X", body: "x" })).toEqual({ status: 404, body: { error: "Task 999 does not exist." } });
+    expect((await post(`${url}/api/tasks/x/docs`, { title: "X", body: "x" })).status).toBe(404);
+    expect((await post(`${url}/api/tasks/${ids.task}/docs`, { title: "", body: "x" })).status).toBe(400);
+    expect((await post(`${url}/api/tasks/${ids.task}/docs`, { title: "X" })).status).toBe(400);
+  });
+
+  it("moves a doc onto a task, onto another, and back, with the core's refusals (task 374)", async () => {
+    const ids = fixture();
+    const second = withDb((db) => createTask(db, "B task", work, "investigator", undefined, "backlog", "demo").id);
+    const inDefault = withDb((db) => createTask(db, "Elsewhere", work, "investigator", undefined, "backlog").id);
+    const url = await serve();
+    expect(await post(`${url}/api/docs/${ids.rules}/move`, { task: ids.task })).toMatchObject({ status: 200, body: { id: ids.rules, taskId: ids.task } });
+    expect((await post(`${url}/api/docs/${ids.rules}/move`, { task: second })).body).toMatchObject({ taskId: second });
+    expect((await post(`${url}/api/docs/${ids.rules}/move`, { task: null })).body).toMatchObject({ taskId: null, folder: null });
+    // The project has a Glossary already; a task of another project; a task or doc that does not exist.
+    withDb((db) => addDoc(db, { task: ids.task }, "Glossary", "g"));
+    const before = snapshot();
+    expect(await post(`${url}/api/docs/${ids.glossary}/move`, { task: ids.task })).toEqual({
+      status: 409,
+      body: { error: `Task ${ids.task} already has a doc titled "Glossary" (doc ${before.find((d) => d.taskId === ids.task && d.title === "Glossary")!.id}).` },
+    });
+    expect(await post(`${url}/api/docs/${ids.rules}/move`, { task: inDefault })).toEqual({
+      status: 409,
+      body: { error: `Task ${inDefault} is in project default; doc ${ids.rules} is in project demo. A doc moves only within its project.` },
+    });
+    expect((await post(`${url}/api/docs/${ids.rules}/move`, { task: 999 })).status).toBe(404);
+    expect((await post(`${url}/api/docs/999/move`, { task: null })).status).toBe(404);
+    expect((await post(`${url}/api/docs/${ids.rules}/move`, { task: "1" })).status).toBe(400);
+    expect((await post(`${url}/api/docs/${ids.rules}/move`, {})).status).toBe(400);
+    // The doc an open investigator hands back stays on it.
+    const findings = withDb((db) => addDoc(db, { task: ids.task }, "Findings", "f")).id;
+    expect(await post(`${url}/api/docs/${findings}/move`, { task: null })).toEqual({
+      status: 409,
+      body: { error: `Doc ${findings}, "Findings", is what task ${ids.task} hands back; it stays on the task until the task is closed (Done or Dropped).` },
+    });
+    expect(snapshot().filter((d) => d.id !== findings)).toEqual(before);
+  });
+
+  it("answers the new doc routes only with the page's key (task 374)", async () => {
+    const ids = fixture();
+    const url = await serve();
+    const before = snapshot();
+    const json = { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" };
+    for (const [path, body] of [
+      [`/api/tasks/${ids.task}/docs`, { title: "Sneaky", body: "s" }],
+      [`/api/docs/${ids.rules}/move`, { task: ids.task }],
+    ] as const) {
+      const keyless = await plainFetch(`${url}${path}`, { method: "POST", headers: json, body: JSON.stringify(body) });
+      expect(keyless.status, path).toBe(401);
+      const wrong = await fetch(`${url}${path}`, { method: "POST", headers: { ...json, "X-Attn-Key": "another" }, body: JSON.stringify(body) });
+      expect(wrong.status, path).toBe(401);
+    }
+    expect(snapshot()).toEqual(before);
+    const keyed = await fetch(`${url}/api/docs/${ids.rules}/move`, { method: "POST", headers: json, body: JSON.stringify({ task: ids.task }) });
+    expect(keyed.status).toBe(200);
+  });
 });
 
 describe("the projects' API", () => {

@@ -238,6 +238,8 @@ The daemon owns:
     - `projects/<name>/docs`
     - `docs/<number>/edit`
     - `docs/<number>/delete`
+    - `tasks/<number>/docs` (`addDoc` on that task, in any state)
+    - `docs/<number>/move` (`editDoc` with `task`: onto a task of its project, or `null` back among the project's own docs)
     - `hold/lift`
   - the event stream
   - the request checks and security headers

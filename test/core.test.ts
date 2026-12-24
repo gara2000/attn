@@ -120,6 +120,8 @@ import {
   docName,
   TaskDocFolderError,
   editDoc,
+  DocOtherProjectError,
+  HandBackDocMoveError,
   getDoc,
   listAgentDocs,
   listDocs,
@@ -142,6 +144,7 @@ import {
   DecisionsError,
   PicksError,
 } from "../src/core/index.js";
+import { addCustomType } from "../src/core/custom-types.js";
 import { RUN_HOME } from "./run-home.js";
 import { answerQuestion, askRows, ASKS_TABLE, BACK_TO_ASKS, BEFORE_PAUSE, BEFORE_TITLE, BEFORE_URGENT, TWO_DECISIONS } from "./asks.js";
 
@@ -2789,6 +2792,83 @@ describe("docs", () => {
     expect(() =>
       db.exec("INSERT INTO docs (project_id, task_id, title, body, written_by) VALUES (2, 1, 'X', 'x', 'agent')"),
     ).toThrow(/its task's project/);
+    db.close();
+  });
+
+  it("moves a doc onto a task of its project, onto another task, and back, its folder dropped (task 374)", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
+    createTask(db, "b", home, "builder", undefined, "ready", "demo");
+    const doc = addDoc(db, { project: "demo" }, "Notes", "n", "adr");
+    const onTask = editDoc(db, doc.id, { task: 1 });
+    expect(onTask).toMatchObject({ taskId: 1, folder: null, title: "Notes", body: "n", project: "demo", writtenBy: "developer" });
+    expect(listDocs(db, { task: 1 }).map((d) => d.id)).toEqual([doc.id]);
+    expect(editDoc(db, doc.id, { task: 2 })).toMatchObject({ taskId: 2 });
+    expect(listDocs(db, { task: 1 })).toEqual([]);
+    expect(editDoc(db, doc.id, { task: null })).toMatchObject({ taskId: null, folder: null });
+    // Moving and retitling at once; a folder is refused with a task.
+    expect(editDoc(db, doc.id, { task: 1, title: "Notes 2" })).toMatchObject({ taskId: 1, title: "Notes 2" });
+    expect(() => editDoc(db, doc.id, { task: 2, folder: "adr" })).toThrow(TaskDocFolderError);
+    db.close();
+  });
+
+  it("refuses a move onto a task of another project, an unknown task, or where the title is taken (task 374)", () => {
+    const db = openDatabase();
+    addProject(db, "demo");
+    addProject(db, "other");
+    createTask(db, "a", home, "builder", undefined, "ready", "demo");
+    createTask(db, "b", home, "builder", undefined, "ready", "other");
+    const doc = addDoc(db, { project: "demo" }, "Notes", "n");
+    expect(() => editDoc(db, doc.id, { task: 2 })).toThrow(
+      new DocOtherProjectError(doc.id, "demo", 2, "other"),
+    );
+    expect(() => editDoc(db, doc.id, { task: 2 })).toThrow(
+      `Task 2 is in project other; doc ${doc.id} is in project demo. A doc moves only within its project.`,
+    );
+    expect(() => editDoc(db, doc.id, { task: 99 })).toThrow(UnknownTaskError);
+    const taken = addDoc(db, { task: 1 }, "Notes", "other text");
+    expect(() => editDoc(db, doc.id, { task: 1 })).toThrow(new DocTitleTakenError("Notes", "Task 1", taken.id));
+    // And back: the project already has a doc of that title.
+    expect(() => editDoc(db, taken.id, { task: null })).toThrow(new DocTitleTakenError("Notes", "Project demo", doc.id));
+    expect(getDoc(db, doc.id).taskId).toBeNull();
+    expect(getDoc(db, taken.id).taskId).toBe(1);
+    db.close();
+  });
+
+  it("keeps on its open task the doc its type hands back; once the task is closed it moves (task 374, criterion 5)", () => {
+    const db = openDatabase();
+    createTask(db, "i", home, "investigator");
+    createTask(db, "d", home, "designer");
+    createTask(db, "l", home, "lead");
+    createTask(db, "b", home, "builder");
+    addCustomType(db, "reviewer", { summary: "x", handsBack: "doc", docTitle: "Review", phases: [{ title: "Do", text: "it" }] });
+    createTask(db, "r", home, "reviewer");
+    const findings = addDoc(db, { task: 1 }, "Findings", "f");
+    const decision = addDoc(db, { task: 2 }, "Decision", "d");
+    const adr = addDoc(db, { task: 2 }, "ADR 0018 Human tasks", "a");
+    const brief = addDoc(db, { task: 3 }, "Brief", "b");
+    const review = addDoc(db, { task: 5 }, "Review", "r");
+    for (const [doc, task] of [[findings, 1], [decision, 2], [adr, 2], [brief, 3], [review, 5]] as const) {
+      expect(() => editDoc(db, doc.id, { task: null }), doc.title).toThrow(new HandBackDocMoveError(doc.id, doc.title, task));
+      expect(() => editDoc(db, doc.id, { task: 4 }), doc.title).toThrow(HandBackDocMoveError);
+      expect(getDoc(db, doc.id).taskId).toBe(task);
+    }
+    expect(new HandBackDocMoveError(findings.id, "Findings", 1).message).toBe(
+      `Doc ${findings.id}, "Findings", is what task 1 hands back; it stays on the task until the task is closed (Done or Dropped).`,
+    );
+    // A doc the type does not hand back moves: the Plan, a Findings on a builder.
+    const plan = addDoc(db, { task: 1 }, "Plan", "p");
+    expect(editDoc(db, plan.id, { task: null }).taskId).toBeNull();
+    const builderFindings = addDoc(db, { task: 4 }, "Findings", "f");
+    expect(editDoc(db, builderFindings.id, { task: 3 }).taskId).toBe(3);
+    // Closed, Done or Dropped, the hand-back's doc moves.
+    closeTask(db, 1, "done");
+    closeTask(db, 2, "dropped");
+    expect(editDoc(db, findings.id, { task: null }).taskId).toBeNull();
+    expect(editDoc(db, decision.id, { task: 4 }).taskId).toBe(4);
+    // Moving a doc onto a task is never refused by the guard.
+    expect(editDoc(db, findings.id, { task: 2 }).taskId).toBe(2);
     db.close();
   });
 

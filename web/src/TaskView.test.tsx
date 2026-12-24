@@ -487,9 +487,13 @@ describe("Task", () => {
     expect(within(section("Pull requests")).getByRole("link").textContent).toBe("https://example.com/merge/3");
   });
 
-  it("has no Docs or Pull requests section when the task has none", () => {
+  it("has no Pull requests section when the task has none, and a Docs section always, with New doc (task 374)", () => {
     renderTask(bare());
-    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Conversation"]);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Docs", "Conversation"]);
+    const docs = section("Docs");
+    expect(within(docs).getByText("No docs yet.")).toBeTruthy();
+    const link = within(docs).getByRole("link", { name: "New doc" });
+    expect(link.getAttribute("href")).toMatch(/^\/docs\/new\?project=[^&]+&task=\d+$/);
   });
 
 });

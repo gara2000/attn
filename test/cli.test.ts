@@ -2654,7 +2654,7 @@ describe("cli", () => {
       expect(run("doc", "add", "--title", "T")).toMatchObject(
         refused('A doc needs a title and a text: attn doc add --title "<title>" --file <path>\n'),
       );
-      expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, --folder or --no-folder.\n"));
+      expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, --folder, --no-folder, --task or --no-task.\n"));
       expect(run("doc", "edit", "9", "--title", "X")).toMatchObject(refused("Doc 9 does not exist.\n"));
       expect(run("doc", "remove", "9")).toMatchObject(refused("Doc 9 does not exist.\n"));
       expect(run("doc", "list", "--task", "9")).toMatchObject(refused("Task 9 does not exist.\n"));
@@ -2664,6 +2664,37 @@ describe("cli", () => {
       for (const args of [["doc"], ["doc", "nope"], ["doc", "show"], ["doc", "show", "x"], ["doc", "remove", "1", "2"], ["doc", "list", "1"], ["doc", "show", "1", "--title", "x"], ["doc", "remove", "1", "--project", "p"]]) {
         expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  attn doc add /), code: 1 });
       }
+    });
+
+    it("moves a doc onto a task with doc edit --task and back with --no-task; refuses another project's task (task 374)", () => {
+      const swIn = (input: string, ...args: string[]) => runWithInput(process.cwd(), input, ...args);
+      run("project", "add", "demo");
+      run("project", "add", "other");
+      run("task", "create", "--type", "investigator", "--project", "demo", "--title", "T", "t");
+      run("task", "create", "--type", "investigator", "--project", "demo", "u");
+      run("task", "create", "--type", "investigator", "--project", "other", "v");
+      swIn("n", "doc", "add", "--project", "demo", "--folder", "notes", "--title", "Notes", "--file", "-");
+      expect(run("doc", "edit", "1", "--task", "1")).toMatchObject(ok("Moved doc 1 to task demo#1.\n"));
+      expect(run("doc", "list", "--task", "1").out).toMatch(/^1  Notes  demo#1  /);
+      expect(run("doc", "edit", "1", "--task", "2")).toMatchObject(ok("Moved doc 1 to task demo#2.\n"));
+      expect(run("doc", "edit", "1", "--no-task")).toMatchObject(ok("Moved doc 1 to project demo.\n"));
+      expect(run("doc", "list", "--project", "demo").out).toMatch(/^1  Notes  demo  /);
+      expect(run("doc", "edit", "1", "--no-task")).toMatchObject(ok("Edited doc 1.\n"));
+      expect(run("doc", "edit", "1", "--task", "3")).toMatchObject(
+        refused("Task 3 is in project other; doc 1 is in project demo. A doc moves only within its project.\n"),
+      );
+      expect(run("doc", "edit", "1", "--task", "9")).toMatchObject(refused("Task 9 does not exist.\n"));
+      expect(run("doc", "edit", "1", "--task", "1", "--no-task")).toMatchObject(refused("Give either --task or --no-task, not both.\n"));
+      expect(run("doc", "edit", "1", "--task", "x")).toMatchObject(refused(`"x" is not a task number.\n`));
+      swIn("other", "doc", "add", "--task", "1", "--title", "Notes", "--file", "-");
+      expect(run("doc", "edit", "1", "--task", "1")).toMatchObject(refused(`Task 1 already has a doc titled "Notes" (doc 2).\n`));
+      // The doc an investigator hands back stays on its open task (criterion 5), and moves once it is closed.
+      swIn("f", "doc", "add", "--task", "1", "--title", "Findings", "--file", "-");
+      expect(run("doc", "edit", "3", "--no-task")).toMatchObject(
+        refused(`Doc 3, "Findings", is what task 1 hands back; it stays on the task until the task is closed (Done or Dropped).\n`),
+      );
+      run("task", "close", "1");
+      expect(run("doc", "edit", "3", "--no-task")).toMatchObject(ok("Moved doc 3 to project demo.\n"));
     });
 
     it("moves a task's docs with it and refuses removing a project that has docs", () => {

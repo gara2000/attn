@@ -685,9 +685,12 @@ function Conversation({ task, now, folding, newestFirst }: { task: TaskDetail; n
   );
 }
 
+/** The task's docs, newest first, then New doc: a doc on this task, in any state, written in the editor and back here once saved. */
 function Docs({ task, now }: { task: TaskDetail; now: number }) {
   const docs = [...task.docs].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   return (
+    <>
+    {docs.length === 0 && <p className="px-2 py-1 text-[13px] text-ink-muted">No docs yet.</p>}
     <ul>
       {docs.map((doc) => {
         const ago = age(doc.updatedAt, now);
@@ -705,6 +708,16 @@ function Docs({ task, now }: { task: TaskDetail; now: number }) {
         );
       })}
     </ul>
+    <div className="mt-1 px-1">
+      <Link
+        className="btn btn-quiet h-7 px-2 text-[13px]"
+        to={{ pathname: "/docs/new", search: `?${new URLSearchParams({ project: task.project, task: String(task.id) })}` }}
+        state={{ back: `/tasks/${task.id}` }}
+      >
+        <span aria-hidden="true">+</span> New doc
+      </Link>
+    </div>
+    </>
   );
 }
 
@@ -1315,11 +1328,9 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <PullRequests task={task} />
           </Group>
         )}
-        {task.docs.length > 0 && (
-          <Group title="Docs" count={<Count n={task.docs.length} />}>
-            <Docs task={task} now={now} />
-          </Group>
-        )}
+        <Group title="Docs" count={<Count n={task.docs.length} />}>
+          <Docs task={task} now={now} />
+        </Group>
         {task.conversation.some((m) => m.attachments.length > 0) && (
           <Group title="Attachments" count={<Count n={task.conversation.reduce((n, m) => n + m.attachments.length, 0)} />}>
             <AttachmentRows messages={task.conversation} />

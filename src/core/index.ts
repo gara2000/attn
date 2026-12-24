@@ -2831,6 +2831,22 @@ function delivered(db: DatabaseSync, taskId: number, deliverable: TypeRules["han
   }
 }
 
+// Whether a doc titled `title` on a task is what a type that hands back `deliverable`
+// needs, as `delivered` recognises it.
+function isHandBackDoc(deliverable: TypeRules["handsBack"], title: string): boolean {
+  if (typeof deliverable !== "string") return title === deliverable.doc;
+  switch (deliverable) {
+    case "pull-request":
+      return false;
+    case "findings-doc":
+      return title === FINDINGS_DOC;
+    case "decision-doc":
+      return title === DECISION_DOC || title.startsWith(ADR_PREFIX);
+    case "brief-doc":
+      return title === BRIEF_DOC;
+  }
+}
+
 /** The longest note, in characters. */
 export const MAX_NOTE = 2000;
 /** How many notes one task's agent may write, over the task's whole life. */
@@ -5709,6 +5725,22 @@ export class DocFolderError extends Error {
   }
 }
 
+export class DocOtherProjectError extends Error {
+  constructor(doc: number, docProject: string, task: number, taskProject: string) {
+    super(`Task ${task} is in project ${taskProject}; doc ${doc} is in project ${docProject}. A doc moves only within its project.`);
+    this.name = "DocOtherProjectError";
+  }
+}
+
+export class HandBackDocMoveError extends Error {
+  constructor(doc: number, title: string, task: number) {
+    super(
+      `Doc ${doc}, "${title}", is what task ${task} hands back; it stays on the task until the task is closed (Done or Dropped).`,
+    );
+    this.name = "HandBackDocMoveError";
+  }
+}
+
 export class TaskDocFolderError extends Error {
   constructor() {
     super("A task doc has no folder; folders are for a project's own docs.");
@@ -5981,18 +6013,23 @@ export function readAgentDoc(db: DatabaseSync, taskId: number, id: number): Doc 
   return toDoc(row);
 }
 
-// The developer changes a doc's title, its body, its folder, or any of them. A
+// The developer changes a doc's title, its body, its folder, its place, or any of them. A
 // `folder` of undefined keeps the doc's, null takes it out of its folder; a task doc
-// has none. A title already taken in the doc's place is refused. With `since` (the `updatedAt` read when the doc
+// has none. A `task` of undefined keeps the doc where it is, null makes it a project
+// doc (in no folder), a number moves it onto that task of the doc's project (a project
+// doc losing its folder). A title already taken in the doc's (new) place is refused. The doc
+// its task's type hands back stays on its task while the task is open (HandBackDocMoveError).
+// With `since` (the `updatedAt` read when the doc
 // was opened), a doc written by anyone in between is refused instead of overwritten.
 export function editDoc(
   db: DatabaseSync,
   id: number,
-  change: { title?: string; body?: string; folder?: string | null; since?: string },
+  change: { title?: string; body?: string; folder?: string | null; task?: number | null; since?: string },
 ): Doc {
   const t = change.title === undefined ? undefined : checkDocTitle(change.title);
   const b = change.body === undefined ? undefined : checkBody(change.body);
   const f = change.folder === undefined || change.folder === null ? change.folder : checkFolder(change.folder);
+  if (typeof f === "string" && typeof change.task === "number") throw new TaskDocFolderError();
   return inTransaction(db, () => {
     const current = db
       .prepare(
@@ -6006,19 +6043,40 @@ export function editDoc(
     if (change.since !== undefined && change.since !== current.updated_at) {
       throw new DocChangedError(id, current.written_by);
     }
-    if (typeof f === "string" && current.task_id !== null) throw new TaskDocFolderError();
-    if (t !== undefined) {
-      const place = { projectId: current.project_id, projectName: current.name, taskId: current.task_id };
-      const existing = docIdTitled(db, place, t);
-      if (existing !== undefined && existing !== id) throw new DocTitleTakenError(t, placeName(place), existing);
+    const taskId = change.task === undefined ? current.task_id : change.task;
+    const moved = taskId !== current.task_id;
+    if (typeof f === "string" && taskId !== null) throw new TaskDocFolderError();
+    if (moved && taskId !== null) {
+      const task = db.prepare("SELECT project_id FROM tasks WHERE id = ?").get(taskId) as { project_id: number } | undefined;
+      if (task === undefined) throw new UnknownTaskError(taskId);
+      if (task.project_id !== current.project_id) {
+        const other = db.prepare("SELECT name FROM projects WHERE id = ?").get(task.project_id) as { name: string };
+        throw new DocOtherProjectError(id, current.name, taskId, other.name);
+      }
     }
+    const oldTitle = (db.prepare("SELECT title FROM docs WHERE id = ?").get(id) as { title: string }).title;
+    if (moved && current.task_id !== null) {
+      const from = db.prepare("SELECT type, state FROM tasks WHERE id = ?").get(current.task_id) as { type: string; state: TaskState };
+      const rules = typeRules(db, from.type);
+      if (from.state !== "done" && from.state !== "dropped" && rules !== undefined && isHandBackDoc(rules.handsBack, oldTitle)) {
+        throw new HandBackDocMoveError(id, oldTitle, current.task_id);
+      }
+    }
+    if (t !== undefined || moved) {
+      const place = { projectId: current.project_id, projectName: current.name, taskId };
+      const title = t ?? oldTitle;
+      const existing = docIdTitled(db, place, title);
+      if (existing !== undefined && existing !== id) throw new DocTitleTakenError(title, placeName(place), existing);
+    }
+    // A doc moved onto a task loses its folder; one moved to the project comes in none.
+    const folder = moved ? null : f;
     const row = db
       .prepare(
         `UPDATE docs SET title = COALESCE(?, title), body = COALESCE(?, body), written_by = 'developer',
-                folder = CASE WHEN ? THEN ? ELSE folder END, updated_at = ${NEXT_DOC_UPDATE}
+                folder = CASE WHEN ? THEN ? ELSE folder END, task_id = ?, updated_at = ${NEXT_DOC_UPDATE}
          WHERE id = ? RETURNING ${DOC_COLUMNS}`,
       )
-      .get(t ?? null, b ?? null, f === undefined ? 0 : 1, f ?? null, id) as unknown as DocRow;
+      .get(t ?? null, b ?? null, folder === undefined ? 0 : 1, folder ?? null, taskId, id) as unknown as DocRow;
     return toDoc(row);
   });
 }

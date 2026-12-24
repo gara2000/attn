@@ -17,6 +17,8 @@ import type {
   ErrorResponse,
   MoveRequest,
   NewDocRequest,
+  NewTaskDocRequest,
+  MoveDocRequest,
   NewProjectRequest,
   OpenAskSummary,
   PausedSummary,
@@ -375,6 +377,14 @@ export function docQuery(id: string) {
 /** Add a doc to a project's own docs. */
 export const addDoc = (project: string, title: string, body: string) =>
   postJson<DocDetail>(`/api/projects/${encodeURIComponent(project)}/docs`, { title, body } satisfies NewDocRequest);
+
+/** Add a doc to a task, in any state. */
+export const addTaskDoc = (task: number, title: string, body: string) =>
+  postJson<DocDetail>(`/api/tasks/${task}/docs`, { title, body } satisfies NewTaskDocRequest);
+
+/** Move a doc onto a task of its project, or (`null`) back among the project's own docs. */
+export const moveDoc = (id: number, task: number | null) =>
+  postJson<DocDetail>(`/api/docs/${id}/move`, { task } satisfies MoveDocRequest);
 
 /** Change a doc's title and text; refused (409) when it was written after `since`, the `updatedAt` the page opened. */
 export const editDoc = (id: number, title: string, body: string, since: string) =>
