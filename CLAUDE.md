@@ -64,6 +64,11 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Light and dark run at the same time, each in a process of its own with its own daemon and home, both stopped and removed however the run ends; what they print comes at the end, light's first, then one report.
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
+- Publish a release: `npm publish` from a clean checkout of the release commit.
+  `prepack` runs `npm run build`, so `npm pack` and `npm publish` always pack a fresh build of the tree they run in (and `install-global` builds once, through it).
+  A tree with uncommitted changes is not refused: its build says `+dirty` in `attn --version`, so check `git status` first.
+- The package carries `THIRD-PARTY-NOTICES`, written by the page's build (`thirdPartyNotices` in `scripts/third-party-notices.mjs`, a plugin of `web/vite.config.ts`) from the modules and files the bundle holds, each package's own licence file read; a bundled package with none fails the build.
+  It is not in git (`.gitignore`).
   Agents never run it: upgrading the installed copy is the developer's action.
   `attn --version` says which build is installed.
 - Run the CLI: `node dist/cli.js <command>`.
