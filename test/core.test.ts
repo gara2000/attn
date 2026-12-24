@@ -2872,6 +2872,17 @@ describe("docs", () => {
     db.close();
   });
 
+  it("moves a doc off an open human task, which hands back nothing (task 382)", () => {
+    const db = openDatabase();
+    createTask(db, "h", home, "human");
+    createTask(db, "b", home, "builder");
+    const notes = addDoc(db, { task: 1 }, "Findings", "n");
+    expect(editDoc(db, notes.id, { task: 2 }).taskId).toBe(2);
+    const other = addDoc(db, { task: 1 }, "Notes", "o");
+    expect(editDoc(db, other.id, { task: null }).taskId).toBeNull();
+    db.close();
+  });
+
   it("refuses to remove a project with docs, and removes it once they are gone", () => {
     const db = openDatabase();
     addProject(db, "demo");
