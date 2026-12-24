@@ -15,6 +15,8 @@ export type Fact = {
   path?: string;
   copy?: string;
   edit?: () => void;
+  /** What the ✎ says it does; left out, "Change the <name>". */
+  editLabel?: string;
   editor?: ReactNode;
   choices?: { value: string; label: ReactNode }[];
   current?: string;
@@ -38,7 +40,7 @@ export function Properties({ first, rest }: { first: Fact[]; rest: Fact[] }) {
     }
   });
   const row = (fact: Fact, hairline: boolean) => {
-    const { name, icon: Icon, value, path, copy, edit, editor, choices, current, pick, busy } = fact;
+    const { name, icon: Icon, value, path, copy, edit, editLabel, editor, choices, current, pick, busy } = fact;
     if (editor !== undefined) formOf.current = name;
     return (
       <div key={name} className={`group/prop ${hairline ? "mt-1.5 border-t border-line pt-1.5" : ""}`}>
@@ -63,8 +65,8 @@ export function Properties({ first, rest }: { first: Fact[]; rest: Fact[] }) {
               <button
                 type="button"
                 ref={(el) => void (pencils.current[name] = el)}
-                aria-label={`Change the ${name.toLowerCase()}`}
-                title={`Change the ${name.toLowerCase()}`}
+                aria-label={editLabel ?? `Change the ${name.toLowerCase()}`}
+                title={editLabel ?? `Change the ${name.toLowerCase()}`}
                 className="ml-auto grid size-6 shrink-0 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-surface hover:text-ink-strong"
                 onClick={edit}
               >

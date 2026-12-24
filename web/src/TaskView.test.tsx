@@ -1206,6 +1206,49 @@ describe("a human task, the developer's own (ADR 0018)", () => {
     expect(buttons()).not.toContain("Start");
     expect(document.querySelector("[data-box]")).not.toBeNull();
   });
+
+  // Slice G, criterion 4: the hand-over, type and model in one form, from the Backlog, Ready and Doing.
+  it("hands the task to an agent from the Type row's ✎ in Backlog, Ready and Doing, with the agents' types and a model", async () => {
+    for (const [state, situation] of [["backlog", "notRunning"], ["ready", "notRunning"], ["doing", "working"]] as const) {
+      const posts = renderHuman(human({ state, situation }));
+      const details = section("Details");
+      expect(within(details).queryByRole("button", { name: "Change the type" })).toBeNull();
+      fireEvent.click(within(details).getByRole("button", { name: "Hand to an agent…" }));
+      const form = screen.getByRole("form", { name: "Hand demo#12 to an agent" });
+      const select = within(form).getByRole("combobox", { name: "Type" }) as HTMLSelectElement;
+      await waitFor(() => expect([...select.options].map((o) => o.value)).toEqual(["builder", "fixer"]));
+      fireEvent.change(select, { target: { value: "fixer" } });
+      fireEvent.change(within(form).getByRole("textbox", { name: "Model" }), { target: { value: " haiku " } });
+      fireEvent.click(within(form).getByRole("button", { name: "Hand over" }));
+      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { type: "fixer", model: "haiku" } }]));
+      cleanup();
+    }
+    // An empty model is the default; closed, nothing is offered.
+    const posts = renderHuman(human());
+    fireEvent.click(within(section("Details")).getByRole("button", { name: "Hand to an agent…" }));
+    const form = screen.getByRole("form", { name: "Hand demo#12 to an agent" });
+    await waitFor(() => expect((within(form).getByRole("combobox", { name: "Type" }) as HTMLSelectElement).options.length).toBe(2));
+    fireEvent.click(within(form).getByRole("button", { name: "Hand over" }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { type: "builder", model: null } }]));
+    cleanup();
+    renderHuman(human({ state: "done", situation: "closed" }));
+    expect(within(section("Details")).queryByRole("button", { name: "Hand to an agent…" })).toBeNull();
+  });
+
+  // Slice G, criterion 4: an agent's task never started is made the developer's, its model cleared.
+  it("offers Make it mine on an agent's task never started, sending the developer's type with no model, and not once started", async () => {
+    const posts = renderHuman(bare({ state: "ready", situation: "notRunning", model: "opus", dirChangeable: true }));
+    const mine = within(rail()).getByRole("button", { name: "Make it mine" });
+    await waitFor(() => expect(mine.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(mine);
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { type: "human", model: null } }]));
+    cleanup();
+    renderHuman(bare({ state: "ready", situation: "notRunning", dirChangeable: false }));
+    expect(buttons()).not.toContain("Make it mine");
+    cleanup();
+    renderHuman(human({ dirChangeable: true }));
+    expect(buttons()).not.toContain("Make it mine");
+  });
 });
 
 describe("the rail's actions and the details' edits", () => {

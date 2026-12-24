@@ -53,11 +53,20 @@ import {
   flowStats,
   usageSummary,
   claudeUsage,
+  addDoc,
+  handedOverLine,
+  heldBy,
+  HANDED_OVER_LINE_START,
+  listDocs,
+  listPullRequests,
+  madeYoursLine,
+  TaskTypeFixedError,
+  TypeNeedsRepositoryError,
 } from "../src/core/index.js";
 import { AGENT_TYPES, HUMAN_TYPE_LINE, HUMAN_TYPES, isHuman, SLICE_TYPES, TASK_TYPES, typeLabel } from "../src/core/task-types.js";
 import { listTypes, typeRules } from "../src/core/custom-types.js";
 import { SETTING_OPTIONS, setSetting } from "../src/core/settings.js";
-import { leadWakeAnswer } from "../src/daemon/messages.js";
+import { contextMessage, leadWakeAnswer } from "../src/daemon/messages.js";
 import { startToolEndpoint, type ToolEndpoint } from "../src/daemon/endpoint.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
 import { agentInstructions, previewInstructions } from "../src/daemon/instructions.js";
@@ -166,12 +175,160 @@ describe("task edit --type", () => {
   it("changes a task never started to or from human, and a human task started by the developer is still never started", () => {
     const a = agent();
     expect(cli("task", "edit", String(a), "--type", "human").out).toBe(`Task ${a} is a human task now.\n`);
+    expect(systemLines(a)).toEqual([madeYoursLine("investigator")]);
     expect(getTask(db, a).type).toBe("human");
     const h = human("mine");
     startTask(db, h);
     readyTask(db, h);
-    expect(cli("task", "edit", String(h), "--type", "investigator").out).toBe(`Task ${h} is an investigator task now.\n`);
+    expect(cli("task", "edit", String(h), "--type", "investigator").out).toBe(
+      `Task ${h} is an investigator task now. Its agent starts afresh from its description and your notes once it is claimed (Ready).\n`,
+    );
     expect(getTask(db, h)).toMatchObject({ type: "investigator", started: false, sessionId: null });
+  });
+});
+
+// Slice G: a human task handed to an agent, with a model (decisions 6, 7, 18 and m4, m8 of ADR 0018).
+describe("the hand-over", () => {
+  // Criterion 1.
+  it("keeps a Backlog task in the Backlog, and puts a Ready or Doing one to Ready, on the model given or the default", () => {
+    const b = human("in the backlog", "backlog");
+    const r = human("ready");
+    const d = human("doing");
+    startTask(db, d);
+    editTask(db, b, { type: "investigator" });
+    editTask(db, r, { type: "designer", model: "haiku" });
+    editTask(db, d, { type: "investigator", model: "sonnet" });
+    expect(getTask(db, b)).toMatchObject({ type: "investigator", state: "backlog", model: null, started: false, sessionId: null });
+    expect(getTask(db, r)).toMatchObject({ type: "designer", state: "ready", model: "haiku", started: false, sessionId: null });
+    expect(getTask(db, d)).toMatchObject({ type: "investigator", state: "ready", model: "sonnet", started: false, sessionId: null });
+  });
+
+  // Criterion 6.
+  it("writes a line naming the type and the model", () => {
+    const r = human("ready");
+    const d = human("doing");
+    startTask(db, d);
+    editTask(db, r, { type: "investigator" });
+    editTask(db, d, { type: "investigator", model: "haiku" });
+    expect(systemLines(r)).toEqual(["Handed by you to an investigator agent, on the default model"]);
+    expect(systemLines(d)).toEqual([STARTED_LINE, "Handed by you to an investigator agent, on model haiku"]);
+    expect(handedOverLine("designer", null).startsWith(HANDED_OVER_LINE_START)).toBe(true);
+    // Any other edit of a human task, or a change between agents' types, writes nothing.
+    const h = human("another");
+    editTask(db, h, { title: "Renamed", priority: "high" });
+    const a = agent("an agent's", "backlog");
+    editTask(db, a, { type: "designer" });
+    expect([...systemLines(h), ...systemLines(a)]).toEqual([]);
+  });
+
+  // Criterion 3, and U3: claimed as a new task once free.
+  it("holds a handed-over task behind an open dependency as a never-started task, and the claim takes it once that is Done", () => {
+    const first = agent("first", "backlog");
+    const d = human("doing", "ready", [first]);
+    closeTask(db, first, "done");
+    startTask(db, d);
+    reopenTask(db, first);
+    editTask(db, d, { type: "investigator" });
+    expect(heldBy(db, d).map((t) => t.id)).toEqual([first]);
+    expect([...listHeld(db).keys()]).toContain(d);
+    expect(claimNextReadyTask(db)).toBeUndefined();
+    closeTask(db, first, "done");
+    expect(claimNextReadyTask(db)).toMatchObject({ id: d, state: "doing" });
+  });
+
+  // Criterion 2's core side: the notes are what the claim keeps for the first run, oldest first.
+  it("gives the claim the developer's notes, oldest first, as kept messages", () => {
+    const d = human("Write hello.sh");
+    noteTask(db, d, "Use bash, not zsh");
+    noteTask(db, d, "Print hello");
+    editTask(db, d, { type: "investigator" });
+    const claimed = claimNextReadyTask(db);
+    expect(claimed?.id).toBe(d);
+    expect(claimed?.kept.map((m) => m.body)).toEqual(["Use bash, not zsh", "Print hello"]);
+  });
+
+  // Criterion 5.
+  it("refuses an agent's started task the change to human, saying why, and so once a handed-over task's agent has started", () => {
+    const a = agent("started");
+    claimNextReadyTask(db);
+    expect(() => editTask(db, a, { type: "human", model: null })).toThrow(TaskTypeFixedError);
+    expect(() => editTask(db, a, { type: "human", model: null })).toThrow(
+      `Task ${a} has started, so it can no longer be made yours: only a task whose agent never started can change hands.`,
+    );
+    // Another change of a started task's type keeps its own text.
+    expect(() => editTask(db, a, { type: "designer" })).toThrow(`Task ${a} has started, so its type can no longer change: its agent follows the routine the type chose.`);
+    const h = human("handed over");
+    editTask(db, h, { type: "investigator" });
+    claimNextReadyTask(db);
+    expect(() => editTask(db, h, { type: "human" })).toThrow(
+      `Task ${h} has started, so it can no longer be made yours: only a task whose agent never started can change hands.`,
+    );
+    expect(cli("task", "edit", String(h), "--type", "human").err).toBe(
+      `Task ${h} has started, so it can no longer be made yours: only a task whose agent never started can change hands.\n`,
+    );
+  });
+
+  // Criterion 7.
+  it("keeps the task's docs and pull requests", () => {
+    const d = human("doing");
+    addDoc(db, { task: d }, "Notes", "what I found");
+    // The developer's link (slice F) is a row of pull_requests as an agent's is.
+    db.prepare("INSERT INTO pull_requests (task_id, url) VALUES (?, ?)").run(d, "https://github.com/o/r/pull/7");
+    startTask(db, d);
+    editTask(db, d, { type: "investigator" });
+    expect(listDocs(db, { task: d }).map((x) => x.title)).toEqual(["Notes"]);
+    expect(listPullRequests(db, d).map((p) => p.url)).toEqual(["https://github.com/o/r/pull/7"]);
+  });
+
+  // Criterion 7: as at creation, a type on a branch needs a repository; the refusal changes nothing.
+  it("refuses a type that works on a branch outside a git repository, changing nothing", () => {
+    const d = human("doing");
+    startTask(db, d);
+    expect(() => editTask(db, d, { type: "builder", model: "haiku" })).toThrow(TypeNeedsRepositoryError);
+    expect(getTask(db, d)).toMatchObject({ type: "human", state: "doing", model: null });
+    expect(systemLines(d)).toEqual([STARTED_LINE]);
+    expect(cli("task", "edit", String(d), "--type", "builder").code).toBe(1);
+  });
+
+  // Criterion 1, from the CLI (the "Test it yourself" of the contract).
+  it("from the CLI: task edit --type --model on a Doing task prints the change, and task show says Ready, the model and the line", () => {
+    const d = human("Write hello.sh");
+    startTask(db, d);
+    noteTask(db, d, "Use bash, not zsh");
+    const r = cli("task", "edit", String(d), "--type", "investigator", "--model", "haiku");
+    expect(r.err).toBe("");
+    expect(r.out).toBe(
+      `Task ${d} runs on model haiku (was the default).\n` +
+        `Task ${d} is an investigator task now. Its agent starts afresh from its description and your notes once it is claimed (Ready).\n`,
+    );
+    const shown = cli("task", "show", String(d)).out;
+    expect(shown).toContain(`#${d} · ready · `);
+    expect(shown).toContain("Model: haiku");
+    expect(shown).toContain("haiku");
+    expect(shown).toContain("Handed by you to an investigator agent, on model haiku");
+    const b = human("later", "backlog");
+    expect(cli("task", "edit", String(b), "--type", "investigator").out).toBe(
+      `Task ${b} is an investigator task now. It stays in the Backlog until you make it Ready.\n`,
+    );
+  });
+
+  // The stats: the agent's wait after a hand-over from Doing is not the developer's Doing.
+  it("ends a Doing period in Your tasks at the hand-over", () => {
+    const d = human("doing");
+    startTask(db, d);
+    editTask(db, d, { type: "investigator" });
+    editTask(db, d, { type: "human" });
+    closeTask(db, d, "done");
+    // Push the lines apart: started at +0, handed over at +10 min, closed at +60 min.
+    const base = Date.parse("2026-12-01T10:00:00.000Z");
+    const at = (ms: number) => new Date(base + ms).toISOString();
+    db.prepare("UPDATE tasks SET created_at = ?, state_since = ? WHERE id = ?").run(at(0), at(3_600_000), d);
+    for (const m of listConversation(db, d).filter((x) => x.kind === "system")) {
+      const when = m.body === STARTED_LINE ? 0 : m.body.startsWith(HANDED_OVER_LINE_START) ? 600_000 : 3_600_000;
+      db.prepare("UPDATE messages SET created_at = ? WHERE id = ?").run(at(when), m.id);
+    }
+    const yours = flowStats(db, { days: 30, now: new Date("2026-12-10T00:00:00.000Z") }).yours;
+    expect(yours.tasks.find((t) => t.id === d)).toMatchObject({ doingMs: 600_000, totalMs: 3_600_000 });
   });
 });
 
@@ -693,6 +850,28 @@ describe("the daemon", () => {
     closeTask(db, h, "done");
     await until(() => stateOf(a).state === "attention", "the agent's task to start and ask");
     expect(starts()).toBe(1);
+  });
+
+  // Slice G, criteria 1 and 2: handed over from Doing with a model, the fake agent starts on that model, from the
+  // description, then the developer's notes in order, each under the heading of a kept message.
+  it("starts a handed-over task on the model given, giving its agent the description and then the notes, in order", async () => {
+    const h = human("Write hello.sh");
+    startTask(db, h);
+    noteTask(db, h, "Use bash, not zsh");
+    noteTask(db, h, "Print hello, world");
+    editTask(db, h, { type: "investigator", model: "haiku" });
+    await start();
+    await until(() => stateOf(h).state === "attention", "the handed-over task to start and ask");
+    await until(() => readFileSync(record, "utf8").includes('"event":"end"'), "the agent's turn to end");
+    const lines = readFileSync(record, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { event: string; args: string[]; text?: string });
+    const launch = lines.find((l) => l.event === "start")!;
+    expect(launch.args[launch.args.indexOf("--model") + 1]).toBe("haiku");
+    expect(lines.find((l) => l.event === "prompt")!.text!.startsWith("Write hello.sh")).toBe(true);
+    expect(lines.filter((l) => l.event === "message").map((l) => l.text)).toEqual([
+      contextMessage("Use bash, not zsh"),
+      contextMessage("Print hello, world"),
+    ]);
+    expect(listConversation(db, h).filter((m) => m.kind === "developer").every((m) => m.deliveredAt !== null)).toBe(true);
   });
 
   it("leaves a Doing human task Doing across a stop and a start, with no line written", async () => {

@@ -6,7 +6,8 @@ import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reo
 /** What can be done to a task from the page, each the same as a CLI command. */
 export type Action = "start" | "ready" | "putback" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
 
-const LABEL: Record<Action, string> = {
+/** The task page's own controls, beside the actions: the hand-over and its reverse (ADR 0018), offered by `handOverable` and `makeMineable`. */
+const LABEL: Record<Action | "handover" | "mine", string> = {
   start: "Start",
   putback: "Put back to Ready",
   ready: "Make ready",
@@ -17,6 +18,8 @@ const LABEL: Record<Action, string> = {
   move: "Move to project…",
   model: "Change model…",
   type: "Change type…",
+  handover: "Hand to an agent…",
+  mine: "Make it mine",
 };
 
 /**
@@ -64,7 +67,8 @@ function agentActionsFor(state: TaskState): Action[] {
 }
 
 export type Request = { action: "start" | "ready" | "putback" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
-  | { action: "model"; model: string | null } | { action: "type"; type: string } | { action: "dir"; dir: string } | { action: "priority"; priority: string };
+  | { action: "model"; model: string | null } | { action: "type"; type: string; developer?: boolean } | { action: "dir"; dir: string } | { action: "priority"; priority: string }
+  | { action: "handover"; type: string; model: string | null };
 
 function perform(id: number, request: Request) {
   switch (request.action) {
@@ -86,7 +90,10 @@ function perform(id: number, request: Request) {
     case "model":
       return editTask(id, { model: request.model });
     case "type":
-      return editTask(id, { type: request.type });
+      // The developer's own type has no model (ADR 0018): the change clears it, as `task edit --default-model` would.
+      return editTask(id, request.developer === true ? { type: request.type, model: null } : { type: request.type });
+    case "handover":
+      return editTask(id, { type: request.type, model: request.model });
     case "dir":
       return editTask(id, { dir: request.dir });
     case "priority":
@@ -104,7 +111,33 @@ const FIELD = "field";
 /** A row of the card's popover: a quiet button the width of the popover; Drop, the first step of a closing, in `danger-ink`. */
 const ROW = `${BUTTON} btn-quiet menu-row`;
 
-type Task = { id: number; project: string; state: TaskState; model: string | null; type: string; developer?: boolean; heldBy?: readonly { id: number; project: string }[] };
+type Task = {
+  id: number;
+  project: string;
+  state: TaskState;
+  model: string | null;
+  type: string;
+  developer?: boolean;
+  heldBy?: readonly { id: number; project: string }[];
+  /** On the task page: whether it is in the Backlog, or Ready and never started (`dirChangeable`). */
+  dirChangeable?: boolean;
+};
+
+/** The title of the Type row's ✎ on a human task's page. */
+export const HAND_OVER_LABEL = LABEL.handover;
+
+/**
+ * Whether the task page offers to hand the developer's own task to an agent (decision 6 of ADR 0018): while open and
+ * not closed, in the Backlog, Ready or Doing.
+ */
+export function handOverable(task: Task): boolean {
+  return task.developer === true && (task.state === "backlog" || task.state === "ready" || task.state === "doing");
+}
+
+/** Whether the task page offers to make an agent's task the developer's (decision 7 of ADR 0018): only one never started. */
+export function makeMineable(task: Task): boolean {
+  return task.developer !== true && task.dirChangeable === true;
+}
 
 /** Why a human task's Start is disabled: what it waits for, or nothing when it is not held. */
 function heldTitle(task: Task): string | undefined {
@@ -263,7 +296,7 @@ export function TypeForm(props: { task: Task; className: string; onDone?: () => 
         className={className}
         onSubmit={(e) => {
           e.preventDefault();
-          action.mutate({ action: "type", type });
+          action.mutate({ action: "type", type, developer: types.find((t) => t.name === type)?.developer === true });
         }}
       >
         <select aria-label="Type" className={FIELD} value={type} disabled={busy} autoFocus onChange={(e) => setType(e.target.value)}>
@@ -279,6 +312,50 @@ export function TypeForm(props: { task: Task; className: string; onDone?: () => 
         <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
           Cancel
         </button>
+      </form>
+      <Refusal error={action.error} />
+    </div>
+  );
+}
+
+/**
+ * Hands the developer's own task to an agent (decision 6 of ADR 0018): one of the agents' types (`developer` false in
+ * `GET /api/types`) and, if wanted, a model (emptied: the default), sent in one edit.
+ */
+export function HandOverForm(props: { task: Task; className: string; onDone?: () => void; onCancel: () => void }) {
+  const { task, className, onDone, onCancel } = props;
+  useEscape(onCancel);
+  const types = (useQuery(typesQuery).data ?? []).filter((t) => t.developer !== true);
+  const [picked, setType] = useState<string | undefined>(undefined);
+  const type = picked ?? types[0]?.name ?? "";
+  const [model, setModel] = useState("");
+  const action = useAction(task, onDone);
+  const busy = action.isPending;
+  return (
+    <div className="flex flex-col gap-2">
+      <form
+        aria-label={`Hand ${task.project}#${task.id} to an agent`}
+        className={className}
+        onSubmit={(e) => {
+          e.preventDefault();
+          action.mutate({ action: "handover", type, model: model.trim() === "" ? null : model.trim() });
+        }}
+      >
+        <select aria-label="Type" className={FIELD} value={type} disabled={busy} autoFocus onChange={(e) => setType(e.target.value)}>
+          {types.map((t) => (
+            <option key={t.name} value={t.name}>
+              {t.icon === "" ? t.name : `${t.icon} ${t.name}`}
+            </option>
+          ))}
+        </select>
+        <input aria-label="Model" className={FIELD} placeholder="default" value={model} disabled={busy} onChange={(e) => setModel(e.target.value)} />
+        <button type="submit" className={SAVE} disabled={busy || type === ""}>
+          Hand over
+        </button>
+        <button type="button" className={PLAIN} disabled={busy} onClick={onCancel}>
+          Cancel
+        </button>
+        <span className="text-xs text-ink-muted">Back to Ready if it was Ready or Doing; its agent starts from the description and your notes.</span>
       </form>
       <Refusal error={action.error} />
     </div>
@@ -458,7 +535,9 @@ export function RailActions({ task }: { task: Task }) {
   const held = (task.heldBy ?? []).length > 0;
   const closing = (["done", "drop"] as const).filter((a) => offered.includes(a));
   const canReopen = reopenable(task.state);
-  if (!stepping && closing.length === 0 && !canReopen && reopened === undefined) return null;
+  const mine = makeMineable(task);
+  const developerType = useQuery(typesQuery).data?.find((t) => t.developer === true)?.name;
+  if (!stepping && closing.length === 0 && !canReopen && !mine && reopened === undefined) return null;
   const cell = `${BUTTON} h-8 w-full px-2`;
   const confirmBox = "flex flex-wrap items-center gap-2 rounded-(--radius-control) border border-line bg-lane p-2";
   return (
@@ -529,6 +608,19 @@ export function RailActions({ task }: { task: Task }) {
               <Refusal error={next.error} />
             </InView>
           )}
+        </div>
+      )}
+      {mine && (
+        // An agent's task never started becomes the developer's (decision 7 of ADR 0018): one click, undone by a hand-over.
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            className={cell}
+            disabled={busy || developerType === undefined}
+            onClick={() => developerType !== undefined && next.mutate({ action: "type", type: developerType, developer: true })}
+          >
+            {LABEL.mine}
+          </button>
         </div>
       )}
       {closing.length > 0 && (
