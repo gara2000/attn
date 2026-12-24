@@ -1605,6 +1605,10 @@ With `review.comments` on (the default; `attn config set review.comments off`, o
 - Comments that come while the agent works, or while the task is paused, wait for its next ask.
 - The comments already there the first time the daemon reads a pull request's comments are never sent: nor those of a review made while the setting was off.
 - Not sent: a comment in a thread resolved on GitHub, a review you have started and not submitted (sent once you submit it), a comment in the pull request's conversation, and a review's summary.
+- Not sent either: a comment by someone who is not the repository's owner, a member of the organisation owning it, or a collaborator invited to it (GitHub's author association, read with the comment), so that on a public repository a stranger cannot give your agents instructions.
+  Such a comment is recorded and wakes nothing, and the task's conversation (`task show`, the task page) says it was held back: its number, author, association, file and line, never its text.
+  In a thread sent for a newer comment, it stands as one line, `(a comment held back by attn: its author cannot write to this repository)`, with neither its author, its text nor its number, and `reply_comment` refuses it.
+  A contributor whose earlier pull requests were merged, a first-time contributor and most review bots are held back too.
 - Sending comments withdraws the task's approval, as a message does.
   When a check failed too at the same round, the comments go first and the CI nudge comes at the agent's next ask.
 - The daemon logs `Task 4: 2 comments on <url> sent to its agent (ask 4-3)`.

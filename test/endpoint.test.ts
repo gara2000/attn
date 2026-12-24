@@ -1638,6 +1638,7 @@ describe("tool endpoint", () => {
     const ghComment = (databaseId: number, body: string) => ({
       databaseId,
       author: { login: "alice" },
+      authorAssociation: "OWNER",
       body,
       createdAt: `2026-12-15T10:00:0${databaseId}Z`,
       state: "SUBMITTED",
@@ -1666,7 +1667,7 @@ describe("tool endpoint", () => {
         outdated: false,
         path: t.path,
         line: t.line,
-        comments: t.comments.map((c) => ({ githubId: c.databaseId, author: "alice", body: c.body, createdAt: c.createdAt })),
+        comments: t.comments.map((c) => ({ githubId: c.databaseId, author: "alice", association: c.authorAssociation, body: c.body, createdAt: c.createdAt })),
       }));
       recordReviewComments(db, pullRequest.id, threads);
       db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${task}, 'question', 'Done.')`);
@@ -1752,7 +1753,7 @@ describe("tool endpoint", () => {
           outdated: false,
           path: t.path,
           line: t.line,
-          comments: t.comments.map((c) => ({ githubId: c.databaseId, author: c.author.login, body: c.body, createdAt: c.createdAt })),
+          comments: t.comments.map((c) => ({ githubId: c.databaseId, author: c.author.login, association: c.authorAssociation ?? "", body: c.body, createdAt: c.createdAt })),
         })),
       );
     /** Send what the next check found, as the daemon does, the task waiting with an ask. */
@@ -1791,6 +1792,7 @@ describe("tool endpoint", () => {
       (file["acme/widgets#7"]![0]!.comments as unknown[]).push({
         databaseId: 3,
         author: { login: "alice" },
+      authorAssociation: "OWNER",
         body: `Copied by hand.\n\n${REPLY_FOOTER}`,
         createdAt: "2026-12-15T10:00:09Z",
         state: "SUBMITTED",
@@ -1816,6 +1818,7 @@ describe("tool endpoint", () => {
       (file["acme/widgets#7"]![0]!.comments as unknown[]).push({
         databaseId: 9,
         author: { login: "alice" },
+      authorAssociation: "OWNER",
         body: "Not quite.",
         createdAt: new Date().toISOString(),
         state: "SUBMITTED",

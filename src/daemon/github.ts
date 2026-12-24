@@ -185,9 +185,11 @@ export function pullRequestStatus(url: string, signal?: AbortSignal): Promise<Pu
 // The comments on a pull request's lines and files: its review threads (slice 1's
 // Findings, task 249), read through GraphQL, which alone says whether a thread is resolved
 // and costs 1 point of 5000 an hour. Conversation comments and reviews' summaries are not in
-// them. Each page is one call, the cursor passed by the function itself.
+// them. Each page is one call, the cursor passed by the function itself. Each comment comes
+// with its author's association with the repository (task 371), which decides whether it may
+// reach an agent (`trustedAuthor` in src/core/index.ts).
 const THREAD_FIELDS = `id isResolved isOutdated path line originalLine subjectType`;
-const COMMENT_FIELDS = `databaseId author{login} body createdAt state`;
+const COMMENT_FIELDS = `databaseId author{login} authorAssociation body createdAt state`;
 const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){
   repository(owner:$owner,name:$name){pullRequest(number:$number){
     reviewThreads(first:100,after:$after){
@@ -205,6 +207,7 @@ interface Page<T> {
 interface CommentNode {
   databaseId?: number;
   author?: { login?: string } | null;
+  authorAssociation?: string;
   body?: string;
   createdAt?: string;
   state?: string;
@@ -259,7 +262,15 @@ function submitted(nodes: CommentNode[]): ReviewThread["comments"] {
   return nodes.flatMap((c) =>
     c.state === "PENDING" || typeof c.databaseId !== "number"
       ? []
-      : [{ githubId: c.databaseId, author: c.author?.login ?? "ghost", body: c.body ?? "", createdAt: c.createdAt ?? "" }],
+      : [
+          {
+            githubId: c.databaseId,
+            author: c.author?.login ?? "ghost",
+            association: typeof c.authorAssociation === "string" ? c.authorAssociation : "",
+            body: c.body ?? "",
+            createdAt: c.createdAt ?? "",
+          },
+        ],
   );
 }
 
