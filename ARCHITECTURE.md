@@ -281,7 +281,7 @@ Every screen but the one of a browser without the page's key sits beside a sideb
 
 Its screens:
 
-- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
+- the board (`/`, tasks as cards for one project or all, in three sections: Needs you (a region each for Attention and Failed, and Agents wait for you: the human tasks an agent's task waits for, `waitedForBy` in the core), In flight (a lane per state: Backlog, Ready, Doing, With lead, Merging) and, with closed tasks shown, Closed (Done, Dropped))
   The lane `Merging` holds the tasks that wait to merge.
   The lane `With lead`, between Doing and Merging and only when it has a card, holds the tasks whose ask is with their lead; a lead that waits for its slices is drawn in Doing with its count of slices Done; a slice's card names its lead.
 - a task (`/tasks/<number>`, two columns: its heading, actions and details at the left, staying in view; at the right a switch between its whole conversation and its whole description, a hold above both, and on the conversation's side a panel of what waits (the open ask, a pause, a failure, a lead waiting) and its message box, in that panel or above the conversation, whose hint says what sending will do from the situation the API gives)

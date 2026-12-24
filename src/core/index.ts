@@ -1598,10 +1598,11 @@ export function listTaskDirs(db: DatabaseSync, project: string): string[] {
 }
 
 /** What `countOpenTasks` counts: a state, or one of the three conditions of a task in Attention that does not wait for the developer. */
-export type CountedState = TaskState | "approved" | "with lead" | "leading";
+export type CountedState = TaskState | "doing by you" | "approved" | "with lead" | "leading";
 
 /**
- * How many open tasks are in each open state, in the order backlog, ready, doing, attention, with lead, leading, approved, failed; states with none are left out.
+ * How many open tasks are in each open state, in the order backlog, ready, doing, doing by you, attention, with lead, leading, approved, failed; states with none are left out.
+ * `doing` counts only agents' tasks, so that "doing N of max" is about agents; `doing by you` counts the human tasks in Doing (ADR 0018), which no agent works.
  * `approved` is not a state: it counts the tasks in Attention that wait to merge, not for the developer (`waitsToMerge`), which `attention` leaves out.
  * Nor are `with lead` (the tasks whose ask is with their lead, `waitsForLead`) and `leading` (the leads that wait for their slices, `leadWaits`): `attention` leaves them out too.
  */
@@ -1609,11 +1610,12 @@ export function countOpenTasks(db: DatabaseSync): { state: CountedState; count: 
   const rows = db
     .prepare(
       `SELECT CASE WHEN ${WAITS_TO_MERGE} THEN 'approved' WHEN ${LEAD_WAITS("t")} THEN 'leading'
-                   WHEN ${WAITS_FOR_LEAD} THEN 'with lead' ELSE t.state END AS state, count(*) AS count
+                   WHEN ${WAITS_FOR_LEAD} THEN 'with lead'
+                   WHEN t.state = 'doing' AND t.type IN (${HUMAN_TYPES_SQL}) THEN 'doing by you' ELSE t.state END AS state, count(*) AS count
        FROM tasks t WHERE t.state NOT IN ('done','dropped') GROUP BY 1`,
     )
     .all() as { state: CountedState; count: number }[];
-  const order: CountedState[] = ["backlog", "ready", "doing", "attention", "with lead", "leading", "approved", "failed"];
+  const order: CountedState[] = ["backlog", "ready", "doing", "doing by you", "attention", "with lead", "leading", "approved", "failed"];
   return order.flatMap((state) => {
     const row = rows.find((r) => r.state === state);
     return row ? [{ state, count: Number(row.count) }] : [];
@@ -1913,8 +1915,9 @@ const HELD = `(t.state = 'ready' AND t.started_at IS NULL AND t.session_id IS NU
                            WHERE x.task_id = t.id AND b.state <> 'done'))`;
 
 // The columns of a TaskRef, for the task `b`.
-const REF_COLUMNS =
-  "b.id, b.state, b.title, b.description, (SELECT p.name FROM projects p WHERE p.id = b.project_id) AS project";
+const refColumns = (b: string): string =>
+  `${b}.id, ${b}.state, ${b}.title, ${b}.description, (SELECT p.name FROM projects p WHERE p.id = ${b}.project_id) AS project`;
+const REF_COLUMNS = refColumns("b");
 
 interface RefRow {
   id: number;
@@ -2003,6 +2006,24 @@ export function listHeld(db: DatabaseSync): Map<number, TaskRef[]> {
 // empty when it is not (no such dependency, not Ready, or already started).
 export function heldBy(db: DatabaseSync, taskId: number): TaskRef[] {
   return heldRows(db, "AND t.id = ?", [taskId]).get(taskId) ?? [];
+}
+
+// Every human task an agent's task waits for (m6 of ADR 0018), with the tasks that wait for it: a human task in Ready
+// or Doing, and a task of another type that depends on it directly and is held (HELD), by number. The one place of the
+// rule that puts a human task under the board's Needs you; a task no agent's task waits for is not in the map.
+export function waitedForBy(db: DatabaseSync): Map<number, TaskRef[]> {
+  const rows = db
+    .prepare(
+      `SELECT x.depends_on AS waited, ${refColumns("t")}
+       FROM tasks h JOIN task_dependencies x ON x.depends_on = h.id JOIN tasks t ON t.id = x.task_id
+       WHERE h.type IN (${HUMAN_TYPES_SQL}) AND h.state IN ('ready', 'doing')
+         AND t.type NOT IN (${HUMAN_TYPES_SQL}) AND ${HELD}
+       ORDER BY x.depends_on, t.id`,
+    )
+    .all() as unknown as (RefRow & { waited: number })[];
+  const waited = new Map<number, TaskRef[]>();
+  for (const r of rows) waited.set(r.waited, [...(waited.get(r.waited) ?? []), toRef(r)]);
+  return waited;
 }
 
 function heldRows(db: DatabaseSync, only: string, args: number[]): Map<number, TaskRef[]> {
