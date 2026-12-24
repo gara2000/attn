@@ -357,6 +357,8 @@ Each move (start, back to Ready, close, reopen) writes a line in the task's conv
 Dependencies work both ways: an agent's task that depends on yours is held until yours is Done, and yours, made Ready while it depends on an open task, is shown held in `task list` and `task show` and cannot be started.
 `task pause`, `task retry`, `task watch` and `task approve` refuse a human task: it has no agent.
 `task tell` still keeps a message on it, as on any task not running.
+On the page, the New task form offers `human`: with it chosen there is no Model field, and Ready means you start it.
+A human task's page shows no Model, Permissions or usage and no box for telling an agent, and its buttons are Start (Ready; disabled while it is held, the page saying what it waits for), Put back to Ready (Doing) and Close as done or Drop (from any open state), each the same move as the command.
 `task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
 An agent's tools neither offer nor accept the type `human`: `create_task` and `file_triage` refuse it, and `edit_task` refuses a change of type to or from it.
 An agent's `ready_task` and `close_task` treat a human task as any task, and refuse one you are working on (Doing): only you put it back to Ready or close it from there.
