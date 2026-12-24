@@ -16,8 +16,21 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 53, which added the author association of a review comment and the reason `untrusted` (task 371): the table is rebuilt with the narrower CHECK and no `association`, the rows held back left out. */
+export const BEFORE_COMMENT_ASSOCIATION = `CREATE TABLE review_comments_old (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, pull_request_id INTEGER NOT NULL REFERENCES pull_requests(id), github_id INTEGER NOT NULL,
+    thread TEXT NOT NULL, path TEXT NOT NULL, line INTEGER, outdated INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0,1)),
+    author TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL,
+    seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), told_at TEXT,
+    not_sent TEXT CHECK (not_sent IN ('existing','resolved','deleted')), posted INTEGER NOT NULL DEFAULT 0 CHECK (posted IN (0,1)),
+    reply_tried_at TEXT, UNIQUE (pull_request_id, github_id));
+  INSERT INTO review_comments_old SELECT id, pull_request_id, github_id, thread, path, line, outdated, author, body, created_at, seen_at, told_at, not_sent, posted, reply_tried_at
+    FROM review_comments WHERE not_sent IS NULL OR not_sent <> 'untrusted';
+  DROP TABLE review_comments; ALTER TABLE review_comments_old RENAME TO review_comments;
+  CREATE INDEX review_comments_thread ON review_comments(pull_request_id, thread, created_at);
+  PRAGMA user_version = 52;`;
 /** Takes a database at the current version back to before step 52, which widened the kind of a hold to `turns` and `stop` and made `usage.hold-at` and `usage.hold-at-weekly` three numbers (task 345): the table is rebuilt with the narrower CHECK, the rows of those kinds left out, and each setting keeps its first number. */
-export const BEFORE_HOLD_LEVELS = `CREATE TABLE holds_old (
+export const BEFORE_HOLD_LEVELS = `${BEFORE_COMMENT_ASSOCIATION} CREATE TABLE holds_old (
     id INTEGER PRIMARY KEY AUTOINCREMENT, limit_key TEXT NOT NULL CHECK (length(limit_key) > 0), since TEXT NOT NULL, until TEXT NOT NULL,
     told_at TEXT, lifted_at TEXT, kind TEXT NOT NULL DEFAULT 'limit' CHECK (kind IN ('limit', 'threshold')));
   INSERT INTO holds_old SELECT id, limit_key, since, until, told_at, lifted_at, kind FROM holds WHERE kind IN ('limit', 'threshold');
