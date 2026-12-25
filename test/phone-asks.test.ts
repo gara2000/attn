@@ -682,7 +682,8 @@ describe("when Telegram does not answer", () => {
     fake.mode = undefined;
     await until(() => fake.sent.length === 1, 8000);
     expect(bodies()[0]).toContain("While Telegram is down");
-    expect(lines).toContain("Telegram: reachable again.");
+    // The send lands before the loop says the outage ended, so wait for the line.
+    await until(() => lines.includes("Telegram: reachable again."), 8000);
     await sleep(150);
     expect(fake.sent).toHaveLength(1);
   });
