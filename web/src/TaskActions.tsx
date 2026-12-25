@@ -432,7 +432,11 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
   if (open === "done" || open === "drop") return <Confirm task={task} what={open} className={MENU} onDone={done} onCancel={cancel} />;
   if (open === "move") return <MoveForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
   if (open === "model") return <ModelForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
-  if (open === "type") return <TypeForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
+  if (open === "type") {
+    // A human task's type is changed by handing it over, as on its page: the type and a model.
+    if (task.developer === true) return <HandOverForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
+    return <TypeForm task={task} className={MENU} onDone={done} onCancel={cancel} />;
+  }
   if (offered.length === 0) return <p className="px-2 py-1 text-sm text-ink-muted">No action applies to it now.</p>;
   return (
     <div className="flex flex-col gap-2">
@@ -450,7 +454,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
               else action.mutate({ action: a });
             }}
           >
-            {LABEL[a]}
+            {a === "type" && task.developer === true ? HAND_OVER_LABEL : LABEL[a]}
           </button>
         ))}
       </div>

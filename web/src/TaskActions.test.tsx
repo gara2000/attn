@@ -371,12 +371,24 @@ describe("a card's menu", () => {
     const labels = (menu: HTMLElement) => within(menu).getAllByRole("button").map((b) => b.textContent);
 
     it.each([
-      ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Change type…"]],
+      ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Hand to an agent…"]],
       ["ready", ["Start", "Close as done", "Drop", "Move to project…"]],
       ["doing", ["Put back to Ready", "Close as done", "Drop", "Move to project…"]],
     ] as const)("offers in %s what its page offers, and never the model", async (state, expected) => {
       renderBoard([human(1, state)]);
       expect(labels(await menuOf(1))).toEqual(expected);
+    });
+
+    it("hands a Backlog one over from its menu with the page's form: the type and the model", async () => {
+      renderBoard([human(1, "backlog")]);
+      fireEvent.click(within(await menuOf(1)).getByRole("button", { name: "Hand to an agent…" }));
+      const form = await screen.findByRole("form", { name: "Hand demo#1 to an agent" });
+      expect(within(form).getAllByRole("button").map((b) => b.textContent)).toEqual(["Hand over", "Cancel"]);
+      expect(within(form).queryByRole("combobox", { name: "Type" })).not.toBeNull();
+      fireEvent.change(await within(form).findByRole("combobox", { name: "Type" }), { target: { value: "fixer" } });
+      fireEvent.change(within(form).getByRole("textbox", { name: "Model" }), { target: { value: "haiku" } });
+      fireEvent.click(within(form).getByRole("button", { name: "Hand over" }));
+      await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/1/edit", contentType: "application/json", body: { type: "fixer", model: "haiku" } }]));
     });
 
     it("starts and puts back like the page's buttons", async () => {
