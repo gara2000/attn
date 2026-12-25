@@ -498,12 +498,15 @@ describe("reading a doc from the phone, through a daemon", () => {
     });
 
     it("sends the ask without them, saying so; a refresh with picks staged and a tap on the /asks list do the same, each time", async () => {
+      // The fallback's answer comes late, as under load: the fake records the send before it answers, the daemon says so after.
+      fake.delayNextAnswer(300);
       await startPhoneDaemon(true, withDoc);
       await until(() => fake.sent.length === 1, "the ask, without the doc button");
       expect(fake.sent[0].text).toContain(DOCS_NOT_SHOWN);
       expect(keyboardOf(1).flat().map((b) => b.text)).not.toContain("📄 Plan");
       expect(keyboardOf(1).flat()).toHaveLength(6);
-      expect(lines.some((l) => l.includes("sent without its doc buttons"))).toBe(true);
+      // Said once Telegram answers, which comes after the fake records the send.
+      await until(() => lines.some((l) => l.includes("sent without its doc buttons")), "the fallback said");
       // A pick: the refresh is refused with the docs, then shown without them, with the pick.
       fake.tap(1, button(1, "1.2 Its number only"));
       await until(() => fake.current(1).text.includes("Picked: 1 → Its number only"), "the pick shown");

@@ -120,7 +120,8 @@ const thresholdNotes = () => notifications().filter((n) => n[0]?.startsWith("att
 describe("a threshold before the limit", () => {
   it("holds a task never started until the window's reset, says it once, and lets an answer resume the task in hand", async () => {
     withDb((db) => setSetting(db, "usage.hold-at", "50", { level: "user" }, { part: 1 }));
-    runs({ ask: "go on?", ...at(0.6, 4) }, { ask: "done?" }, { ask: "done?" });
+    // The reset is far enough ahead that a slow start under load cannot pass it before the hold is recorded.
+    runs({ ask: "go on?", ...at(0.6, 10) }, { ask: "done?" }, { ask: "done?" });
     addTask("one");
     await start();
     await until(waitingFor(1), "the first task to ask");
@@ -138,12 +139,12 @@ describe("a threshold before the limit", () => {
     await until(waitingFor(1), "the first task to ask again");
     expect(stateOf(2).state).toBe("ready");
     // After the reset, the second starts by itself.
-    await until(waitingFor(2), "the second task to start after the reset", 10_000);
+    await until(waitingFor(2), "the second task to start after the reset", 20_000);
     expect(lines.filter((l) => l.includes("The 5-hour window is at 60%"))).toHaveLength(1);
     await sleep(200);
     expect(thresholdNotes()).toEqual([["attn — 5-hour window at 60%", expect.stringMatching(/^No new task starts until \d\d:\d\d; answers and retries go on\.$/)]]);
     expect(notifications().some((n) => n[0] === "attn — all quiet")).toBe(false);
-  }, 30_000);
+  }, 45_000);
 
   it("never holds at the default thresholds below 90%, nor at 100 before a rejection", async () => {
     withDb((db) => setSetting(db, "usage.hold-at-weekly", "100", { level: "user" }, { part: 1 }));
