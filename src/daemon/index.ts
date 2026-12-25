@@ -104,6 +104,7 @@ import {
   settingVariables,
   recordPermissions,
   type PermissionLevel,
+  type KeepAwakeMode,
 } from "../core/index.js";
 import { env } from "../core/env.js";
 import { isHuman } from "../core/task-types.js";
@@ -368,7 +369,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     () => publish(),
     () => {
       const s = settingValue(db, "keep-awake", { level: "user" }, variables());
-      return { on: s.value !== false, offBy: s.origin.kind === "variable" ? `${s.origin.name}=off` : "keep-awake is off" };
+      return { mode: s.value as KeepAwakeMode, offBy: s.origin.kind === "variable" ? `${s.origin.name}=off` : "keep-awake is off" };
     },
   );
 

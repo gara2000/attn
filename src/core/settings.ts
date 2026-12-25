@@ -49,6 +49,8 @@ export interface SettingOption {
   choices?: readonly string[];
   /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
   entries?: { kind: "host" | "path" | "server"; writable?: boolean };
+  /** For a `choice` whose values changed: what an old typed value (`typed`, e.g. `on`) and an old stored value (`stored`, by its JSON text, e.g. `true`) mean now. */
+  aliases?: { typed?: Readonly<Record<string, string>>; stored?: Readonly<Record<string, string>> };
   /** One line said each time a value or an entry is set, after it is stored (`config set` prints it). */
   notice?: string;
   /** For a `text`: the value is a directory, absolute or `~/…`, that must exist when it is set (`checkValue`); stored as its absolute path. */
@@ -101,6 +103,10 @@ export type PermissionLevel = "confined" | "full";
 
 /** What each number of `usage.hold-at` and `usage.hold-at-weekly` holds, in order (task 345). */
 export const HOLD_LEVEL_NAMES = ["new tasks", "turns", "stop"] as const;
+
+/** When the Mac is kept awake (`keep-awake`, task 389): while agents work, always on the power adapter, always, never. */
+export const KEEP_AWAKE_MODES = ["agents", "adapter", "always", "off"] as const;
+export type KeepAwakeMode = (typeof KEEP_AWAKE_MODES)[number];
 
 /** Every option, in the order lists show them. */
 export const SETTING_OPTIONS: readonly SettingOption[] = [
@@ -171,12 +177,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
   },
   {
     key: "keep-awake",
-    kind: "onoff",
-    default: true,
-    defaultText: "on",
+    kind: "choice",
+    choices: KEEP_AWAKE_MODES,
+    // Before task 389 it was on or off.
+    aliases: { typed: { on: "agents" }, stored: { true: "agents", false: "off" } },
+    default: "agents",
+    defaultText: "agents",
     levels: ["user"],
     variable: "ATTN_KEEP_AWAKE",
-    about: "Keep the Mac awake while agents run",
+    about: "When the Mac is kept awake: while agents work, always on the power adapter, always, or never (off)",
     group: "Machine",
   },
   {
@@ -427,6 +436,11 @@ export function settingOption(key: string): SettingOption {
   return option;
 }
 
+/** What an old value means now, if it is one of `aliases` (own keys only). */
+function aliasOf(aliases: Readonly<Record<string, string>> | undefined, value: string): string | undefined {
+  return aliases !== undefined && Object.hasOwn(aliases, value) ? aliases[value] : undefined;
+}
+
 /** The value as stored, checked against its option's kind; throws SettingValueError. */
 export function checkValue(option: SettingOption, text: string): SettingStored {
   const value = text.trim();
@@ -448,6 +462,8 @@ export function checkValue(option: SettingOption, text: string): SettingStored {
       return value === "on";
     case "choice": {
       const choices = option.choices ?? [];
+      const alias = aliasOf(option.aliases?.typed, value);
+      if (alias !== undefined) return alias;
       if (!choices.includes(value)) throw new SettingValueError(option, `takes one of: ${choices.join(", ")}.`);
       return value;
     }
@@ -729,8 +745,10 @@ function stored(db: DatabaseSync, key: string, at: Target): SettingStored | unde
     .prepare("SELECT value FROM settings WHERE level = ? AND key = ? AND project_id IS ? AND repository IS ?")
     .get(at.level, key, at.projectId, at.repository) as { value: string } | undefined;
   if (row === undefined) return undefined;
-  const value: unknown = JSON.parse(row.value);
-  return fits(settingOption(key), value) ? value : undefined;
+  const option = settingOption(key);
+  const alias = aliasOf(option.aliases?.stored, row.value);
+  const value: unknown = alias ?? JSON.parse(row.value);
+  return fits(option, value) ? value : undefined;
 }
 
 /** A value that needs its warning confirmed was set without the confirmation (ADR 0013, m8). */

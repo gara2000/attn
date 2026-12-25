@@ -1211,7 +1211,7 @@ The options:
 - `agents.tasks-per-task` (for you or a project, the project's wins): how many tasks one task's agent may create with `create_task` and `file_triage` together, closed and dropped ones counted, a whole number from 1 to 1000, default 20.
   It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
-- `keep-awake` (for you): `on` or `off`, default `on`; whether the Mac is kept awake while agents run.
+- `keep-awake` (for you): when the Mac is kept awake, `agents` (while agents work, the default), `adapter` (always while on the power adapter), `always` or `off`; an older `on` is read as `agents`.
 - `usage.hold-at` (for you): three shares in percent of the 5-hour window, 1 to 100, default `90 / 100 / 100`, one per level (below, in "Before the limit"): from the first no task never started is started, from the second no task starts or resumes and agents at work finish their turn, from the third agents at work are also stopped; set as `80,90,95`, or one with `--level <n>`.
 - `usage.hold-at-weekly` (for you): the same three for the weekly windows, weekly and Fable weekly, default `100 / 100 / 100`; 100 holds nothing before the limit.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
@@ -1468,14 +1468,22 @@ The token appears in no log, not in `daemon.json`, not in the settings and in no
 
 ### Keeping the Mac awake
 
-While at least one agent is working, the daemon keeps the Mac from going to sleep by itself (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual.
-Only idle sleep is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for still happens.
+The setting `keep-awake` chooses when the daemon keeps the Mac from going to sleep by itself:
+
+- `agents` (the default): while at least one agent is working (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual.
+- `adapter`: always, for as long as the daemon runs, while the Mac is on the power adapter (`caffeinate -s -w <daemon pid>`); on battery the Mac sleeps as usual.
+  Choose it to keep the phone's bot answering with the lid open and the display off.
+- `always`: always, for as long as the daemon runs, on the adapter or on battery (`caffeinate -i -w <daemon pid>`).
+- `off`: never.
+
+Only sleep by itself is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for (closing the lid, the Apple menu) still happens.
 It ends with the daemon, however the daemon ends.
-`attn status` and the Status screen say whether it is on and for how many agents.
+`attn status` and the Status screen say whether it is on and why: for how many agents, always on the power adapter, or always.
+`pmset -g assertions` lists attn's `caffeinate` while it holds.
 Set where you run `attn start`:
 
-- `attn config set keep-awake off` turns it off, `on` turns it back on, with no restart.
-- `ATTN_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored.
+- `attn config set keep-awake adapter` (or `agents`, `always`, `off`) acts with no restart; `on`, as before, is `agents`.
+- `ATTN_KEEP_AWAKE=off` turns it off in the daemon started with it, whatever is stored; it takes the other values too.
 
 Where there is no `caffeinate` (not macOS), nothing changes except that `attn status` says the Mac is not being kept awake.
 

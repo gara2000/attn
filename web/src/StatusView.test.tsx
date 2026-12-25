@@ -15,7 +15,7 @@ const status: StatusResponse = {
   installed: "attn 0.1.0 (abc1234)",
   startedAt: "2026-11-27T09:30:00.000Z",
   maxAgents: 2,
-  awake: { holding: true, agents: 1 },
+  awake: { holding: true, agents: 1, mode: "agents" },
   counts: [
     { state: "backlog", count: 3 },
     { state: "doing", count: 1 },
@@ -44,10 +44,14 @@ describe("Status", () => {
   it("says whether the Mac is kept awake", () => {
     const { rerender } = render(<Status status={status} />);
     expect(screen.getByText("Kept awake, for 1 agent")).toBeTruthy();
-    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0 } }} />);
+    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, mode: "agents" } }} />);
     expect(screen.getByText("Not kept awake (no agent is working)")).toBeTruthy();
-    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, unavailable: "off" } }} />);
+    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, mode: "off", unavailable: "off" } }} />);
     expect(screen.getByText(/ATTN_KEEP_AWAKE=off/)).toBeTruthy();
+    rerender(<Status status={{ ...status, awake: { holding: true, agents: 0, mode: "adapter" } }} />);
+    expect(screen.getByText("Kept awake, always on the power adapter")).toBeTruthy();
+    rerender(<Status status={{ ...status, awake: { holding: true, agents: 2, mode: "always" } }} />);
+    expect(screen.getByText("Kept awake, always")).toBeTruthy();
   });
 
   it("says to restart when the installed build is not the running one, and nothing when it is", () => {

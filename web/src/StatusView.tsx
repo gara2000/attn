@@ -8,14 +8,15 @@ import { StateIcon, type ColumnState } from "./stateColour.js";
 const since = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-const awakeText = (a: StatusResponse["awake"]) =>
-  a.holding
-    ? `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"}`
-    : a.unavailable === "off"
-      ? `Not kept awake (${a.offBy ?? "ATTN_KEEP_AWAKE=off"})`
-      : a.unavailable === "unavailable"
-        ? "Not kept awake (not available here)"
-        : "Not kept awake (no agent is working)";
+function awakeText(a: StatusResponse["awake"]): string {
+  if (a.holding && a.mode === "adapter") return "Kept awake, always on the power adapter";
+  if (a.holding && a.mode === "always") return "Kept awake, always";
+  // A daemon of an older build says no mode: it held only for agents.
+  if (a.holding) return `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"}`;
+  if (a.unavailable === "off") return `Not kept awake (${a.offBy ?? "ATTN_KEEP_AWAKE=off"})`;
+  if (a.unavailable === "unavailable") return "Not kept awake (not available here)";
+  return "Not kept awake (no agent is working)";
+}
 
 /** Each counted state's icon and name, in `countOpenTasks`' order; "doing by you", "with lead", "leading" and "approved" are counts of their own. */
 const COUNTED: Record<StatusResponse["counts"][number]["state"], { icon: ColumnState; name: string }> = {
