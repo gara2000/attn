@@ -2377,6 +2377,7 @@ async function main(argv: string[]): Promise<number> {
     }
     const db = openDatabase();
     try {
+      const before = changesType ? getTask(db, Number(id)) : undefined;
       const { task, previousModel } = editTask(db, Number(id), {
         ...(changesModel ? { model: defaultModel ? null : model } : {}),
         ...(description !== undefined ? { description } : {}),
@@ -2416,7 +2417,17 @@ async function main(argv: string[]): Promise<number> {
         process.stdout.write(`Task ${task.id} has priority ${priorityLabel(task.priority)} now.\n`);
       }
       if (changesType) {
-        process.stdout.write(`Task ${task.id} is ${article(task.type)} ${task.type} task now.\n`);
+        // A hand-over (ADR 0018): the type was the developer's own and is an agent's now.
+        const handedOver = before !== undefined && isHuman(before.type) && !isHuman(task.type);
+        process.stdout.write(
+          `Task ${task.id} is ${article(task.type)} ${task.type} task now.` +
+            (!handedOver
+              ? ""
+              : task.state === "backlog"
+                ? " It stays in the Backlog until you make it Ready."
+                : " Its agent starts afresh from its description and your notes once it is claimed (Ready).") +
+            "\n",
+        );
       }
       if (changesDependencies) {
         const now = listDependencies(db, task.id);

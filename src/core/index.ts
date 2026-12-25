@@ -1112,8 +1112,13 @@ export class TypeGoneError extends Error {
 }
 
 export class TaskTypeFixedError extends Error {
-  constructor(taskId: number) {
-    super(`Task ${taskId} has started, so its type can no longer change: its agent follows the routine the type chose.`);
+  /** `toHuman`: the change asked was to the developer's own type (decision 7 of ADR 0018). */
+  constructor(taskId: number, toHuman = false) {
+    super(
+      toHuman
+        ? `Task ${taskId} has started, so it can no longer be made yours: only a task whose agent never started can change hands.`
+        : `Task ${taskId} has started, so its type can no longer change: its agent follows the routine the type chose.`,
+    );
     this.name = "TaskTypeFixedError";
   }
 }
@@ -1708,6 +1713,8 @@ export function closeTask(db: DatabaseSync, id: number, outcome: CloseOutcome, o
 // refusals of setDependencies; a refusal changes nothing else either.
 // `type` names its type (null: none), with the refusals of createTask; the type chose
 // the routine its agent follows, so it is refused once the task has first started.
+// A human task (which never starts) given an agent's type is handed over: a Ready or Doing one goes
+// to Ready, and `handedOverLine` is written; an agent's task made human gets `madeYoursLine`.
 // `title` is its short name (null: none), with the refusals of createTask; it names the
 // task and is no part of what its agent was told, so it changes at any time.
 // Returns the task as changed, and the model and description it had.
@@ -1751,7 +1758,7 @@ function changeTask(
     const { started_at } = db.prepare("SELECT started_at FROM tasks WHERE id = ?").get(current.id) as {
       started_at: string | null;
     };
-    if (started_at !== null) throw new TaskTypeFixedError(current.id);
+    if (started_at !== null) throw new TaskTypeFixedError(current.id, isHuman(changes.type.trim()) && !isHuman(current.type));
     type = checkType(db, changes.type, dir, offered);
   } else if (changes.dir !== undefined) {
     type = checkType(db, current.type, dir, offered);
@@ -1767,11 +1774,22 @@ function changeTask(
   if (model === undefined && description === undefined && changes.type === undefined && changes.title === undefined && changes.dir === undefined && changes.priority === undefined) {
     return { task: toTask(current), ...previous };
   }
+  // A hand-over (decision 6 of ADR 0018): a human task given to an agent counts as never started, so a Ready or
+  // Doing one goes to Ready (m4), where the claim takes it as a new task; the move is a line of its conversation (m8).
+  const handedOver = isHuman(current.type) && !isHuman(type);
+  const madeYours = !isHuman(current.type) && isHuman(type);
+  const back = handedOver && (current.state === "ready" || current.state === "doing") ? `, ${setState("'ready'")}` : "";
   const row = db
     .prepare(
-      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ?, priority = ? WHERE id = ? RETURNING ${COLUMNS}`,
+      `UPDATE tasks SET model = ?, title = ?, description = ?, type = ?, dir = ?, priority = ?${back} WHERE id = ? RETURNING ${COLUMNS}`,
     )
     .get(model === undefined ? current.model : model, title, description ?? current.description, type, dir, priority, current.id) as unknown as TaskRow;
+  if (handedOver || madeYours) {
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+      current.id,
+      handedOver ? handedOverLine(type, row.model) : madeYoursLine(current.type),
+    );
+  }
   return { task: toTask(row), ...previous };
 }
 
@@ -2470,6 +2488,13 @@ export const REOPENED_LINE = "Reopened by you";
 export const STARTED_LINE = "Started by you";
 /** The line attn writes in a human task's conversation when the developer puts it back from Doing to Ready (`readyTask`). */
 export const PUT_BACK_LINE = "Put back to Ready by you";
+/** What the line of a hand-over begins with: a human task given to an agent (`changeTask`, decision 6 of ADR 0018). */
+export const HANDED_OVER_LINE_START = "Handed by you to ";
+/** The line attn writes when the developer hands a human task to an agent of `type`, on its own `model` or the default. */
+export const handedOverLine = (type: string, model: string | null): string =>
+  `${HANDED_OVER_LINE_START}${article(type)} ${type} agent, on ${model === null ? "the default model" : `model ${model}`}`;
+/** The line attn writes when the developer makes an agent's task never started their own (decision 7 of ADR 0018). */
+export const madeYoursLine = (was: string): string => `Made your own task by you (was ${was})`;
 
 // Fail a task only if it is Doing, with attn's line in its conversation (from which
 // `flowStats` measures the time it spent Failed). Returns whether anything changed.
@@ -5607,7 +5632,7 @@ export function flowStats(
 
 /**
  * The times of the human tasks closed as Done in the period (`inPeriod`, with its `args`), read from
- * their own lines (`STARTED_LINE`, `PUT_BACK_LINE`, the close line) and timestamps. Not started runs
+ * their own lines (`STARTED_LINE`, `PUT_BACK_LINE`, a hand-over's line, the close line) and timestamps. Not started runs
  * from creation to the first start (all of it when never started, even closed from the Backlog),
  * Doing is each start to the put back or the close, added up; a reopened task is read as `flowStats`
  * reads one: by its last close, from its creation.
@@ -5624,9 +5649,9 @@ function yourTasks(db: DatabaseSync, inPeriod: string, args: (string | number | 
     .prepare(
       `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
        WHERE m.kind = 'system' AND t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod}
-         AND (m.body IN (?, ?, ?) OR m.body LIKE ? || '%') ORDER BY m.id ASC`,
+         AND (m.body IN (?, ?, ?) OR m.body LIKE ? || '%' OR m.body LIKE ? || '%') ORDER BY m.id ASC`,
     )
-    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE, CLOSED_LINE_START) as unknown as { task_id: number; body: string; created_at: string }[];
+    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE, CLOSED_LINE_START, HANDED_OVER_LINE_START) as unknown as { task_id: number; body: string; created_at: string }[];
   const tasks = rows.map((r): HumanTaskTimes => {
     const created = Date.parse(r.created_at);
     const done = Date.parse(r.state_since);

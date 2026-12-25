@@ -109,6 +109,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
   The developer's notes on it are `noteTask` there (`task note`, `POST /api/tasks/<n>/notes`): a `developer` entry never handed over, changing no state and withdrawing no approval (decision 19); `tellTaskWithin` refuses a human task (`HumanTaskTellError`), and `noteTask` any other (`NotHumanNoteError`).
+  The hand-over (decision 6) is a change of type in `changeTask` there, and nowhere else: a human task given an agent's type goes from Ready or Doing to Ready (a Backlog one stays) and gets `handedOverLine`; an agent's task never started made human gets `madeYoursLine`.
+    Since a human task never stamps `started_at` or a session, a handed-over task is claimed and held as a task never started, and its notes reach the first run as kept messages (`undeliveredContext`).
+    `TaskTypeFixedError` words the refusal of a started task made human apart.
+    The page's controls are `HandOverForm` (the Type row's ✎, `handOverable`) and **Make it mine** in `RailActions` (`makeMineable`), in `web/src/TaskActions.tsx`.
   `task list --mine` keeps human tasks and `--agents` the others.
   Which human tasks an agent's task waits for (the board's Agents wait for you, under Needs you) is `waitedForBy` in `src/core/index.ts`, and nowhere else.
   The page reads `developer` and `waitedForBy` from `GET /api/tasks`, and `developer` from `GET /api/types` and `GET /api/tasks/<id>`, never a type's name; the board's Mine / Agents / All is `byWho` in `web/src/BoardView.tsx`, kept as `?who=`.

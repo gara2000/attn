@@ -327,6 +327,7 @@ attn task edit 5 --type builder                        # Task 5 is a builder tas
 ```
 
 The type can be changed until the task first starts, never removed; after that `task edit --type` is refused (`Task 5 has started, so its type can no longer change: …`).
+A human task never starts in that sense (no agent runs it), so its type can change while it is open: that is handing it to an agent (see Tasks you work yourself, below).
 An agent gives a type to every task it creates with `create_task` and every problem it files with `file_triage`.
 A task from before types got one when attn upgraded its store: `builder` if it had worked on a branch or registered a pull request, `investigator` otherwise.
 Attn checks a typed task's hand-back: when the agent of a `builder` or `fixer` task hands back without having registered a pull request, that of an `investigator` without a doc `Findings` on its task, or that of a `designer` without a doc `Decision` (or one whose title starts with `ADR`) on its task, the hand-back is refused and the agent is told what is missing, so you are not disturbed for it.
@@ -369,6 +370,17 @@ An agent's `create_task` can create a human task for you, in the Backlog with no
 `file_triage` refuses the type `human`, and `edit_task` refuses a change of type to or from it.
 An agent's `ready_task` and `close_task` treat a human task as any task, and refuse one you are working on (Doing): only you put it back to Ready or close it from there.
 `task edit --type` changes a task never started to or from `human`, as any type; a human task you started still counts as never started, since no agent ran it.
+Handing a human task to an agent is `task edit <id> --type <agent type> [--model <name>]`, at any time while it is open (Backlog, Ready or Doing), to any type but `human`, a custom type or `lead` included:
+  `attn task edit 1 --type investigator --model haiku` prints `Task 1 is an investigator task now. Its agent starts afresh from its description and your notes once it is claimed (Ready).`
+  A task in the Backlog stays there (`It stays in the Backlog until you make it Ready.`); one Ready or Doing goes to Ready, and is then claimed, and held by its dependencies, as a task never started.
+  It runs on the model given, else on the default, and its conversation gets the line `Handed by you to an investigator agent, on model haiku`.
+  Its agent's first run is given the description, then your notes, oldest first, as messages kept for it.
+  Its docs and its pull requests stay on it: a pull request you linked stays registered and counts as registered for a builder's or a fixer's hand-back, and its agent may register its own too.
+  A type that works on a branch is refused outside a git repository, as at creation.
+  Once its agent has started, it can no longer be made yours again.
+An agent's task that never started becomes yours with `task edit <id> --type human` (`--default-model` too if it has a model), with the line `Made your own task by you (was builder)`; one that has started is refused (`Task 5 has started, so it can no longer be made yours: only a task whose agent never started can change hands.`).
+On a human task's page, the ✎ beside **Type** (Backlog, Ready or Doing) is **Hand to an agent…**: it opens a form with the agents' types, a **Model** field (empty: the default) and **Hand over**.
+On the page of an agent's task that never started (Backlog, or Ready and never started), **Make it mine** under the heading makes it yours, its model removed.
 `attn status` and the Status screen count a human task in Doing as `doing by you`, apart from `doing`, so that `doing 2 of 10` counts only agents.
 On the board, a human task's card is edged in its own colour with its type marked (🙋 human), and shows no model and no permissions; **Mine / Agents / All** shows yours, the agents' or both (see The board, below).
 
@@ -702,6 +714,8 @@ Each card's **⋯** opens a popover headed "Actions for demo#3", with the task's
   On the task page: the ✎ beside **Model** in the details.
 - **Change type…** (Backlog): `attn task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
   On the task page: a click on **Type**'s value in the details, then on the type, changes it at once.
+  On a human task's page the ✎ beside **Type** is **Hand to an agent…** instead, in the Backlog, Ready and Doing (see Tasks you work yourself).
+- **Make it mine** (an agent's task never started, on the task page only): `attn task edit --type human --default-model`.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
 Each lane's title and each card carry the icon of its state, in the state's colour.

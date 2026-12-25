@@ -12,7 +12,7 @@ import { Activity } from "./Activity.js";
 import { Attachments, AttachmentRows } from "./Attachments.js";
 import { StatePill } from "./stateColour.js";
 import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
-import { actionsFor, DirForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useEscape, useOtherProjects } from "./TaskActions.js";
+import { actionsFor, DirForm, HAND_OVER_LABEL, handOverable, HandOverForm, InView, ModelForm, priorityChangeable, RailActions, useAction, useEscape, useOtherProjects } from "./TaskActions.js";
 import { Properties, type Fact } from "./Properties.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
@@ -46,7 +46,7 @@ const short = (iso: string) => new Date(iso).toLocaleString([], { month: "short"
  * A refusal of a pick is shown under the properties.
  */
 function Details({ task }: { task: TaskDetail }) {
-  const [editing, setEditing] = useState<"model" | "dir" | undefined>(undefined);
+  const [editing, setEditing] = useState<"model" | "dir" | "handover" | undefined>(undefined);
   const types = useQuery(typesQuery).data;
   const icon = iconOf(types, task.type);
   const others = useOtherProjects(task.project);
@@ -80,13 +80,20 @@ function Details({ task }: { task: TaskDetail }) {
       name: "Type",
       icon: Shapes,
       value: <TypeBadge type={task.type} icon={icon} tone="text-ink-strong" />,
-      ...(offered.includes("type")
+      // The developer's own task is handed to an agent, type and model in one form (decision 6 of ADR 0018).
+      ...(handOverable(task)
         ? {
-            choices: typeChoices.map((t) => ({ value: t.name, label: t.icon === "" ? t.name : `${t.icon} ${t.name}` })),
-            current: task.type,
-            ...choose((type) => picked.mutate({ action: "type", type })),
+            edit: () => setEditing("handover"),
+            editLabel: HAND_OVER_LABEL,
+            ...(editing === "handover" ? { editor: <HandOverForm task={task} className={editForm} onDone={stop} onCancel={stop} /> } : {}),
           }
-        : {}),
+        : offered.includes("type")
+          ? {
+              choices: typeChoices.map((t) => ({ value: t.name, label: t.icon === "" ? t.name : `${t.icon} ${t.name}` })),
+              current: task.type,
+              ...choose((type) => picked.mutate({ action: "type", type, developer: types?.find((t) => t.name === type)?.developer === true })),
+            }
+          : {}),
     },
     {
       name: "Priority",
