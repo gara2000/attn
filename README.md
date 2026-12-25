@@ -740,6 +740,8 @@ The view chosen is in the address (`/tasks/12?view=activity`, also `view=convers
 While the task is Doing it is live: each message of the agent appears whole as soon as Claude Code writes it, without reloading.
 Otherwise it shows the last run read back, ending with its end or its interruption; a task whose agent never ran says "The agent has not run on this task yet.".
 The view follows the latest line while you are at the bottom of the page; scrolled up, it stays where you are and offers **Jump to latest**.
+On a task that waits for you (a question, a pause, a failure, a lead waiting for its slices), Activity shows what waits as one line, with the same words as the panel's heading on Conversation and a link **Open in Conversation**, so that the run starts right under it; the question, its decisions and its answer box are on Conversation, and a draft typed there is kept.
+While the agent works, the message box with **Pause** and **Send now** stays above the run.
 It only reads: the panel of what waits and the message box, with **Pause** and **Send now**, stay above it, and a message sent from there shows the agent's reaction in it.
 It asks the daemon for news only while it is chosen and the browser tab is shown, and carries on from where it was when you come back.
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).

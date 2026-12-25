@@ -1188,6 +1188,104 @@ describe("the Activity view and the view in the address (task 384)", () => {
   });
 });
 
+describe("what waits on the Activity view: one line (task 395)", () => {
+  const RUN = { run: 0, position: "0.1", doing: false, blocks: [{ kind: "text", text: "Looking at the files." }] };
+  const LEAD = { id: 9, project: "demo" };
+  const at = (address: string, task: TaskDetail) =>
+    renderAt(address, (url) => (url.pathname === "/api/tasks/12/activity" ? (url.searchParams.has("after") ? { ...RUN, blocks: [] } : RUN) : task));
+  /** The panel's heading as Conversation shows it. */
+  const panelHeading = () => document.querySelector<HTMLElement>("[data-callout] header span")!.textContent;
+  const theLine = () => document.querySelector<HTMLElement>("[data-waits-line]")!;
+
+  const KINDS: [string, TaskDetail, string][] = [
+    ["a question", detail({ conversation: [question(1)] }), "Waiting for you"],
+    ["a question on an approved task", detail({ approved: true, conversation: [question(1)] }), "Approved: waits to merge, not for you"],
+    ["a question with its lead", detail({ lead: LEAD, withLead: LEAD, conversation: [question(1)] }), "With its lead demo#9, not with you"],
+    ["a lead waiting for its slices", detail({ type: "lead", leadWaiting: true, conversation: [question(1, { askKind: "waiting", text: "Waiting for demo#10." })] }), "Waits for its slices: nothing is asked of you"],
+    ["a pause", bare({ state: "attention", situation: "paused" }), "Paused by you"],
+    ["a failure", bare({ state: "failed", failureReason: "exited without asking" }), "Failed"],
+  ];
+
+  for (const [name, task, heading] of KINDS) {
+    it(`says ${name} in one line on Activity, with the panel's heading and a link, and shows no answer box or ask`, async () => {
+      at("/tasks/12?view=conversation", task);
+      await screen.findByRole("heading", { level: 1, name: "demo#12" });
+      expect(panelHeading()).toBe(heading);
+      fireEvent.click(view("Activity"));
+      const line = theLine();
+      const link = within(line).getByRole("link", { name: "Open in Conversation" });
+      expect(line.textContent).toBe(`${heading}Open in Conversation`);
+      expect(line.querySelector("span")!.textContent).toBe(heading);
+      expect(link.textContent).toBe("Open in Conversation");
+      expect(within(line).queryByRole("textbox")).toBeNull();
+      expect(line.textContent).not.toContain("Apples or pears");
+      // The panel is kept, hidden: its ask, its decisions and its box are not shown.
+      expect(document.querySelector("[data-callout]")!.closest("[hidden]")).not.toBeNull();
+      if (!name.includes("failure")) expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.queryByText("Apples or pears?")).toBeNull();
+    });
+  }
+
+  it("shows nothing for a task with nothing waiting that does not work, and keeps a hold's panel above every view", async () => {
+    at("/tasks/12?view=activity", bare({ state: "ready", situation: "notRunning", heldBy: [{ id: 3, project: "demo", state: "doing", title: "Base" }] }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    await within(section("Activity")).findByRole("list", { name: "Activity" });
+    expect(document.querySelector("[data-waits-line]")).toBeNull();
+    expect(screen.getByText(/waits for/i)).toBeTruthy();
+    cleanup();
+    at("/tasks/12?view=activity", bare({ state: "done", situation: "closed" }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    await within(section("Activity")).findByRole("list", { name: "Activity" });
+    expect(document.querySelector("[data-waits-line]")).toBeNull();
+    const above = document.querySelector<HTMLElement>("[data-above-views]")!;
+    expect(above.matches(":empty")).toBe(true);
+  });
+
+  it("puts the line above the run and its link takes the page to the conversation, where the panel is whole", async () => {
+    const page = at("/tasks/12?project=demo&view=activity", detail({ conversation: [question(1)] }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const list = await within(section("Activity")).findByRole("list", { name: "Activity" });
+    expect(before(theLine(), list)).toBe(true);
+    fireEvent.click(within(theLine()).getByRole("link", { name: "Open in Conversation" }));
+    expect(page.address()).toBe("/tasks/12?project=demo&view=conversation");
+    expect(view("Conversation").getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector("[data-waits-line]")).toBeNull();
+    expect(document.querySelector("[data-field=question]")!.closest("[hidden]")).toBeNull();
+    expect(screen.getByRole("form", { name: "Message to demo#12" })).toBeTruthy();
+  });
+
+  it("keeps a draft typed in the panel's answer box on Conversation after going to Activity and back", async () => {
+    at("/tasks/12?view=conversation", detail({ conversation: [question(1)] }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const box = screen.getByRole("textbox", { name: /^Your message to demo#12/ });
+    fireEvent.change(box, { target: { value: "pears, please" } });
+    fireEvent.click(view("Activity"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(view("Conversation"));
+    const again = screen.getByRole("textbox", { name: /^Your message to demo#12/ }) as HTMLTextAreaElement;
+    expect(again).toBe(box);
+    expect(again.value).toBe("pears, please");
+  });
+
+  it("has the message box with Pause and Send now above the run while the agent works, and nothing above it when nothing waits and the agent does not", async () => {
+    at("/tasks/12?view=activity", bare({ state: "doing", situation: "working" }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    const list = await within(section("Activity")).findByRole("list", { name: "Activity" });
+    const box = screen.getByRole("form", { name: "Message to demo#12" });
+    expect(before(box, list)).toBe(true);
+    expect(within(box).getByRole("button", { name: "Pause" })).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "Send now" })).toBeTruthy();
+    expect(document.querySelector("[data-waits-line]")).toBeNull();
+    cleanup();
+    at("/tasks/12?view=activity", bare({ state: "done", situation: "closed" }));
+    await screen.findByRole("heading", { level: 1, name: "demo#12" });
+    await within(section("Activity")).findByRole("list", { name: "Activity" });
+    expect(screen.queryByRole("form", { name: "Message to demo#12" })).toBeNull();
+    const above = document.querySelector<HTMLElement>("[data-above-views]")!;
+    expect(above.querySelector(":scope > :not([hidden])")).toBeNull();
+  });
+});
+
 describe("a human task, the developer's own (ADR 0018)", () => {
   const human = (more: Partial<TaskDetail> = {}) =>
     bare({ type: "human", developer: true, state: "ready", situation: "notRunning", model: null, modelUsed: null, permissions: "confined", usage: "12k tokens", ...more });

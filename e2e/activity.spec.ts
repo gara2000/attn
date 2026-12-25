@@ -14,6 +14,10 @@ test.beforeAll(async () => {
       { activity: true, sleepMs: 15_000, sleepAfterMs: 0, askAfter: "Stopped as you asked. All right?" },
       // The scrolling: three steps of 5 s.
       { activity: true, sleepMs: 15_000 },
+      // The scrolling task's next turn, after the nudge to ask: it asks, so that no earlier task is at work when the next one starts.
+      { ask: "Anything else?" },
+      // What waits as one line (task 395): its steps, then its question.
+      { activity: true, ask: "Which port should it use?" },
     ]),
     FAKE_AGENT_RECORD: "agent.jsonl",
   });
@@ -136,4 +140,35 @@ test("the view is in the address; the breadcrumb's Board goes without it; a task
   await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?project=default&view=activity$`));
   await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: "Board" }).click();
   await expect(page).toHaveURL(new RegExp(`/\\?project=default$`));
+});
+
+test("on a task in Attention, what waits is one line above the run, which Open in Conversation leaves for the whole panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The runs are taken in order: wait until the scrolling task's turns are over, so that this one gets its own.
+  await expect.poll(() => sw("task", "list"), { timeout: 60_000 }).not.toContain("  doing");
+  const id = create("# Ask me");
+  await expect.poll(() => sw("task", "list"), { timeout: 30_000 }).toContain(`default#${id}  attention`);
+  await page.goto(`${daemon.url}/tasks/${id}?view=activity`);
+
+  // One line in the panel's place, with the panel's heading; the ask and its box are not shown.
+  const line = page.locator("[data-waits-line]");
+  await expect(line).toContainText("Waiting for you");
+  await expect(line.getByRole("link", { name: "Open in Conversation" })).toBeVisible();
+  await expect(page.getByText("Which port should it use?")).toBeHidden();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+
+  // The run starts right under it: its first line is in the window without scrolling.
+  await expect(block(page, "run-start")).toBeInViewport({ ratio: 1 });
+  const bar = (await line.boundingBox())!;
+  const first = (await activity(page).boundingBox())!;
+  expect(first.y - (bar.y + bar.height)).toBeLessThan(32);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  // The link goes to Conversation, with the panel whole.
+  await line.getByRole("link", { name: "Open in Conversation" }).click();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?view=conversation$`));
+  await expect(views(page).getByRole("button", { name: /^Conversation/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(line).toHaveCount(0);
+  await expect(page.getByText("Which port should it use?")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: `Your message to default#${id}` })).toBeVisible();
 });

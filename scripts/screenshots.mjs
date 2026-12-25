@@ -256,8 +256,8 @@ const RUNS = [
     notes: ["Read the Brief; starting with the board."],
     calls: [{ name: "file_triage", arguments: { title: "The doc list scrolls past its header", description: "Seen on the Docs screen with many docs.", type: "fixer" } }],
   },
-  // A question without kind.
-  { ask: "Which port should the dev server use when 4747 is taken?" },
+  // A question without kind. It shows its activity too (task-activity-waits): its run's start and first step, before it asks.
+  { ask: "Which port should the dev server use when 4747 is taken?", activity: true },
   // Two runs that fail.
   { exit: 1 },
   { exit: 1 },
@@ -2451,6 +2451,8 @@ async function main(only) {
       ["task-doing", `/tasks/${doing}`, enrich(doing)],
       // At work, on Activity (task 384): the box above, the run's lines as the agent writes them.
       ["task-activity", `/tasks/${doing2}?view=activity`, showActivity],
+      // A task in Attention on Activity (task 395): what waits is one line, the run's lines right under it.
+      ["task-activity-waits", `/tasks/${question}?view=activity`, showActivity],
       // Held by a dependency, nothing said yet: it opens on Description, the hold above it.
       ["task-held", `/tasks/${held}`],
       // A slice whose ask is with its lead.
@@ -2862,6 +2864,7 @@ async function main(only) {
         ["task-paused", `/tasks/${paused}`, async () => {}],
         ["task-doing", `/tasks/${doing}`, async () => {}],
         ["task-activity", `/tasks/${doing2}?view=activity`, async () => showActivity(page)],
+        ["task-activity-waits", `/tasks/${question}?view=activity`, async () => showActivity(page)],
         ["task-failed", `/tasks/${failing}`, async () => enrich(failing)(page)],
         ["task-held", `/tasks/${held}`, async () => {}],
         ["task-human-ready", `/tasks/${humanReady}`, async () => {}],
