@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useParams } from "react-router";
-import { CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
+import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { Activity as ActivityIcon, CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
 import { approvePullRequest, editTask, linkPullRequest, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
 import { DependencyList, TaskLink, TaskRow } from "./Dependencies.js";
 import { AskKindBadge, BUTTON, Dismissal, MessageBox } from "./MessageBox.js";
 import { DocLink, DocViewer } from "./DocViewer.js";
 import { Markdown } from "./Markdown.js";
+import { Activity } from "./Activity.js";
 import { Attachments, AttachmentRows } from "./Attachments.js";
 import { StatePill } from "./stateColour.js";
 import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
@@ -1202,7 +1203,9 @@ function SliceGroup({ slices }: { slices: TaskDetail["slices"] }) {
 }
 
 /** Where the task is: the Board (with its choices), the Board of its project, then its id. */
-function Crumbs({ task, search }: { task: TaskDetail; search: string }) {
+function Crumbs({ task, search: withView }: { task: TaskDetail; search: string }) {
+  // The task page's own view stays here: the Board gets only its choices.
+  const search = boardSearch(withView);
   const inProject = new URLSearchParams(search);
   inProject.set("project", task.project);
   const crumb = "rounded-(--radius-badge) hover:text-ink-strong hover:underline";
@@ -1253,15 +1256,41 @@ function Conditions({ task }: { task: TaskDetail }) {
   );
 }
 
+/** The views of the right column, in the switch's order, as the address names them (`?view=`). */
+const VIEWS = ["conversation", "activity", "description"] as const;
+type View = (typeof VIEWS)[number];
+const isView = (value: string | null): value is View => (VIEWS as readonly (string | null)[]).includes(value);
+
+/** A task page's query string without its view, for the links back to the Board. */
+export function boardSearch(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete("view");
+  const rest = params.toString();
+  return rest === "" ? "" : `?${rest}`;
+}
+
 /**
- * What is happening, at the right: one switch between the conversation and the description, then a hold if any, then both views,
- * the one not picked hidden but kept, so what is typed or chosen in either (the message box, the description's form) stays.
- * The view is settled when the page opens for a task (the description only while nothing has been said in Backlog or Ready)
- * and changes only by the switch; it is not remembered.
+ * What is happening, at the right: one switch between the conversation, the activity and the description, then a hold if any,
+ * then what waits and the message box (above the conversation and the activity alike), then the views, the ones not picked
+ * hidden but kept, so what is typed or chosen in any (the message box, the description's form) stays.
+ * The view is the address's (`?view=conversation|activity|description`), which the switch writes; without it, the view
+ * settled when the page opens for a task (the description only while nothing has been said in Backlog or Ready).
  * The order and Expand all are the conversation's own controls, inside its region, drawn in the switch's row on a wide column.
  */
 function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
-  const [view, setView] = useState<"conversation" | "description">(() => (descriptionOpenByDefault(task) ? "description" : "conversation"));
+  const [settled] = useState<View>(() => (descriptionOpenByDefault(task) ? "description" : "conversation"));
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("view");
+  const view: View = isView(asked) ? asked : settled;
+  const choose = (next: View) =>
+    setParams(
+      (current) => {
+        const changed = new URLSearchParams(current);
+        changed.set("view", next);
+        return changed;
+      },
+      { replace: true },
+    );
   const order = usePageSetting("page.conversation-order", "newest");
   const newestFirst = order.value !== "oldest";
   const folding = useFolding(task);
@@ -1270,22 +1299,31 @@ function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draf
     <div className="@container relative min-w-0">
       <div className="mb-4 flex min-h-11 items-start border-b border-line pb-3">
         <div role="group" aria-label="View" className="segmented">
-          <button type="button" aria-pressed={conversation} className="segment" onClick={() => setView("conversation")}>
+          <button type="button" aria-pressed={conversation} className="segment" onClick={() => choose("conversation")}>
             <MessageSquareText aria-hidden="true" className="size-3.5" />
             Conversation <span className="count-pill">{task.conversation.length}</span>
           </button>
-          <button type="button" aria-pressed={!conversation} className="segment" onClick={() => setView("description")}>
+          <button type="button" aria-pressed={view === "activity"} className="segment" onClick={() => choose("activity")}>
+            <ActivityIcon aria-hidden="true" className="size-3.5" />
+            Activity
+          </button>
+          <button type="button" aria-pressed={view === "description"} className="segment" onClick={() => choose("description")}>
             <FileText aria-hidden="true" className="size-3.5" />
             Description
           </button>
         </div>
       </div>
-      {/* A hold is about the task not starting, not about the conversation: it shows above both views. */}
+      {/* A hold is about the task not starting, not about the conversation: it shows above every view. */}
       {task.state === "ready" && (task.heldBy.length > 0 || task.limitHold !== null) && (
         <div className="mb-4">
           <HoldPanel task={task} />
         </div>
       )}
+      {/* What waits and the box, above the conversation and the activity; hidden, not dropped, on the description, so a draft stays. */}
+      <div data-above-views hidden={view === "description"} className="mb-4 flex flex-col gap-4 empty:hidden">
+        <WhatWaits task={task} now={now} draft={draft} />
+        <WorkingBox task={task} draft={draft} />
+      </div>
       <section aria-label="Conversation" hidden={!conversation}>
         <h2 className="sr-only">Conversation</h2>
         {(folding.foldable.length > 0 || folding.shown.length > 0) && (
@@ -1313,13 +1351,13 @@ function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draf
             The order could not be saved: {order.error}
           </p>
         )}
-        <div className="flex flex-col gap-4">
-          <WhatWaits task={task} now={now} draft={draft} />
-          <WorkingBox task={task} draft={draft} />
-          <Conversation task={task} now={now} folding={folding} newestFirst={newestFirst} />
-        </div>
+        <Conversation task={task} now={now} folding={folding} newestFirst={newestFirst} />
       </section>
-      <div hidden={conversation}>
+      <section aria-label="Activity" hidden={view !== "activity"}>
+        <h2 className="sr-only">Activity</h2>
+        <Activity taskId={task.id} doing={task.state === "doing"} shown={view === "activity"} />
+      </section>
+      <div hidden={view !== "description"}>
         <Description task={task} />
       </div>
     </div>
@@ -1421,7 +1459,7 @@ export function TaskView() {
   // No task to name: the way back is a link of its own, where a task's page has its breadcrumb.
   const back = (
     <p className="mb-4 text-sm">
-      <Link className="text-link underline" to={{ pathname: "/", search }}>
+      <Link className="text-link underline" to={{ pathname: "/", search: boardSearch(search) }}>
         ← Back to the board
       </Link>
     </p>

@@ -718,8 +718,15 @@ On a window at least 1024px wide the page has two columns.
 The left one, about 23rem wide, stays in view while the page scrolls (and scrolls by itself when taller than the window).
 It holds the heading: the breadcrumb **Board › demo › demo#12**, the task's title, as on the board, with a ✎ beside it while the task is open, which opens a box to change it, emptied to remove it, then the state's pill and the time in that state on one line, then the task's conditions (the mark **✓ Approved** when its pull requests are approved, **leading** while a lead waits for its slices, **slice of** its lead, the triage badge, **full permissions**).
 Under the heading come the actions, the details, the dependencies (while the task is open, or when it has any), the pull requests (when it has any) and the docs.
-The right column starts with a switch, **Conversation (n) | Description** (n counts the conversation's messages), with **Expand all** and **Newest first ↓** in its row while the conversation is shown.
-The page opens on the conversation, except a Backlog or Ready task nothing has been said on yet (no ask, no pause), which opens on its description; the view then changes only by the switch, is not remembered, and what you typed, chose or attached in the message box (or typed in the description's box) stays across a switch.
+The right column starts with a switch, **Conversation (n) | Activity | Description** (n counts the conversation's messages), with **Expand all** and **Newest first ↓** in its row while the conversation is shown.
+The page opens on the conversation, except a Backlog or Ready task nothing has been said on yet (no ask, no pause), which opens on its description; the view then changes only by the switch, and what you typed, chose or attached in the message box (or typed in the description's box) stays across a switch.
+The view chosen is in the address (`/tasks/12?view=activity`, also `view=conversation` and `view=description`), so a link or a reload opens the task on it; without it the page opens as said above, and the breadcrumb's **Board** leaves it out.
+**Activity** shows what the agent of the task's last run said and did, in the form `attn task watch` prints: the run's start, the agent's text, each tool call on one line, a failed tool's result, an interruption and the end of each turn.
+While the task is Doing it is live: each message of the agent appears whole as soon as Claude Code writes it, without reloading.
+Otherwise it shows the last run read back, ending with its end or its interruption; a task whose agent never ran says "The agent has not run on this task yet.".
+The view follows the latest line while you are at the bottom of the page; scrolled up, it stays where you are and offers **Jump to latest**.
+It only reads: the panel of what waits and the message box, with **Pause** and **Send now**, stay above it, and a message sent from there shows the agent's reaction in it.
+It asks the daemon for news only while it is chosen and the browser tab is shown, and carries on from where it was when you come back.
 The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
 Below 1024px there is one column: the left one first, full width, its details closed under **Details** until opened, then the right column, its switch first.
 
@@ -746,7 +753,7 @@ An open one has at its right the toggle **Approve** (see Approving a pull reques
 An approved open one also says where it is in its merge queue, **Open, approved at 1a2b3c4, 2nd to merge** or **waiting for CI**, and the words change by themselves as the queue moves (see The merge queue, below).
 The docs are rows with a file icon, their title and who wrote last (the agent or you) and when, newest first (`you, 20 min ago`); a click on a row opens the doc in a viewer over the page (see Docs in the page, below).
 Under them, in any state of the task, **+ New doc** writes a doc on the task in the editor and comes back to the task page once saved; with none yet the section says "No docs yet.".
-Under the switch, on the conversation's side, what waits is one panel with a header, edged in the colour of its state, when there is something to say:
+Under the switch, above the conversation and the activity, what waits is one panel with a header, edged in the colour of its state, when there is something to say:
 
 - in Attention, a panel headed "Waiting for you", the ask's label, its kind and its age, then the open question, the docs to read and the message box that answers it (amber; the question is not shown a second time in the conversation)
 - a paused task's panel headed "Paused by you", with the box that resumes it (amber)
@@ -768,7 +775,7 @@ The Description view shows the whole description, never clipped.
 While the task is open, **Edit**, at the view's top right (so a long description need not be scrolled), opens the whole text in a box, saved as `attn task edit --description` does; a blank one is refused and what you typed stays.
 **+ Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and the **×** at the right of a dependency's row, shown when the pointer or the keyboard is on the row, takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
-While the task is open, its message box is in the panel of what waits or under it, on the conversation's side (below).
+While the task is open, its message box is in the panel of what waits or under it, above the conversation and the activity (below).
 
 ### Talking to a task from the page
 

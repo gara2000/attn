@@ -61,6 +61,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `ATTN_SCREENSHOTS_ONLY=<picture>,<picture>` takes only the pictures of those names (`board-menu`, `task-cards`, …), their contrast measured at rest, and runs no other measure.
   `ATTN_SCREENSHOTS_ONLY=docs-row` runs Attention's docs row checks alone, and takes no picture.
   `docs-checks` among the names of `ATTN_SCREENSHOTS_ONLY` runs the Docs screens' checks beside those pictures.
+  `task-activity` is the task page on Activity (task 384): the second Doing entry of `RUNS` has `activity: true`, and `settle` does not wait for an activity request that carries a position (`heldOpen`), which the daemon holds.
   Light and dark run at the same time, each in a process of its own with its own daemon and home, both stopped and removed however the run ends; what they print comes at the end, light's first, then one report.
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
@@ -181,6 +182,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - `GET /api/tasks/<number>/activity[?after=<position>]` of the page answers a task's last run as display blocks (task 383).
   The reading of a run from a position is `readActivity` in `src/core/watch.ts`, beside the renderer, and nowhere else; the route, its hold and its numbers (`ACTIVITY_HOLD_MS`, `ACTIVITY_POLL_MS`, shortened by the listener's `activity` option) are in `src/daemon/page.ts`.
   `task watch` in `src/cli.ts` keeps its own reading.
+  The page's Activity view is `web/src/Activity.tsx` (task 384): its requests are `useActivity`'s, and nowhere else, restarted only by the view being chosen, the tab shown or the task's `state`, never by `/api/events`.
+  The task page's view is its address's `?view=` (`conversation`, `activity`, `description`), which `boardSearch` in `web/src/TaskView.tsx` leaves out of the links to the Board.
   The fake agent shows activity with `FAKE_AGENT_ACTIVITY=1` (or `activity` in a `FAKE_AGENT_RUNS` entry): a `system/init` line, then its action in three steps of assistant text and `tool_use`, the second's result failed, and an assistant text after each line it takes mid-turn.
 - `attn phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
   What the pairing means (the one-row table `phone_pairing`, the code and its attempts, what an update means, the texts) is `src/core/phone.ts`, and nowhere else.

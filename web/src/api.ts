@@ -58,10 +58,15 @@ import type {
   NotifyNextRequest,
   NotifyNextResponse,
   BrowserNotice,
+  ActivityResponse,
 } from "../../src/daemon/page.js";
+// Type-only: watch.ts reads files, which must not reach the browser's bundle.
+import type { Block } from "../../src/core/watch.js";
 import { keyHeader } from "./key.js";
 
 export type {
+  ActivityResponse,
+  Block,
   TypeDefinition,
   BrowserNotice,
   AttachmentSummary,
@@ -455,4 +460,13 @@ export async function nextNotifications(request: NotifyNextRequest, signal: Abor
       signal,
     }),
   );
+}
+
+/**
+ * What follows `after` in a task's last run (`GET /api/tasks/<number>/activity`): held by the daemon while the task is Doing and
+ * nothing follows, answered at once otherwise; aborted with `signal`.
+ */
+export async function taskActivity(id: number, after: string | null, signal: AbortSignal): Promise<ActivityResponse> {
+  const path = `/api/tasks/${id}/activity${after === null ? "" : `?after=${encodeURIComponent(after)}`}`;
+  return readJson<ActivityResponse>(path, await fetch(path, { headers: { Accept: "application/json", ...keyHeader() }, signal }));
 }

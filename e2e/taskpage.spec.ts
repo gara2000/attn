@@ -76,6 +76,8 @@ test("an Attention task opens on Conversation, its open ask on the first screen;
   await page.keyboard.press("Enter");
   await expect(views.getByRole("button", { name: /^Description/ })).toBeFocused();
   await expect(views.getByRole("button", { name: /^Description/ })).toHaveAttribute("aria-pressed", "true");
+  // Conversation is two buttons back, past Activity (task 384).
+  await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Space");
   await expect(views.getByRole("button", { name: /^Conversation/ })).toBeFocused();
@@ -109,10 +111,13 @@ test("a Backlog task nothing has been said on opens on Description, its long tex
   await expect(description.locator("[data-field=fade]")).toHaveCount(0);
   await expect(description.getByRole("button", { name: /^Show (all|less)$/ })).toHaveCount(0);
   await expect(description.getByText("Line 120 of a long description.")).toBeAttached();
-  // Not remembered: picked, then the page opened again, it opens on Description once more.
+  // The view picked is kept in the address (task 384): a reload stays on it; without it, it opens on Description once more.
   await views.getByRole("button", { name: /^Conversation/ }).click();
   await expect(page.getByRole("region", { name: "Conversation" }).getByText("No messages yet.")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?view=conversation$`));
   await page.reload();
+  await expect(views.getByRole("button", { name: /^Conversation/ })).toHaveAttribute("aria-pressed", "true");
+  await page.goto(`${daemon.url}/tasks/${id}`);
   await expect(views.getByRole("button", { name: /^Description/ })).toHaveAttribute("aria-pressed", "true");
 });
 

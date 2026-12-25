@@ -76,7 +76,7 @@ test("a doc of the list opens over the page, its header in view at the end of a 
   const link = page.getByRole("region", { name: "Docs" }).getByRole("link", { name: "Plan" });
   await link.click();
   await expect(viewer(page)).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?doc=${plan}$`));
+  await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?view=description&doc=${plan}$`));
   // The page behind does not scroll while the viewer is open.
   await page.mouse.wheel(0, 2000);
   await viewer(page).locator("[data-field=doc-body]").evaluate((e) => e.scrollTo(0, e.scrollHeight));
@@ -86,7 +86,7 @@ test("a doc of the list opens over the page, its header in view at the end of a 
   await expect(viewer(page).getByRole("button", { name: "Delete" })).toBeInViewport();
   await viewer(page).getByRole("button", { name: "Close" }).click();
   await expect(viewer(page)).toBeHidden();
-  await expect(page).toHaveURL(new RegExp(`/tasks/${id}$`));
+  await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?view=description$`));
   await expectScrollNear(page, y);
   // Focus goes back to the link that opened it.
   expect(await page.evaluate(() => document.activeElement?.textContent)).toBe("Plan");
@@ -106,7 +106,7 @@ test("Escape, a click outside and Back each close it, the page where it was", as
     await expect(viewer(page), how).toBeVisible();
     await close();
     await expect(viewer(page), how).toBeHidden();
-    await expect(page, how).toHaveURL(new RegExp(`/tasks/${id}$`));
+    await expect(page, how).toHaveURL(new RegExp(`/tasks/${id}\\?view=description$`));
     await expectScrollNear(page, y, how);
   }
 });
