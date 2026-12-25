@@ -2539,6 +2539,20 @@ describe("daemon and pull requests", () => {
       expect(waitingForYou()).toEqual([]);
     }
 
+    // Task 396: the approve button needs the head, which waited for the next timed check
+    // (a minute in the real daemon); a pull request registered is now checked at once.
+    it("records the head of a pull request as soon as the agent registers it, not at the next timed check", async () => {
+      github({ [ONE]: open(HEAD) });
+      runs({ pullRequests: [ONE], ask: "ready to check", askKind: "handback" });
+      addTask("x");
+      const started = await startDaemon({ pollMs: 20, pullRequestCheckMs: 3_600_000, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0 });
+      if ("alreadyRunning" in started) throw new Error("daemon already running");
+      daemons.push(started.daemon);
+      await until(waiting(1), "task 1 to wait");
+      await until(() => pr().head === HEAD, "the head to be recorded");
+      expect(pr()).toMatchObject({ head: HEAD, base: "develop", approvedHead: null });
+    });
+
     const chooseEvents = (events: string) => inDb((db) => void setSetting(db, "notify.events", events, { level: "user" }));
 
     it("notifies once, with its facts, for a merge made by attn's own queue, and none when merged is not chosen", async () => {
