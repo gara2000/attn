@@ -505,7 +505,8 @@ describe("reading a doc from the phone, through a daemon", () => {
       expect(fake.sent[0].text).toContain(DOCS_NOT_SHOWN);
       expect(keyboardOf(1).flat().map((b) => b.text)).not.toContain("📄 Plan");
       expect(keyboardOf(1).flat()).toHaveLength(6);
-      expect(lines.some((l) => l.includes("sent without its doc buttons"))).toBe(true);
+      // Said once Telegram answers, which comes after the fake records the send.
+      await until(() => lines.some((l) => l.includes("sent without its doc buttons")), "the fallback said");
       // A pick: the refresh is refused with the docs, then shown without them, with the pick.
       fake.tap(1, button(1, "1.2 Its number only"));
       await until(() => fake.current(1).text.includes("Picked: 1 → Its number only"), "the pick shown");
