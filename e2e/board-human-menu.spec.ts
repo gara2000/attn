@@ -41,3 +41,28 @@ test("a human card's menu starts the task and puts it back to Ready", async ({ p
   await expect(page.getByRole("region", { name: "Ready" }).locator("li[data-task='1']")).toBeVisible();
   expect(daemon.sw("task", "show", "1")).toContain("ready");
 });
+
+test("a Backlog human card's menu hands the task to an agent with the hand-over form: type and model", async ({ page }) => {
+  const id = /#(\d+)/.exec(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", "Write the script", "Write hello.sh"))![1]!;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(daemon.url);
+  const card = page.locator(`li[data-task='${id}']`);
+  const menu = card.locator("[data-menu]");
+  const shots = process.env.ATTN_MENU_SHOTS;
+  if (shots) mkdirSync(shots, { recursive: true });
+
+  await card.getByRole("button", { name: `Menu of default#${id}` }).click();
+  await expect(menu.getByRole("button", { name: "Change type…" })).toHaveCount(0);
+  await expect(menu.getByRole("button", { name: "Hand to an agent…" })).toBeVisible();
+  if (shots) await page.screenshot({ path: join(shots, "human-menu-backlog.png") });
+  await menu.getByRole("button", { name: "Hand to an agent…" }).click();
+  const form = menu.getByRole("form", { name: `Hand default#${id} to an agent` });
+  await form.getByLabel("Type").selectOption("investigator");
+  await form.getByLabel("Model").fill("haiku");
+  if (shots) await page.screenshot({ path: join(shots, "human-menu-hand-over.png") });
+  await form.getByRole("button", { name: "Hand over" }).click();
+  await expect(form).toHaveCount(0);
+  const shown = daemon.sw("task", "show", id);
+  expect(shown).toContain("Model: haiku");
+  expect(shown).toContain("Handed by you to an investigator agent, on model haiku");
+});

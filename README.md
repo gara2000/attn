@@ -715,6 +715,7 @@ Each card's **⋯** opens a popover headed "Actions for demo#3", with the task's
 - **Change type…** (Backlog): `attn task edit --type`, choosing one of the types; a task that has already started once is refused as the daemon says.
   On the task page: a click on **Type**'s value in the details, then on the type, changes it at once.
   On a human task's page the ✎ beside **Type** is **Hand to an agent…** instead, in the Backlog, Ready and Doing (see Tasks you work yourself).
+  On a human task's card in the Backlog, the board's menu offers **Hand to an agent…** in its place, opening the same form (the type and a model).
 - **Make it mine** (an agent's task never started, on the task page only): `attn task edit --type human --default-model`.
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
