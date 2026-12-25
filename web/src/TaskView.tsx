@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useParams, useSearchParams, type To } from "react-router";
 import { Activity as ActivityIcon, CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
 import { approvePullRequest, editTask, linkPullRequest, isNotFound, taskQuery, typesQuery, withdrawApproval, type ConversationMessage, type TaskDetail } from "./api.js";
 import { age, useNow } from "./BoardView.js";
@@ -479,21 +479,42 @@ const PANEL_TITLE = "text-sm font-semibold text-ink-strong";
 /** The pale band at a panel's foot holding the box that answers or resumes. */
 const PANEL_BOX = "rounded-b-(--radius-card) border-t border-line bg-lane px-4 py-3";
 
+const LEAD_TITLE = "Waits for its slices: nothing is asked of you";
+const PAUSED_TITLE = "Paused by you";
+const FAILED_TITLE = "Failed";
+
+/** The heading of an open question's panel: written once, the line of the Activity view says the same words. */
+function QuestionTitle({ task }: { task: TaskDetail }) {
+  if (task.approved) return <>Approved: waits to merge, not for you</>;
+  if (task.withLead !== null) {
+    return (
+      <span data-field="with-lead">
+        With its lead{" "}
+        <Link to={`/tasks/${task.withLead.id}`} className="task-id text-link underline">
+          {task.withLead.project}#{task.withLead.id}
+        </Link>
+        , not with you
+      </span>
+    );
+  }
+  return <>Waiting for you</>;
+}
+
 /**
  * What waits, under the switch on the conversation's side: one panel edged in its state's colour, only when there is something
  * to say: the open question with the box that answers it, a lead waiting for its slices, the box that resumes a paused task, or the
  * failure reason. A hold has its panel above both views (`HoldPanel`).
  */
-function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft: Draft }) {
+function WhatWaits({ task, now, draft, hidden }: { task: TaskDetail; now: number; draft: Draft; hidden: boolean }) {
   const question = waitingQuestion(task);
   if (question !== undefined && task.leadWaiting) {
     // A lead's `waiting` ask (ADR 0010): attn answers it when a slice needs the lead; nothing is asked of the developer.
     return (
-      <div data-callout="leading" className="ask-panel ask-lead">
+      <div data-callout="leading" hidden={hidden} className="ask-panel ask-lead">
         <PanelHeader>
           <Users aria-hidden="true" className="size-4 shrink-0 text-lead" strokeWidth={2.5} />
           <span data-field="leading" className={PANEL_TITLE}>
-            Waits for its slices: nothing is asked of you
+            {LEAD_TITLE}
           </span>
           <Ago iso={question.createdAt} now={now} className="ml-auto text-xs text-ink-muted" />
         </PanelHeader>
@@ -517,23 +538,11 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
   if (question !== undefined) {
     return (
       // The whole panel is the question's entry, its header included, as the open ask was before it had one.
-      <div data-callout="attention" data-message="question" data-ask={question.label} className="ask-panel">
+      <div data-callout="attention" data-message="question" data-ask={question.label} hidden={hidden} className="ask-panel">
         <PanelHeader>
           <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-state-attention" strokeWidth={2.5} />
           <span data-waiting className={PANEL_TITLE}>
-            {task.approved ? (
-              "Approved: waits to merge, not for you"
-            ) : task.withLead !== null ? (
-              <span data-field="with-lead">
-                With its lead{" "}
-                <Link to={`/tasks/${task.withLead.id}`} className="task-id text-link underline">
-                  {task.withLead.project}#{task.withLead.id}
-                </Link>
-                , not with you
-              </span>
-            ) : (
-              "Waiting for you"
-            )}
+            <QuestionTitle task={task} />
           </span>
           <span className="text-[13px] text-ink-muted">ask {question.label}</span>
           <AskKindBadge kind={question.askKind} />
@@ -564,10 +573,10 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
   }
   if (task.situation === "paused") {
     return (
-      <div data-callout="paused" data-paused className="ask-panel">
+      <div data-callout="paused" data-paused hidden={hidden} className="ask-panel">
         <PanelHeader border={false}>
           <CirclePause aria-hidden="true" className="size-4 shrink-0 text-state-attention" strokeWidth={2.5} />
-          <span className={PANEL_TITLE}>Paused by you</span>
+          <span className={PANEL_TITLE}>{PAUSED_TITLE}</span>
           <Ago iso={task.stateSince} now={now} className="ml-auto text-xs text-ink-muted" />
         </PanelHeader>
         <div data-box className={PANEL_BOX}>
@@ -579,10 +588,10 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
   }
   if (task.state === "failed" && task.failureReason !== null) {
     return (
-      <div data-callout="failed" className="ask-panel ask-failed">
+      <div data-callout="failed" hidden={hidden} className="ask-panel ask-failed">
         <PanelHeader>
           <CircleX aria-hidden="true" className="size-4 shrink-0 text-state-failed" strokeWidth={2.5} />
-          <span className={PANEL_TITLE}>Failed</span>
+          <span className={PANEL_TITLE}>{FAILED_TITLE}</span>
           <Ago iso={task.stateSince} now={now} className="ml-auto text-xs text-ink-muted" />
         </PanelHeader>
         <p data-field="failed" className="px-4 py-3 font-mono text-[13px] whitespace-pre-wrap break-words text-danger-ink">
@@ -592,6 +601,46 @@ function WhatWaits({ task, now, draft }: { task: TaskDetail; now: number; draft:
     );
   }
   return null;
+}
+
+/**
+ * On the Activity view the panel of what waits is one line: the panel's own heading, then the link to the conversation where
+ * it is answered. It shows for the cases the panel shows (the panel stays mounted, hidden, so a draft in its box is kept).
+ */
+function WaitsLine({ task, conversation }: { task: TaskDetail; conversation: To }) {
+  const question = waitingQuestion(task);
+  let icon: ReactNode;
+  let title: ReactNode;
+  let marker: string;
+  let edge = "";
+  if (question !== undefined && task.leadWaiting) {
+    icon = <Users aria-hidden="true" className="size-4 shrink-0 text-lead" strokeWidth={2.5} />;
+    title = LEAD_TITLE;
+    marker = "leading";
+    edge = "ask-lead";
+  } else if (question !== undefined) {
+    icon = <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-state-attention" strokeWidth={2.5} />;
+    title = <QuestionTitle task={task} />;
+    marker = "attention";
+  } else if (task.situation === "paused") {
+    icon = <CirclePause aria-hidden="true" className="size-4 shrink-0 text-state-attention" strokeWidth={2.5} />;
+    title = PAUSED_TITLE;
+    marker = "paused";
+  } else if (task.state === "failed" && task.failureReason !== null) {
+    icon = <CircleX aria-hidden="true" className="size-4 shrink-0 text-state-failed" strokeWidth={2.5} />;
+    title = FAILED_TITLE;
+    marker = "failed";
+    edge = "ask-failed";
+  } else return null;
+  return (
+    <div data-waits-line={marker} className={`ask-panel ${edge} flex flex-wrap items-center gap-x-2 gap-y-1 px-4 py-2.5`}>
+      {icon}
+      <span className={PANEL_TITLE}>{title}</span>
+      <Link to={conversation} replace className="ml-auto text-sm text-link underline">
+        Open in Conversation
+      </Link>
+    </div>
+  );
 }
 
 /** Why a Ready task does not start: the tasks it waits for (a dropped one in bold, with its warning), or a limit of the subscription. */
@@ -1302,6 +1351,8 @@ function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draf
   const newestFirst = order.value !== "oldest";
   const folding = useFolding(task);
   const conversation = view === "conversation";
+  const inConversation = new URLSearchParams(params);
+  inConversation.set("view", "conversation");
   return (
     <div className="@container relative min-w-0">
       <div className="mb-4 flex min-h-11 items-start border-b border-line pb-3">
@@ -1328,7 +1379,8 @@ function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draf
       )}
       {/* What waits and the box, above the conversation and the activity; hidden, not dropped, on the description, so a draft stays. */}
       <div data-above-views hidden={view === "description"} className="mb-4 flex flex-col gap-4 empty:hidden">
-        <WhatWaits task={task} now={now} draft={draft} />
+        {view === "activity" && <WaitsLine task={task} conversation={{ search: inConversation.toString() }} />}
+        <WhatWaits task={task} now={now} draft={draft} hidden={view === "activity"} />
         <WorkingBox task={task} draft={draft} />
       </div>
       <section aria-label="Conversation" hidden={!conversation}>

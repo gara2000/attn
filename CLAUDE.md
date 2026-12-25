@@ -66,6 +66,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `ATTN_SCREENSHOTS_ONLY=docs-row` runs Attention's docs row checks alone, and takes no picture.
   `docs-checks` among the names of `ATTN_SCREENSHOTS_ONLY` runs the Docs screens' checks beside those pictures.
   `task-activity` is the task page on Activity (task 384): the second Doing entry of `RUNS` has `activity: true`, and `settle` does not wait for an activity request that carries a position (`heldOpen`), which the daemon holds.
+  `task-activity-waits` is a task in Attention on Activity (task 395): the second entry of `RUNS` has `activity: true` too, so that its run shows under the one line of what waits.
   Light and dark run at the same time, each in a process of its own with its own daemon and home, both stopped and removed however the run ends; what they print comes at the end, light's first, then one report.
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).

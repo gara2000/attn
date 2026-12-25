@@ -402,7 +402,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // A lead passes on only a slice's own ask, never a `waiting` one: the cast holds.
         notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), true, page?.url, ask.id));
       },
-      onPullRequest: (pr) => say(`Task ${pr.taskId}: pull request registered (${pr.url})`),
+      onPullRequest: (pr) => {
+        say(`Task ${pr.taskId}: pull request registered (${pr.url})`);
+        checkNow();
+      },
     });
   } catch (err) {
     db.close();
@@ -1908,14 +1911,27 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Its own timer, apart from the poll, so a slow gh never delays starting an
   // agent; one round at a time. The first round runs at start: merges made while
   // the daemon was stopped are seen at once.
+  // A round asked for while one runs (`checkNow`) runs right after it: the running
+  // one may have read the pull requests before the new one was registered.
   let checking: Promise<void> | undefined;
+  let checkAgain = false;
   function checkTick(): void {
     if (checking !== undefined || stopping) return;
     checking = checkPullRequests()
       .catch((err) => say(`Pull request check failed: ${(err as Error).message}`))
       .finally(() => {
         checking = undefined;
+        if (checkAgain) {
+          checkAgain = false;
+          checkTick();
+        }
       });
+  }
+  // A pull request just registered is checked at once (task 396): its head, which the
+  // Approve button needs, is known in seconds rather than at the next timed round.
+  function checkNow(): void {
+    if (checking !== undefined) checkAgain = true;
+    else checkTick();
   }
 
   // Wake each lead that waits for its slices and has one that asked (ADR 0010, decision
