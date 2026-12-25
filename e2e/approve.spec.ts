@@ -5,8 +5,8 @@ import { gitRepository, startAttn, type Attn } from "./attn.js";
 
 // Approving a pull request from the page (ADR 0009, first slice): the button with the commit's short hash, the
 // task leaving the Attention screen, and coming back with the reason once the head has moved. The daemon asks
-// GitHub (the fake gh) when it starts and then once a minute, so the flow restarts it to have a round now, which
-// also shows that the approval and its dismissal are stored, not remembered.
+// GitHub (the fake gh) when it starts, when an agent registers a pull request, and then once a minute, so the flow
+// restarts it to have a round now, which also shows that the approval and its dismissal are stored, not remembered.
 
 const PR = "https://github.com/acme/widgets/pull/1";
 const HEAD = "abc1234" + "0".repeat(33);
@@ -46,14 +46,11 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   const picked = page.locator(`[data-pane][data-open-ask="${id}-1"]`);
   await expect(entry).toContainText("check it", { timeout: 30_000 });
 
-  // No head is known until the daemon has asked GitHub: nothing to approve yet.
+  // The daemon asks GitHub as soon as the agent registers its pull request (task 396), not at its next
+  // timed round: the head is known, and Approve offered, with no restart.
   await page.goto(`${daemon.url}/tasks/${id}`);
   const prs = page.getByRole("region", { name: "Pull requests" });
   await expect(prs.getByRole("link", { name: "acme/widgets#1" })).toBeVisible();
-  await expect(prs.getByRole("button", { name: /^Approve / })).toHaveCount(0);
-
-  await daemon.restart();
-  await page.goto(`${daemon.url}/tasks/${id}`);
   const approve = prs.getByRole("button", { name: "Approve acme/widgets#1 at abc1234" });
   await expect(approve).toBeVisible({ timeout: 30_000 });
   await approve.click();
