@@ -498,6 +498,8 @@ describe("reading a doc from the phone, through a daemon", () => {
     });
 
     it("sends the ask without them, saying so; a refresh with picks staged and a tap on the /asks list do the same, each time", async () => {
+      // The fallback's answer comes late, as under load: the fake records the send before it answers, the daemon says so after.
+      fake.delayNextAnswer(300);
       await startPhoneDaemon(true, withDoc);
       await until(() => fake.sent.length === 1, "the ask, without the doc button");
       expect(fake.sent[0].text).toContain(DOCS_NOT_SHOWN);
