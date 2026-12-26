@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { ciNudgeLimit, settingValue } from "./settings.js";
 import { ATTACHMENT_NEEDS_TEXT, AttachmentError, checkAttachments, type AttachmentInput, type AttachmentKind, type CheckedAttachment } from "./attachments.js";
 import { env, newOrOld } from "./env.js";
-import { isDaemonProcess } from "./processes.js";
+import { isDaemonProcess, isZombie } from "./processes.js";
 import { versionString } from "../version.js";
 import { APPROVED } from "./approval.js";
 import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
@@ -797,14 +797,14 @@ function migrate(db: DatabaseSync, home: string): void {
   }
 }
 
-/** Whether a process with this pid exists (one owned by another user counts). */
+/** Whether a process with this pid exists (one owned by another user counts) and has not ended: a zombie, ended but not reaped, is gone (`isZombie`). */
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
+    if ((err as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
+  return !isZombie(pid);
 }
 
 /**
