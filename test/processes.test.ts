@@ -1,6 +1,8 @@
 // The one reading of the table of processes: owner, start time and command line, without `ps`.
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
+import { isAlive } from "../src/core/index.js";
 import { isDaemonProcess, processInfo } from "../src/core/processes.js";
 
 const GONE = 2147483646;
@@ -85,5 +87,25 @@ describe("isDaemonProcess", () => {
       throw new Error("cannot look at running processes");
     };
     expect(isDaemonProcess(42, started, unreadable)).toBe(true);
+  });
+});
+
+// Task 405: in a container without an init, a stopped daemon stays a zombie, which `kill(pid, 0)` still reaches.
+// Linux only: there /proc tells a zombie, and only there does a daemon outlive its reaper (macOS's launchd reaps).
+describe("isAlive", () => {
+  it("takes a running process as alive and a pid no process has as gone", () => {
+    expect(isAlive(process.pid)).toBe(true);
+    expect(isAlive(GONE)).toBe(false);
+  });
+
+  it.runIf(process.platform === "linux")("takes a zombie, ended but not reaped, as gone", async () => {
+    // perl does not reap its child: once the child exits it stays a zombie until perl does.
+    const parent = spawn("perl", ["-e", '$| = 1; my $p = fork; exit 0 unless $p; print "$p\\n"; sleep 60'], { stdio: ["ignore", "pipe", "ignore"] });
+    children.push(parent);
+    const pid = await new Promise<number>((resolve) => parent.stdout!.once("data", (d) => resolve(Number(String(d).trim()))));
+    const deadline = Date.now() + 5000;
+    while (!/\) Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    expect(readFileSync(`/proc/${pid}/stat`, "utf8")).toMatch(/\) Z /);
+    expect(isAlive(pid)).toBe(false);
   });
 });
