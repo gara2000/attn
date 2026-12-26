@@ -531,6 +531,8 @@ export const confinementLines = (indent = ""): string => CONFINEMENT_LINES.map((
 export const CONFINEMENT_OK = "OK, agents can run confined";
 export const confinementMissing = (missing: string[]): string =>
   `cannot start here: ${missing.join(" and ")} not found. Confined tasks will fail rather than run unconfined; install them (on Debian or Ubuntu: sudo apt install bubblewrap socat) or choose attn config set permissions full`;
+export const confinementBwrapFailed = (message: string): string =>
+  `cannot start here: bwrap is installed but could not create its namespaces (${message}). Confined tasks will fail rather than run unconfined. On Ubuntu 24.04 and later: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0, or give bwrap an AppArmor profile; in Docker: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined; or choose attn config set permissions full`;
 export const confinementUnsupported = (platform: string): string =>
   `cannot start on ${platform}: Claude Code's sandbox runs on macOS and Linux. Confined tasks will fail rather than run unconfined`;
 export const PERMISSIONS_FULL_WARNING =

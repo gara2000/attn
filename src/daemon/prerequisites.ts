@@ -8,7 +8,7 @@ import { delimiter, join } from "node:path";
 import { attnHome, databasePath, openDatabase } from "../core/index.js";
 import { settingValue } from "../core/settings.js";
 import { sshRemote } from "./confinement.js";
-import { CONFINEMENT_OK, PERMISSIONS_FULL_WARNING, SSH_NO_AGENT_WARNING, confinementMissing, confinementUnsupported } from "./messages.js";
+import { CONFINEMENT_OK, PERMISSIONS_FULL_WARNING, SSH_NO_AGENT_WARNING, confinementBwrapFailed, confinementMissing, confinementUnsupported } from "./messages.js";
 import { env } from "../core/env.js";
 import { nodeProblem } from "../node-check.js";
 import { CHECKED_CLAUDE_VERSION } from "./channel.js";
@@ -114,14 +114,37 @@ export async function checkGh(): Promise<Check> {
   }
 }
 
-/** Whether Claude Code's sandbox can start: macOS has it built in; Linux needs `bwrap` and `socat` on the PATH. A warning, never a block: a confined task fails closed by itself. */
-export function checkConfinement(platform: string = process.platform, path: string = process.env.PATH ?? ""): Check {
+/** The trivial run that shows whether bwrap can create the namespaces Claude Code's sandbox uses (task 368). */
+export const BWRAP_TRIAL = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-all", "true"];
+
+/** Whether Claude Code's sandbox can start: macOS has it built in; Linux needs `bwrap` and `socat` on the PATH, and bwrap able to start its namespaces. A warning, never a block: a confined task fails closed by itself. */
+export async function checkConfinement(platform: string = process.platform, path: string = process.env.PATH ?? ""): Promise<Check> {
   if (platform === "darwin") return ok("confinement", CONFINEMENT_OK);
   if (platform !== "linux") return warn("confinement", confinementUnsupported(platform));
-  const found = (program: string): boolean => path.split(delimiter).some((dir) => dir !== "" && existsSync(join(dir, program)));
-  const missing = ["bwrap", "socat"].filter((p) => !found(p));
-  if (missing.length === 0) return ok("confinement", CONFINEMENT_OK);
-  return warn("confinement", confinementMissing(missing.map((m) => (m === "bwrap" ? "bubblewrap (bwrap)" : m))));
+  const where = (program: string): string | undefined =>
+    path
+      .split(delimiter)
+      .filter((dir) => dir !== "")
+      .map((dir) => join(dir, program))
+      .find((file) => existsSync(file));
+  const missing = ["bwrap", "socat"].filter((p) => where(p) === undefined);
+  if (missing.length > 0) return warn("confinement", confinementMissing(missing.map((m) => (m === "bwrap" ? "bubblewrap (bwrap)" : m))));
+  const tried = await tryBwrap(where("bwrap")!);
+  if (tried === "ok") return ok("confinement", CONFINEMENT_OK);
+  if (tried === "timeout") return warn("confinement", "bwrap did not answer in time, so whether it can start was not checked");
+  return warn("confinement", confinementBwrapFailed(tried.message));
+}
+
+function tryBwrap(bwrap: string): Promise<"ok" | "timeout" | { message: string }> {
+  return new Promise((resolve) => {
+    execFile(bwrap, BWRAP_TRIAL, { timeout: CHECK_TIMEOUT_MS, env: process.env }, (err, _stdout, stderr) => {
+      if (!err) return resolve("ok");
+      const e = err as NodeJS.ErrnoException & { killed?: boolean };
+      if (e.killed) return resolve("timeout");
+      const lines = String(stderr).trim().split("\n").filter((l) => l.trim() !== "");
+      resolve({ message: lines.slice(-3).join(" ") || e.message });
+    });
+  });
 }
 
 /** A warning when the user level is full permissions; reads a store only when one exists, and opens nothing otherwise. */
@@ -150,8 +173,8 @@ export async function checkSsh(dir: string, sshAuthSock: string | undefined): Pr
 
 /** Every check, in the order doctor prints them. */
 export async function checkPrerequisites(dir: string = process.cwd()): Promise<Check[]> {
-  const [git, claude, gh, ssh] = await Promise.all([checkGit(), checkClaude(), checkGh(), checkSsh(dir, process.env.SSH_AUTH_SOCK)]);
-  return [checkNode(), git, ...claude, gh, checkConfinement(), ...[checkPermissions(), ssh].filter((c): c is Check => c !== undefined)];
+  const [git, claude, gh, ssh, confinement] = await Promise.all([checkGit(), checkClaude(), checkGh(), checkSsh(dir, process.env.SSH_AUTH_SOCK), checkConfinement()]);
+  return [checkNode(), git, ...claude, gh, confinement, ...[checkPermissions(), ssh].filter((c): c is Check => c !== undefined)];
 }
 
 export const line = (c: Check): string => `${c.name}: ${c.text}`;
