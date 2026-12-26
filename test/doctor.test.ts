@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeProblem } from "../src/node-check.js";
@@ -126,22 +126,47 @@ describe("attn doctor", () => {
 });
 
 describe("the confinement checks", () => {
-  it("say the sandbox can start on macOS, and on Linux with bubblewrap and socat found", () => {
-    expect(checkConfinement("darwin", "")).toMatchObject({ level: "ok" });
+  it("say the sandbox can start on macOS, and on Linux with bubblewrap and socat found", async () => {
+    expect(await checkConfinement("darwin", "")).toMatchObject({ level: "ok" });
     const bin = realpathSync(mkdtempSync(join(tmpdir(), "attn-bin-")));
     try {
-      expect(checkConfinement("linux", bin)).toMatchObject({ level: "warn", text: expect.stringContaining("bubblewrap (bwrap) and socat not found") });
-      writeFileSync(join(bin, "bwrap"), "");
-      expect(checkConfinement("linux", bin).text).toMatch(/cannot start here: socat not found.*apt install/);
+      expect(await checkConfinement("linux", bin)).toMatchObject({ level: "warn", text: expect.stringContaining("bubblewrap (bwrap) and socat not found") });
+      writeFileSync(join(bin, "bwrap"), "#!/bin/sh\nexit 0\n");
+      chmodSync(join(bin, "bwrap"), 0o755);
+      expect((await checkConfinement("linux", bin)).text).toMatch(/cannot start here: socat not found.*apt install/);
       writeFileSync(join(bin, "socat"), "");
-      expect(checkConfinement("linux", bin)).toMatchObject({ level: "ok" });
+      expect(await checkConfinement("linux", bin)).toMatchObject({ level: "ok" });
     } finally {
       rmSync(bin, { recursive: true, force: true });
     }
   });
 
-  it("only warn, for a platform without the sandbox", () => {
-    expect(checkConfinement("win32", "")).toMatchObject({ level: "warn", text: expect.stringContaining("cannot start on win32") });
+  it("try bwrap on Linux, and warn with its message and the known fixes when it cannot start", async () => {
+    const bin = realpathSync(mkdtempSync(join(tmpdir(), "attn-bin-")));
+    try {
+      writeFileSync(join(bin, "socat"), "");
+      // bwrap present, but the kernel refuses its namespaces, as on Ubuntu 24.04 (task 368)
+      writeFileSync(
+        join(bin, "bwrap"),
+        `#!/bin/sh\necho "bwrap: No permissions to create new namespace, likely because the kernel does not allow non-privileged user namespaces." >&2\nexit 1\n`,
+      );
+      chmodSync(join(bin, "bwrap"), 0o755);
+      const check = await checkConfinement("linux", bin);
+      expect(check.level).toBe("warn");
+      expect(check.text).toContain("bwrap: No permissions to create new namespace");
+      expect(check.text).toContain("kernel.apparmor_restrict_unprivileged_userns=0");
+      expect(check.text).toContain("systempaths=unconfined");
+      // one that starts is OK, given the namespaces Claude Code's sandbox uses
+      writeFileSync(join(bin, "bwrap"), `#!/bin/sh\necho "$@" > "${join(bin, "args")}"\nexit 0\n`);
+      expect(await checkConfinement("linux", bin)).toMatchObject({ level: "ok" });
+      expect(readFileSync(join(bin, "args"), "utf8")).toMatch(/--unshare-all.* true$/m);
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("only warn, for a platform without the sandbox", async () => {
+    expect(await checkConfinement("win32", "")).toMatchObject({ level: "warn", text: expect.stringContaining("cannot start on win32") });
   });
 
   it("warn about no SSH agent only when the remote is SSH", async () => {

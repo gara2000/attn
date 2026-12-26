@@ -1074,14 +1074,18 @@ async function stopDaemon(): Promise<number> {
 }
 
 /** The `attn status` line on keeping the Mac awake; nothing for a daemon that does not say. */
-export function awakeLine(awake: AwakeState | undefined): string {
+export function awakeLine(awake: AwakeState | undefined, platform: string = process.platform): string {
   if (awake === undefined) return "";
   // A daemon of an older build says no mode: it held only for agents.
   if (awake.holding && awake.mode === "adapter") return "Keeping the Mac awake, always on the power adapter.\n";
   if (awake.holding && awake.mode === "always") return "Keeping the Mac awake, always.\n";
   if (awake.holding) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}.\n`;
   if (awake.unavailable === "off") return `Not keeping the Mac awake (${awake.offBy ?? "ATTN_KEEP_AWAKE=off"}).\n`;
-  if (awake.unavailable === "unavailable") return "Not keeping the Mac awake (not available here).\n";
+  if (awake.unavailable === "unavailable") {
+    return platform === "darwin"
+      ? "Not keeping the Mac awake (not available here).\n"
+      : "Not keeping this machine awake (caffeinate is macOS only).\n";
+  }
   return "Not keeping the Mac awake (no agent is working).\n";
 }
 

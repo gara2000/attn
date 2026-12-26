@@ -46,6 +46,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Run it also before changing `src/daemon/confinement.ts`.
   It also checks pictures in the message (an image block after the text, with the picture fixtures in `scripts/fixtures/`) and `--add-dir` on the run home's `attachments/` (the Read tool opens a PDF there, nothing else of the run home, and no settings or CLAUDE.md are taken from it).
 - Check the DCO sign-off of a branch's commits: `npm run check:signoff -- <base> [<head>]` (`scripts/check-signoff.mjs`, merge commits left out); the `dco` workflow runs it on pull requests from forks only, so agents' commits need no sign-off.
+- Scan a branch's commits for secrets (tokens, private keys): `npm run check:secrets -- <base> [<head>]`, or a text with `npm run check:secrets -- --text < <file>` (`scripts/check-secrets.mjs`, by hand, never in `npm test`).
+  It runs gitleaks, installed once (`brew install gitleaks`), with `.gitleaks.toml`: the default rules, and the tests' fake secrets allowed by their exact text, never by path.
+  A new fake secret in a test is added there by name (`test/secrets.test.ts` checks the fake Telegram tokens).
+  The `secrets` workflow runs it on a pull request's commits, title and description, with the base's script and allow-list.
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
