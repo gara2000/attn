@@ -1,0 +1,1 @@
+- 2026-12-26 — attn is "a local task workspace for you and your Claude Code agents: your tasks and theirs on one board, and each agent's task held to its outcome", for one developer on their own Claude subscription; it says "type" with its outcome, stands beside trackers rather than against them, and names sync with a tracker as a likely later step (ADR 0019)

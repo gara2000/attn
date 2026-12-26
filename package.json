@@ -1,7 +1,7 @@
 {
   "name": "attn",
   "version": "0.1.0",
-  "description": "A task workspace for developers who run several Claude Code sessions in parallel: agents pick up tasks, and every decision that needs you arrives in one attention queue.",
+  "description": "A local task workspace for you and your Claude Code agents: your tasks and theirs on one board.",
   "license": "MIT",
   "repository": {
     "type": "git",
