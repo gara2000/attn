@@ -1,4 +1,4 @@
-// The one place that reads the system's table of processes: a process's owner, start time and command line.
+// The one place that reads the system's table of processes: a process's owner, start time and command line, and whether it is a zombie.
 // Never `ps`: on macOS it is setuid, which the sandbox of a confined agent refuses to run (business#184).
 // Linux: /proc, read here. macOS: the kernel's sysctl tables (kern.proc.pid, kern.procargs2), read by the
 // system's perl, which is not setuid and is let through by the sandbox with nothing added.
@@ -49,6 +49,22 @@ function fromProc(pid: number): ProcessInfo | undefined {
   const uid = /^Uid:\s+\d+\s+(\d+)/m.exec(status);
   if (uid === null || !Number.isFinite(ticks)) return undefined;
   return { uid: Number(uid[1]), startedAt: iso(Math.floor(bootTime + ticks / 100)), command: cmdline.split("\0").filter(Boolean).join(" ") };
+}
+
+/**
+ * Whether `pid` is a zombie: ended, but not yet reaped by its parent, so that `kill(pid, 0)` still
+ * reaches it. Linux only, from /proc (task 405: a daemon reparented to a PID 1 that never reaps, in a
+ * container without an init); false elsewhere (macOS's launchd reaps), and when it cannot be read.
+ */
+export function isZombie(pid: number): boolean {
+  if (process.platform !== "linux" || !Number.isSafeInteger(pid) || pid <= 0) return false;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    // The state is the field right after the command's name, which is in parentheses and may hold anything.
+    return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) === "Z";
+  } catch {
+    return false;
+  }
 }
 
 // macOS: sysctl(2) is system call 202. kern.proc.pid (1, 14, 1, pid) gives a struct kinfo_proc of 648 bytes:
