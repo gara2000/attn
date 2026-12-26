@@ -33,6 +33,7 @@
   },
   "scripts": {
     "check:signoff": "node scripts/check-signoff.mjs",
+    "check:secrets": "node scripts/check-secrets.mjs",
     "check:claude": "tsc && node scripts/check-claude-channel.mjs",
     "build": "tsc && vite build -c web/vite.config.ts --logLevel warn && node scripts/write-build-info.mjs",
     "dev:web": "vite -c web/vite.config.ts",
