@@ -1079,6 +1079,8 @@ export interface PageListenerOptions {
   webRoot?: string;
   /** The page's key (`ensurePageKey`): what every request to `/api` but the event stream must carry. */
   key: string;
+  /** Told when a pull request is newly linked to a human task (`POST /api/tasks/<n>/link`): the daemon checks it at once. */
+  onLinked?: () => void;
   /** The activity route's numbers, shortened by tests. Default: `ACTIVITY_HOLD_MS`, `ACTIVITY_POLL_MS`, `ACTIVITY_MAX_BLOCKS`. */
   activity?: {
     holdMs?: number;
@@ -1942,7 +1944,11 @@ export function pageApp(
   // Start a Ready human task, as `attn task start` does: the developer's own task goes to Doing.
   taskAction("start", StartRequest, (id) => startTask(db, id));
   // Link a pull request of the developer's to a human task, as `attn task link` does.
-  taskAction("link", LinkRequest, (id, { url }) => linkPullRequest(db, id, url).task);
+  taskAction("link", LinkRequest, (id, { url }) => {
+    const linked = linkPullRequest(db, id, url);
+    if (linked.added) options.onLinked?.();
+    return linked.task;
+  });
   // Pause a working task, as `attn task pause` does: the daemon stops its agent on its next poll.
   taskAction("pause", PauseRequest, (id) => requestPause(db, id));
   // Close a task as Done, or Dropped with `drop`, as `attn task close [--drop]` does.

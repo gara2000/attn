@@ -265,7 +265,7 @@ function protectionRefusals(url: string): { why: string; headers: Record<string,
 }
 
 /** The page listener alone: for tests that need no agent, and no daemon asking GitHub about a pull request. */
-async function serve(): Promise<string> {
+async function serve(onLinked?: () => void): Promise<string> {
   const db = openDatabase();
   const page = await startPageListener(db, {
     key: pageKey(),
@@ -276,6 +276,7 @@ async function serve(): Promise<string> {
     maxAgents: () => 1,
     watch: openDatabase(),
     watchMs: 20,
+    onLinked,
   });
   closers.push(() => db.close(), () => page.close());
   return page.url;
@@ -2200,6 +2201,20 @@ describe("the actions' API", () => {
       // A model is refused for it (400), as on the CLI.
       const model = await post(`${url}/api/tasks`, { description: "x", dir: work, type: "human", model: "opus" });
       expect(model.status).toBe(400);
+    });
+
+    // Task 397: the daemon checks a linked pull request at once, as it does one an agent registers.
+    it("tells the daemon when a pull request is linked to a human task, once, and not for a refused or repeated link", async () => {
+      const PR = "https://github.com/acme/widgets/pull/7";
+      const human = withDb((db) => createTask(db, "Mine", work, "human", undefined, "ready").id);
+      let told = 0;
+      const url = await serve(() => void (told += 1));
+      expect((await post(`${url}/api/tasks/${human}/link`, { url: "https://example.com/x" })).status).toBe(400);
+      expect(told).toBe(0);
+      expect((await post(`${url}/api/tasks/${human}/link`, { url: PR })).status).toBe(200);
+      expect(told).toBe(1);
+      expect((await post(`${url}/api/tasks/${human}/link`, { url: PR })).status).toBe(200);
+      expect(told).toBe(1);
     });
 
     it("links a pull request to a human task (slice F of human-tasks#362), shown on its page, and refuses what the core refuses", async () => {
