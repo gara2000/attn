@@ -210,6 +210,7 @@ import {
 } from "../core/custom-types.js";
 import { isHuman } from "../core/task-types.js";
 import { previewInstructions } from "./instructions.js";
+import { phonePairing, phoneStatusLines, phoneWarns } from "../core/phone.js";
 
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
@@ -233,6 +234,8 @@ export interface StatusResponse {
   counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
+  /** The paired phone's state: the lines `attn phone status` prints (`phoneStatusLines`), and whether one of them warns (`phoneWarns`). */
+  phone: { lines: string[]; warning: boolean };
 }
 
 /** `GET /api/usage`: what `attn usage` shows, the limits of the Claude subscription as the agents last reported them. */
@@ -1058,6 +1061,8 @@ export interface PageListenerOptions {
   variables?: () => Record<string, string>;
   /** Whether the daemon keeps the Mac awake right now. */
   awake: () => AwakeState;
+  /** Whether a bot's token is kept (`telegramTokenKept`), for the phone's state on `GET /api/status`. Default: none is. */
+  phoneTokenKept?: () => boolean;
   /** Sends a test notification through the notifier a real event uses and says what happened (`POST /api/notify/test`). Default: nothing can be sent. */
   testNotification?: () => Promise<TestResult>;
   /** The open tabs that can show notifications, told by `POST /api/notify/next`. Default: a set of its own, which nothing offers to. */
@@ -1347,6 +1352,14 @@ export function pageApp(
   const app = new Hono();
   app.use(protection(options.port, options.key));
 
+  // The same lines as `attn phone status` (src/phone-command.ts): only whether a token is kept reaches the page, never the token.
+  const phoneState = (): StatusResponse["phone"] => {
+    const row = phonePairing(db);
+    const tokenKept = (options.phoneTokenKept ?? (() => false))();
+    const asksOn = settingValue(db, "phone.asks", { level: "user" }).value !== false;
+    return { lines: phoneStatusLines(row, tokenKept, new Date(), asksOn), warning: tokenKept && phoneWarns(row) };
+  };
+
   app.get("/api/status", (c) =>
     c.json({
       home: options.home,
@@ -1356,6 +1369,7 @@ export function pageApp(
       maxAgents: options.maxAgents(),
       counts: countOpenTasks(db),
       awake: options.awake(),
+      phone: phoneState(),
     } satisfies StatusResponse),
   );
 

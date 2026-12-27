@@ -370,6 +370,12 @@ export function wrongCodeLine(attempts: number): string {
   return `A wrong code was sent to the bot (${left} attempt${left === 1 ? "" : "s"} left).`;
 }
 
+/** Whether a line of `phoneStatusLines` warns of the phone not working: a refused token, a lasting 409, or asks the paired chat refuses. */
+export function phoneWarns(row: PhonePairing | undefined): boolean {
+  if (row === undefined) return false;
+  return row.tokenRefusedAt !== null || row.conflictSince !== null || (row.sendsRefusedSince !== null && row.chatId !== null);
+}
+
 /** What `attn phone status` prints: one line per fact, never the token. */
 export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boolean, now: Date = new Date(), asksOn = true): string[] {
   if (!tokenKept || row === undefined) return [NOTHING_SET_UP];

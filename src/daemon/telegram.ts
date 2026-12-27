@@ -93,6 +93,11 @@ export function readTelegramToken(home: string): string | undefined {
   return text;
 }
 
+/** Whether a bot's token is kept in the home, for what says the phone's state: the token itself never leaves this module. */
+export function telegramTokenKept(home: string): boolean {
+  return readTelegramToken(home) !== undefined;
+}
+
 /** Keeps a token Telegram accepted: owner-only, written only if no file is there (a file holding junk is replaced). */
 export function writeTelegramToken(home: string, token: string): void {
   if (!TOKEN.test(token)) throw new Error("not a bot token");

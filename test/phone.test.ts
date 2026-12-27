@@ -33,11 +33,13 @@ import {
   type TelegramUpdate,
 } from "../src/core/phone.js";
 import { NO_ASK_WAITS } from "../src/core/phone-asks.js";
-import { getMe, hideToken, readTelegramToken, sendMessage, startTelegram, TelegramError, telegramTokenPath, writeTelegramToken } from "../src/daemon/telegram.js";
+import { getMe, hideToken, readTelegramToken, sendMessage, startTelegram, TelegramError, telegramTokenKept, telegramTokenPath, writeTelegramToken } from "../src/daemon/telegram.js";
 import { BEFORE_PHONE_PAIRING, BEFORE_PHONE_TROUBLE } from "./asks.js";
 import { RUN_HOME } from "./run-home.js";
 // @ts-expect-error: a plain JavaScript fixture
 import { startFakeTelegram } from "./fixtures/fake-telegram.mjs";
+import { startPageListener, type StatusResponse } from "../src/daemon/page.js";
+import { keyedFetch, pageKey } from "./page-key.js";
 
 // The phone's pairing with a Telegram bot (ADR 0017, task 320), against the fake Telegram only.
 // An obviously fake token: no test holds a real one.
@@ -270,6 +272,39 @@ describe("phone status's lines", () => {
     handleUpdate(db, text(PHONE, code), later(20));
     expect(phonePairing(db)).toMatchObject({ conflictSince: null, sendsRefusedSince: null });
     expect(phoneStatusLines(phonePairing(db), true, later(21))).toHaveLength(1);
+  });
+
+  it("GET /api/status carries the same lines, and whether one warns (task 385)", async () => {
+    const page = await startPageListener(db, {
+      key: pageKey(),
+      port: 0,
+      home,
+      build: "attn 0.0.0 (test)",
+      startedAt: T0.toISOString(),
+      maxAgents: () => 1,
+      awake: () => ({ holding: false, agents: 0 }),
+      phoneTokenKept: () => telegramTokenKept(home),
+      watch: openDatabase(),
+      watchMs: 20,
+    });
+    try {
+      const phone = async () => ((await (await keyedFetch(`${page.url}/api/status`)).json()) as StatusResponse).phone;
+      expect(await phone()).toEqual({ lines: [NOTHING_SET_UP], warning: false });
+      writeTelegramToken(home, TOKEN);
+      pairedAt(PHONE);
+      expect(await phone()).toEqual({ lines: phoneStatusLines(phonePairing(db), true), warning: false });
+      recordPhoneTrouble(db, "conflict", T0);
+      const shown = await phone();
+      expect(shown.warning).toBe(true);
+      expect(shown.lines).toEqual(phoneStatusLines(phonePairing(db), true));
+      expect(shown.lines[1]).toMatch(/^Another program reads this bot's updates \(Telegram answers 409\)/);
+      expect(JSON.stringify(shown)).not.toContain(TOKEN);
+      clearPhoneTrouble(db, "conflict");
+      recordTokenRefused(db, T0);
+      expect((await phone()).warning).toBe(true);
+    } finally {
+      await page.close();
+    }
   });
 
   it("says each state with the design's lines", () => {

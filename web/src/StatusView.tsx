@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Box, CalendarClock, Coffee, FolderCog } from "lucide-react";
+import { Box, CalendarClock, Coffee, FolderCog, Smartphone } from "lucide-react";
 import { holdQuery, statusQuery, usageQuery, usageTotalsQuery, type StatusResponse, type UsageResponse, type UsageTotalsResponse } from "./api.js";
 import { HoldLine } from "./Hold.js";
 import { StateIcon, type ColumnState } from "./stateColour.js";
@@ -82,6 +82,16 @@ export function Status({ status }: { status: StatusResponse }) {
         <Row label="Mac awake" icon={Coffee}>
           {awakeText(status.awake)}
         </Row>
+        {/* A daemon of an older build (`npm run dev:web`) says nothing of the phone. */}
+        {status.phone === undefined ? null : (
+          <Row label="Phone" icon={Smartphone}>
+            <ul aria-label="Phone" data-warning={status.phone.warning ? "true" : undefined} className={status.phone.warning ? "-mx-2 rounded-(--radius-control) bg-warn-soft px-2 py-1 text-warn-ink" : undefined}>
+              {status.phone.lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </Row>
+        )}
       </dl>
       <Heading count={total}>Open tasks</Heading>
       <div className="mb-8">
