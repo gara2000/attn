@@ -4,6 +4,8 @@ Attn is a task workspace for a developer who runs several Claude Code sessions i
 Agents pick up tasks on their own, and every point where an agent needs a human decision arrives in one attention queue.
 Instead of checking sessions one by one, the developer returns to a task only when it is their turn.
 
+Attn is open source under the [MIT licence](#licence).
+
 **Status:** The full loop runs from the command line.
 A local web page shows:
 
