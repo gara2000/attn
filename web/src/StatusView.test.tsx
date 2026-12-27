@@ -16,6 +16,7 @@ const status: StatusResponse = {
   startedAt: "2026-11-27T09:30:00.000Z",
   maxAgents: 2,
   awake: { holding: true, agents: 1, mode: "agents" },
+  phone: { lines: ["Nothing is set up: run attn phone pair."], warning: false },
   counts: [
     { state: "backlog", count: 3 },
     { state: "doing", count: 1 },
@@ -33,6 +34,18 @@ describe("Status", () => {
     const items = within(screen.getByRole("list", { name: "Open tasks" })).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual(["Backlog3", "Doing1of 2", "Attention2"]);
     expect(items.map((li) => li.dataset.state)).toEqual(["backlog", "doing", "attention"]);
+  });
+
+  it("shows the phone's state, line by line, marked when a line warns", () => {
+    const { rerender } = render(<Status status={status} />);
+    let list = screen.getByRole("list", { name: "Phone" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Nothing is set up: run attn phone pair."]);
+    expect(list.dataset.warning).toBeUndefined();
+    const lines = ["Paired with the Telegram chat of Firas (@bot) since 19 Dec 2026 15:53.", "Another program reads this bot's updates (Telegram answers 409) since 19 Dec 2026 16:00: the phone's answers may not reach attn."];
+    rerender(<Status status={{ ...status, phone: { lines, warning: true } }} />);
+    list = screen.getByRole("list", { name: "Phone" });
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(lines);
+    expect(list.dataset.warning).toBe("true");
   });
 
   it("the count pill is the sum of the counts", () => {
@@ -65,7 +78,7 @@ describe("Status", () => {
     render(<Status status={{ ...status, maxAgents: 1, counts: [] }} />);
     expect(screen.getByText("No open tasks.")).toBeTruthy();
     expect(screen.getByText(/up to 1 agent$/)).toBeTruthy();
-    expect(screen.queryByRole("list")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Open tasks" })).toBeNull();
   });
 });
 
