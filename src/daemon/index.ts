@@ -427,7 +427,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, watch: openDatabase(), awake: () => keepAwake.state(), browserNotices, testNotification: () => sendTest(notifySettings(db, variables()), plainNotification({ event: "test", title: "attn — test notification", message: "This is a test: your notifications work.", pageUrl: page?.url, screen: "/settings" }), { browser: browserNotices }) });
+    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, onLinked: () => checkNow(), watch: openDatabase(), awake: () => keepAwake.state(), browserNotices, testNotification: () => sendTest(notifySettings(db, variables()), plainNotification({ event: "test", title: "attn — test notification", message: "This is a test: your notifications work.", pageUrl: page?.url, screen: "/settings" }), { browser: browserNotices }) });
   } catch (err) {
     pageError = (err as Error).message;
   }
