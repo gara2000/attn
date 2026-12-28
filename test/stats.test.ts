@@ -25,13 +25,13 @@ import { BEFORE_URGENT } from "./asks.js";
 let home: string;
 let db: ReturnType<typeof openDatabase>;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-stats-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-stats-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -78,7 +78,7 @@ function ask(taskId: number, kind: AskKind | null, asked: number, answered?: num
   }
 }
 
-/** A line of attn's in the task's conversation at `minutes`, such as an approval's. */
+/** A line of sameboard's in the task's conversation at `minutes`, such as an approval's. */
 function system(taskId: number, minutes: number, body: string): void {
   db.prepare("INSERT INTO messages (task_id, kind, body, created_at) VALUES (?, 'system', ?, ?)").run(taskId, body, at(minutes));
 }
@@ -122,7 +122,7 @@ describe("flowStats", () => {
   it("counts no time held on a limit of the subscription as waiting: the held task is Ready (m8 of cost-tracking#119)", () => {
     const id = closed({ created: -200, started: -180, closed: -100 });
     system(id, -170, heldLine({ name: "5-hour", until: at(-130) }));
-    system(id, -150, `${NO_ASK_HELD_LINE_START} (5-hour limit reached); attn resumes it after 10:00.`);
+    system(id, -150, `${NO_ASK_HELD_LINE_START} (5-hour limit reached); sameboard resumes it after 10:00.`);
     expect(stats().tasks[0]).toMatchObject({ leadMs: 100 * MIN, notStartedMs: 20 * MIN, agentMs: 80 * MIN, waitingMs: 0, asks: 0 });
   });
 
@@ -191,7 +191,7 @@ describe("flowStats", () => {
     expect(stats().tasks[0]).toMatchObject({ waitingMs: 50 * MIN });
   });
 
-  it("does not count an ask attn answered: not in the asks, the waits or the medians", () => {
+  it("does not count an ask sameboard answered: not in the asks, the waits or the medians", () => {
     const id = closed({ created: -100, closed: -10 });
     ask(id, "handback", -90, -60, "Automatic: CI failed"); // 30 min, Switch's
     ask(id, "handback", -50, -40); // 10 min, the developer's

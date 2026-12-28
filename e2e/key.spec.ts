@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { E2E_PAGE_KEY, startAttn, type Attn } from "./attn.js";
+import { E2E_PAGE_KEY, startSameboard, type Sameboard } from "./sameboard.js";
 
-// The page's key (task 215): a browser gets it from the address `attn status` prints, once.
+// The page's key (task 215): a browser gets it from the address `sameboard status` prints, once.
 // Here the browser sends nothing by itself, unlike in the other flows.
 test.use({ extraHTTPHeaders: {} });
 
-let daemon: Attn;
+let daemon: Sameboard;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
   daemon.sw("task", "create", "--type", "investigator", "--backlog", "Kept from other programs");
 });
 
@@ -16,7 +16,7 @@ test.afterAll(() => daemon.stop());
 
 const LOCKED = "This browser does not have the page's key.";
 
-test("a browser without the key sees nothing of the store; the address attn status prints gives it the key, once", async ({ page, browser }) => {
+test("a browser without the key sees nothing of the store; the address sameboard status prints gives it the key, once", async ({ page, browser }) => {
   // The plain address: one screen, and no task.
   await page.goto(daemon.url);
   await expect(page.getByText(LOCKED)).toBeVisible();
@@ -26,7 +26,7 @@ test("a browser without the key sees nothing of the store; the address attn stat
   const refused = await page.request.get(`${daemon.url}/api/tasks`);
   expect(refused.status()).toBe(401);
 
-  // The address `attn status` prints, in the tab already open: the board, and the key gone from the address.
+  // The address `sameboard status` prints, in the tab already open: the board, and the key gone from the address.
   const printed = /^Page: (\S+)$/m.exec(daemon.sw("status"))![1]!;
   expect(printed).toBe(`${daemon.url}#key=${E2E_PAGE_KEY}`);
   await page.goto(printed);

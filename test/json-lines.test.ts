@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { jsonLines } from "./json-lines.js";
 
 describe("jsonLines", () => {
-  const dir = mkdtempSync(join(tmpdir(), "attn-json-lines-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-json-lines-"));
   afterEach(() => rmSync(join(dir, "r.jsonl"), { force: true }));
 
   it("gives none when the record does not exist yet", () => {

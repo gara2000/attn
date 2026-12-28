@@ -21,7 +21,7 @@ export type SetupResult =
 export interface SetupOptions {
   /** The top of the worktree: the command's working directory. */
   cwd: string;
-  /** The checkout's top directory, given to the command as `ATTN_CHECKOUT`. */
+  /** The checkout's top directory, given to the command as `SAMEBOARD_CHECKOUT`. */
   checkout: string;
   /** The task's log, which the command's output is appended to. */
   logPath: string;
@@ -32,7 +32,7 @@ export interface SetupOptions {
 
 /**
  * Run `command` with `sh -c` in its own process group, its standard output and error
- * appended to the task's log between two lines of attn's, and its last lines kept for
+ * appended to the task's log between two lines of sameboard's, and its last lines kept for
  * a failure's reason. A command still running at the time limit, or when `signal`
  * aborts, is killed with its whole group.
  */
@@ -46,12 +46,12 @@ export function runSetup(command: string, options: SetupOptions): Promise<SetupR
       // A log that cannot be written stops nothing.
     }
   };
-  write(`attn: set-up command: ${command}\n`);
+  write(`sameboard: set-up command: ${command}\n`);
   let tail = "";
   return new Promise((resolve) => {
     const child = spawn("sh", ["-c", command], {
       cwd,
-      env: { ...process.env, ATTN_CHECKOUT: checkout },
+      env: { ...process.env, SAMEBOARD_CHECKOUT: checkout },
       stdio: ["ignore", "pipe", "pipe"],
       detached: true,
     });
@@ -83,7 +83,7 @@ export function runSetup(command: string, options: SetupOptions): Promise<SetupR
     const done = (result: SetupResult, line: string) => {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
-      write(`attn: set-up command ${line}\n`);
+      write(`sameboard: set-up command ${line}\n`);
       closeSync(log);
       resolve(result);
     };

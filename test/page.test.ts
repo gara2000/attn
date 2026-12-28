@@ -65,8 +65,8 @@ const plainFetch = globalThis.fetch;
 const fetch = keyedFetch;
 
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "FAKE_AGENT_HOLD_FILE", "FAKE_AGENT_ACTIVITY", "FAKE_AGENT_RUNS", "ATTN_PORT"];
-const BUILD = "attn 9.9.9 (test)";
+const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_SLEEP_MS", "FAKE_AGENT_HOLD_FILE", "FAKE_AGENT_ACTIVITY", "FAKE_AGENT_RUNS", "SAMEBOARD_PORT"];
+const BUILD = "sameboard 9.9.9 (test)";
 
 let home: string;
 let work: string;
@@ -75,23 +75,23 @@ let daemons: Daemon[];
 let closers: (() => unknown)[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-page-"))); // macOS: tmpdir is behind a symlink
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-page-"))); // macOS: tmpdir is behind a symlink
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
   daemons = [];
   closers = [];
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.ATTN_HOME = home;
-  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.SAMEBOARD_HOME = home;
+  process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = join(home, "record.jsonl");
-  process.env.ATTN_PORT = "0"; // as vitest.config.ts sets it
+  process.env.SAMEBOARD_PORT = "0"; // as vitest.config.ts sets it
 });
 afterEach(async () => {
   for (const close of closers.reverse()) await close();
   for (const d of daemons) await d.stop();
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.ATTN_PORT = "0";
+  process.env.SAMEBOARD_PORT = "0";
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -300,10 +300,10 @@ describe("page listener", () => {
     });
     closers.push(() => db.close(), () => page.close());
     expect((await (await fetch(`${page.url}/api/status`)).json()).installed).toBe(BUILD);
-    installed = "attn 9.9.9 (newer00)";
+    installed = "sameboard 9.9.9 (newer00)";
     const body = await (await fetch(`${page.url}/api/status`)).json();
     expect(body.build).toBe(BUILD);
-    expect(body.installed).toBe("attn 9.9.9 (newer00)");
+    expect(body.installed).toBe("sameboard 9.9.9 (newer00)");
   });
 
   it("answers GET /api/usage with the limits of the Claude subscription as last reported", async () => {
@@ -398,7 +398,7 @@ describe("page listener", () => {
     expect(Array.isArray(await (await fetch(`${daemon.pageUrl}/api/usage`)).json())).toBe(true);
   });
 
-  it("answers GET /api/status with what attn status shows", async () => {
+  it("answers GET /api/status with what sameboard status shows", async () => {
     const daemon = await start();
     expect(daemon.pageUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(lines).toContainEqual(expect.stringContaining(`Page: ${daemon.pageUrl}`));
@@ -406,7 +406,7 @@ describe("page listener", () => {
     const empty = await fetch(`${daemon.pageUrl}/api/status`);
     expect(empty.status).toBe(200);
     const body = await empty.json();
-    expect(body).toEqual({ home, build: BUILD, installed: versionString(), startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, mode: "off", unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" }, phone: { lines: ["Nothing is set up: run attn phone pair."], warning: false } });
+    expect(body).toEqual({ home, build: BUILD, installed: versionString(), startedAt: expect.any(String), maxAgents: 1, counts: [], awake: { holding: false, agents: 0, mode: "off", unavailable: "off", offBy: "SAMEBOARD_KEEP_AWAKE=off" }, phone: { lines: ["Nothing is set up: run sameboard phone pair."], warning: false } });
     expect(Date.parse(body.startedAt)).not.toBeNaN();
 
     withDb((db) => createTask(db, "later", work, "investigator", undefined, "backlog"));
@@ -450,7 +450,7 @@ describe("page listener", () => {
   });
 
   it("reads, sets and resets settings at a repository and a project, refusing what the core refuses", async () => {
-    // A daemon started with --max-agents (start() gives 1): the agent limit's row says so and is read only, as `attn config list` does.
+    // A daemon started with --max-agents (start() gives 1): the agent limit's row says so and is read only, as `sameboard config list` does.
     const daemon = await start();
     const url = `${daemon.pageUrl}/api/settings`;
     const send = async (path: string, body: unknown) => {
@@ -483,9 +483,9 @@ describe("page listener", () => {
     const project = (await read("?project=demo")).body as { key: string }[];
     expect(project.map((r) => r.key)).toEqual(["model", "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "phone.asks", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
     // project.dir: an existing directory, refused in the core's words otherwise.
-    const nope = await send("", { key: "project.dir", value: "/nope-attn-test", project: "demo" });
+    const nope = await send("", { key: "project.dir", value: "/nope-sameboard-test", project: "demo" });
     expect(nope.status).toBe(400);
-    expect(nope.body.error).toBe('project.dir must be an existing directory, not "/nope-attn-test".');
+    expect(nope.body.error).toBe('project.dir must be an existing directory, not "/nope-sameboard-test".');
     expect((await send("", { key: "project.dir", value: work, project: "demo" })).body).toMatchObject({ value: work, origin: "project demo", stored: true });
     expect(await rowOf("model", "?project=demo")).toMatchObject({ value: "sonnet", from: { kind: "user", key: "model" }, stored: false });
     expect((await send("", { key: "model", value: "opus", project: "demo" })).body).toMatchObject({
@@ -747,8 +747,8 @@ describe("page listener", () => {
     expect((await fetch(`${page.url}/api/nope`)).status).toBe(404);
   });
 
-  it("takes its port from ATTN_PORT, else 4747", async () => {
-    delete process.env.ATTN_PORT;
+  it("takes its port from SAMEBOARD_PORT, else 4747", async () => {
+    delete process.env.SAMEBOARD_PORT;
     expect(pagePortFrom()).toBe(DEFAULT_PAGE_PORT);
     expect(DEFAULT_PAGE_PORT).toBe(4747);
     expect(pagePortFrom("")).toBe(4747);
@@ -760,7 +760,7 @@ describe("page listener", () => {
     for (const bad of ["-1", "65536", "80a", "4.5", " 80"]) expect(() => pagePortFrom(bad)).toThrow(PagePortError);
 
     const port = await freePort();
-    process.env.ATTN_PORT = String(port);
+    process.env.SAMEBOARD_PORT = String(port);
     const daemon = await start();
     expect(daemon.pageUrl).toBe(`http://127.0.0.1:${port}`);
     expect((await fetch(`http://127.0.0.1:${port}/api/status`)).status).toBe(200);
@@ -771,7 +771,7 @@ describe("page listener", () => {
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
     closers.push(() => new Promise((resolve) => taken.close(resolve)));
     const { port } = taken.address() as AddressInfo;
-    process.env.ATTN_PORT = String(port);
+    process.env.SAMEBOARD_PORT = String(port);
 
     const daemon = await start();
     expect(daemon.pageUrl).toBeUndefined();
@@ -1525,7 +1525,7 @@ describe("the attention queue's API", () => {
     });
   });
 
-  it("answers a task waiting on a question with POST /api/tasks/<number>/messages, as attn task tell does", async () => {
+  it("answers a task waiting on a question with POST /api/tasks/<number>/messages, as sameboard task tell does", async () => {
     const id = withDb((db) => asking(db, "Tea or coffee?"));
     const url = await serve();
     const events = await listen(url);
@@ -1649,7 +1649,7 @@ describe("the attention queue's API", () => {
       return task;
     });
     const url = await serve();
-    const refusal = { error: `Task ${id} cannot be reopened: its type "reviewer" no longer exists. Add it again with attn type add, then reopen the task.` };
+    const refusal = { error: `Task ${id} cannot be reopened: its type "reviewer" no longer exists. Add it again with sameboard type add, then reopen the task.` };
     expect(await get(`${url}/api/tasks/${id}/reopen-preview`)).toEqual({ status: 409, body: refusal });
     expect(await post(`${url}/api/tasks/${id}/reopen`, {})).toEqual({ status: 409, body: refusal });
     expect(snapshot().find((t) => t.id === id)!.state).toBe("dropped");
@@ -1752,10 +1752,10 @@ describe("the attention queue's API", () => {
 
     const held = send(`${page.url}/api/notify/next`, { method: "POST", headers: json, body });
     await expect.poll(() => notices.connected()).toBe(true);
-    const offered = notices.offer(plainNotification({ event: "test", title: "attn — test notification", message: "A test", pageUrl: page.url, screen: "/settings" }));
+    const offered = notices.offer(plainNotification({ event: "test", title: "sameboard — test notification", message: "A test", pageUrl: page.url, screen: "/settings" }));
     const reply = await held;
     const [n] = (JSON.parse(reply.body) as { notifications: { id: number; path: string; tag: string; title: string }[] }).notifications;
-    expect({ status: reply.status, path: n?.path, tag: n?.tag, title: n?.title }).toEqual({ status: 200, path: "/settings", tag: "test", title: "attn — test notification" });
+    expect({ status: reply.status, path: n?.path, tag: n?.tag, title: n?.title }).toEqual({ status: 200, path: "/settings", tag: "test", title: "sameboard — test notification" });
     const ack = send(`${page.url}/api/notify/next`, { method: "POST", headers: json, body: JSON.stringify({ tab: "t1", shown: [n!.id] }) });
     expect(await offered).toBe(true);
     notices.close();
@@ -1876,7 +1876,7 @@ describe("the actions' API", () => {
     );
 
   describe("POST /api/tasks", () => {
-    it("creates a task as attn task create does: in Backlog unless asked for Ready, in the project named", async () => {
+    it("creates a task as sameboard task create does: in Backlog unless asked for Ready, in the project named", async () => {
       withDb((db) => addProject(db, "demo"));
       const url = await serve();
       expect(await post(`${url}/api/tasks`, { type: "investigator", description: "  # First\n\nDo it.  ", dir: work, project: "demo" })).toEqual({
@@ -1972,7 +1972,7 @@ describe("the actions' API", () => {
       });
       expect(await create({ description: "x", dir: work, project: "old" })).toEqual({
         status: 409,
-        body: { error: "Project old is archived; restore it first (attn project restore old)." },
+        body: { error: "Project old is archived; restore it first (sameboard project restore old)." },
       });
       for (const body of [{}, { description: "x" }, { dir: work }, { description: 5, dir: work }, { description: "x", dir: work, state: "doing" }, [], "{not json"]) {
         expect((await create(body)).status, JSON.stringify(body)).toBe(400);
@@ -1995,7 +1995,7 @@ describe("the actions' API", () => {
       });
     });
 
-    it("reads, adds, changes and removes a custom type as `attn type` does, with the core's refusals as they are said", async () => {
+    it("reads, adds, changes and removes a custom type as `sameboard type` does, with the core's refusals as they are said", async () => {
       const url = await serve();
       const send = async (method: string, path: string, body?: unknown) => {
         const response = await fetch(`${url}${path}`, {
@@ -2023,7 +2023,7 @@ describe("the actions' API", () => {
 
       for (const [name, why] of [
         ["new", `"new" is kept for the page's form that adds a type`],
-        ["builder", `"builder" is built into attn`],
+        ["builder", `"builder" is built into sameboard`],
         ["writer", `A type named "writer" already exists.`],
       ] as const) {
         expect(await send("POST", "/api/types", { ...definition, name })).toEqual({ status: 400, body: { error: expect.stringContaining(why) } });
@@ -2232,7 +2232,7 @@ describe("the actions' API", () => {
       expect(bad.body).toEqual({ error: expect.stringContaining("is not a pull request link") });
       const notHuman = await post(`${url}/api/tasks/${agent}/link`, { url: PR });
       expect(notHuman.status).toBe(409);
-      expect(notHuman.body).toEqual({ error: "default#2 is an investigator task: its agent registers its own pull requests. attn task link is for a task you work yourself." });
+      expect(notHuman.body).toEqual({ error: "default#2 is an investigator task: its agent registers its own pull requests. sameboard task link is for a task you work yourself." });
       expect((await post(`${url}/api/tasks/${human}/link`, {})).status).toBe(400);
       withDb((db) => closeTask(db, human, "dropped"));
       expect((await post(`${url}/api/tasks/${human}/link`, { url: "https://github.com/acme/widgets/pull/8" })).status).toBe(409);
@@ -2403,7 +2403,7 @@ describe("the actions' API", () => {
       });
       expect(await act(ids.backlog, "move", { project: "old" })).toEqual({
         status: 409,
-        body: { error: "Project old is archived; restore it first (attn project restore old)." },
+        body: { error: "Project old is archived; restore it first (sameboard project restore old)." },
       });
       expect(await act(ids.backlog, "move", { project: "nope" })).toEqual({
         status: 404,
@@ -2604,7 +2604,7 @@ describe("the docs' API", () => {
     for (const text of ["abc", "0", "1x", "-1"]) expect((await get(`${url}/api/docs/${text}`)).status, text).toBe(404);
   });
 
-  it("adds a project doc, written by the developer, as attn doc add does", async () => {
+  it("adds a project doc, written by the developer, as sameboard doc add does", async () => {
     fixture();
     const url = await serve();
     const added = await post(`${url}/api/projects/demo/docs`, { title: "  Notes ", body: "\nSome *notes*.\n" });
@@ -2979,7 +2979,7 @@ describe("the projects' API", () => {
     });
     expect(await post(`${url}/api/projects/docs/remove`, {})).toEqual({
       status: 409,
-      body: { error: "Project docs has docs, so it cannot be removed; remove them (attn doc remove) or archive it instead." },
+      body: { error: "Project docs has docs, so it cannot be removed; remove them (sameboard doc remove) or archive it instead." },
     });
     expect(await post(`${url}/api/projects/default/remove`, {})).toEqual({
       status: 409,
@@ -3093,7 +3093,7 @@ describe("talking to a task from the page", () => {
     });
   });
 
-  it("gives the whole conversation in order: a question, its answer, context handed over or not, a note, attn's line", async () => {
+  it("gives the whole conversation in order: a question, its answer, context handed over or not, a note, sameboard's line", async () => {
     const id = withDb((db) => {
       const id = working(db, "Talk");
       tellTask(db, id, "early");

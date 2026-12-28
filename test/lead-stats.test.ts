@@ -1,5 +1,5 @@
 // A lead's figures (task 351): how long its slices' asks wait with it and with the developer, the rounds
-// per slice and phase, and its cost beside its slices', made by `leadStats` and shown by `attn stats --lead`.
+// per slice and phase, and its cost beside its slices', made by `leadStats` and shown by `sameboard stats --lead`.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,8 +42,8 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-lead-stats-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-lead-stats-"));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -64,7 +64,7 @@ function asks(slice: number, kind: AskKind, text: string): void {
   if (kind === "handback") writeAgentDoc(db, slice, "task", "Findings", "what was found");
   askDeveloper(db, slice, text, kind);
 }
-/** attn wakes the waiting lead, which is claimed. */
+/** sameboard wakes the waiting lead, which is claimed. */
 function wake(lead: number): void {
   expect(wakeLead(db, lead, leadWakeAnswer)).toBeDefined();
   doing(lead);
@@ -270,9 +270,9 @@ describe("leadStats", () => {
   });
 });
 
-describe("attn stats --lead", () => {
+describe("sameboard stats --lead", () => {
   const cli = (...args: string[]) => {
-    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     return { out: r.stdout, err: r.stderr, code: r.status };
   };
 

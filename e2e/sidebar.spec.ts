@@ -1,10 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
-let daemon: Attn;
+let daemon: Sameboard;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
   daemon.sw("project", "add", "demo");
 });
 

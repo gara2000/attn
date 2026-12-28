@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // The agent's notes (ADR 0006, decision 5): one sent while the task page is open shows there by
 // itself, and the task goes on.
 
-let daemon: Attn;
+let daemon: Sameboard;
 
 test.beforeAll(async () => {
   // The agent notes once the developer has told it something, so the page is open by then.
-  daemon = await startAttn({
+  daemon = await startSameboard({
     FAKE_AGENT_RUNS: JSON.stringify([{ awaitLine: true, notes: ["Skipping the **second** file."], sleepMs: 60_000 }]),
     FAKE_AGENT_RECORD: "agent.jsonl",
   });

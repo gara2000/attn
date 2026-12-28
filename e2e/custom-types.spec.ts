@@ -2,17 +2,17 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // A type of the developer's own (ADR 0016) wherever a type is listed: the New task form, the
 // badge on the card and the task page, and the board's Type filter.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
+  daemon = await startSameboard();
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-e2e-dir-")));
   writeFileSync(join(dir, "phase.txt"), "Write the review in a doc titled Review.\n");
 });
 test.afterAll(async () => {
@@ -91,7 +91,7 @@ test("a type added on the Types screen is offered at once by the New task form, 
   // A refusal of the core is shown as it was said, and nothing is saved.
   await form.getByLabel(/^Name/).fill("builder");
   await form.getByRole("button", { name: "Add the type" }).click();
-  await expect(form.getByRole("alert")).toHaveText('"builder" is built into attn: choose another name.');
+  await expect(form.getByRole("alert")).toHaveText('"builder" is built into sameboard: choose another name.');
   expect(daemon.sw("type", "list")).not.toContain("writer");
   await form.getByLabel(/^Name/).fill("writer");
   await form.getByRole("button", { name: "Add the type" }).click();

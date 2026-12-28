@@ -1,5 +1,5 @@
-// Every text attn writes to an agent besides its instructions (instructions.ts):
-// the prompts of resumed and retried runs, the answers attn gives itself, and the
+// Every text sameboard writes to an agent besides its instructions (instructions.ts):
+// the prompts of resumed and retried runs, the answers sameboard gives itself, and the
 // lines over the developer's messages; and the reason of a dismissal too long to write inline.
 import { firstLine } from "./notify.js";
 import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
@@ -11,7 +11,7 @@ export function attachedLine(attachments: readonly Pick<Attachment, "name" | "ki
   return `Attached: ${attachments.map((a) => `${quotedName(a.name)} (${attachmentKindName(a.kind)}, ${sizeText(a.size)})`).join("; ")}`;
 }
 
-/** An attachment's name as any text attn writes quotes it: a name is the sender's, so control characters become spaces and it is quoted (JSON), so it can neither break the line nor pass for another attachment or for attn's own text. */
+/** An attachment's name as any text sameboard writes quotes it: a name is the sender's, so control characters become spaces and it is quoted (JSON), so it can neither break the line nor pass for another attachment or for sameboard's own text. */
 export function quotedName(name: string): string {
   return JSON.stringify(name.replace(/[\p{Cc}\u2028\u2029]/gu, " "));
 }
@@ -113,30 +113,30 @@ export function holdTime(iso: string, now: Date = new Date()): string {
   return `${day} ${t.getDate()} ${month} ${hm}`;
 }
 
-// What a hold is, in the one wording every place shows it (task show, attn status, attn usage,
+// What a hold is, in the one wording every place shows it (task show, sameboard status, sameboard usage,
 // the page): `Held: 5-hour limit reached, resumes after 06:00`.
 export function heldLine(hold: { name: string; until: string }, now: Date = new Date()): string {
   return `${HELD_LINE_START}${hold.name} limit reached, resumes after ${holdTime(hold.until, now)}`;
 }
 
-// The line attn writes in the conversation of a task whose agent stopped without asking while
+// The line sameboard writes in the conversation of a task whose agent stopped without asking while
 // every start is held: resumed after the hold, with NO_ASK_PROMPT. A level of a window's
 // thresholds (`turns`, `stop`) is said as such, since no limit was reached.
 export function noAskHeldLine(hold: { kind?: string; name: string; until: string }, now: Date = new Date()): string {
   const why = hold.kind === "turns" || hold.kind === "stop" ? `${hold.name} window at its threshold` : `${hold.name} limit reached`;
-  return `${NO_ASK_HELD_LINE_START} (${why}); attn resumes it after ${holdTime(hold.until, now)}.`;
+  return `${NO_ASK_HELD_LINE_START} (${why}); sameboard resumes it after ${holdTime(hold.until, now)}.`;
 }
 
 // The notification of a new hold, told once (the event \`hold\`).
 export function holdNotification(hold: { name: string; until: string }, now: Date = new Date()): { title: string; message: string } {
   return {
-    title: `attn — ${hold.name} limit reached`,
+    title: `sameboard — ${hold.name} limit reached`,
     message: `No task starts until ${holdTime(hold.until, now)}; held tasks resume by themselves then.`,
   };
 }
 
-// What a threshold hold is, in the one wording every place shows it (task show, attn status,
-// attn usage, the page), with the window's share now (`holdShare`), when known:
+// What a threshold hold is, in the one wording every place shows it (task show, sameboard status,
+// sameboard usage, the page), with the window's share now (`holdShare`), when known:
 // `Held: 5-hour at 92%, starts after 14:00`. Said only of tasks never started.
 export function thresholdLine(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
   const at = share === undefined ? "" : ` at ${share}%`;
@@ -152,7 +152,7 @@ export function levelLine(hold: { kind: "turns" | "stop"; name: string; until: s
   return `${HELD_LINE_START}${hold.name}${at}, ${what} ${holdTime(hold.until, now)}`;
 }
 
-// The line attn writes in the conversation of a task whose agent the \`stop\` level stopped
+// The line sameboard writes in the conversation of a task whose agent the \`stop\` level stopped
 // (STOP_HELD_LINE_START first): `Held: stopped at 96% of the 5-hour window, resumes after 14:00`.
 export function stoppedLine(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): string {
   const at = share === undefined ? `the threshold of the ${hold.name} window` : `${share}% of the ${hold.name} window`;
@@ -169,7 +169,7 @@ export function holdText(hold: { kind: "limit" | "threshold" | "turns" | "stop";
 // The notification of a new threshold hold, told once (the event \`hold\`).
 export function thresholdNotification(hold: { name: string; until: string }, share: number | undefined, now: Date = new Date()): { title: string; message: string } {
   return {
-    title: `attn — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
+    title: `sameboard — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
     message: `No new task starts until ${holdTime(hold.until, now)}; answers and retries go on.`,
   };
 }
@@ -181,25 +181,25 @@ export function phoneNotification(state: "stopped" | "working" | "conflict" | "c
   switch (state) {
     case "stopped":
       return {
-        title: "attn — the phone no longer gets the asks",
-        message: "Telegram refused the bot's token. attn checks it again every 5 minutes; if it was revoked, run attn phone remove, then attn phone pair.",
+        title: "sameboard — the phone no longer gets the asks",
+        message: "Telegram refused the bot's token. sameboard checks it again every 5 minutes; if it was revoked, run sameboard phone remove, then sameboard phone pair.",
       };
     case "working":
-      return { title: "attn — the phone works again", message: "Telegram accepts the bot's token again: the asks reach the phone." };
+      return { title: "sameboard — the phone works again", message: "Telegram accepts the bot's token again: the asks reach the phone." };
     case "conflict":
       return {
-        title: "attn — the phone's answers may not reach attn",
-        message: "Another program reads this bot's updates (Telegram answers 409): another attn daemon or client using the bot's token. Stop it; attn phone status says since when.",
+        title: "sameboard — the phone's answers may not reach sameboard",
+        message: "Another program reads this bot's updates (Telegram answers 409): another sameboard daemon or client using the bot's token. Stop it; sameboard phone status says since when.",
       };
     case "conflict-ended":
-      return { title: "attn — the phone works again", message: "No other program reads this bot's updates any more: the phone's answers reach attn." };
+      return { title: "sameboard — the phone works again", message: "No other program reads this bot's updates any more: the phone's answers reach sameboard." };
     case "sends-refused":
       return {
-        title: "attn — the phone no longer gets the asks",
-        message: "Telegram refuses the asks sent to the paired chat (it may have blocked the bot). Unblock the bot, or run attn phone pair again.",
+        title: "sameboard — the phone no longer gets the asks",
+        message: "Telegram refuses the asks sent to the paired chat (it may have blocked the bot). Unblock the bot, or run sameboard phone pair again.",
       };
     case "sends-accepted":
-      return { title: "attn — the phone works again", message: "Telegram accepts the asks sent to the paired chat again." };
+      return { title: "sameboard — the phone works again", message: "Telegram accepts the asks sent to the paired chat again." };
   }
 }
 
@@ -207,7 +207,7 @@ export function phoneNotification(state: "stopped" | "working" | "conflict" | "c
 export function levelNotification(hold: { kind: "turns" | "stop"; name: string; until: string }, share: number | undefined, now: Date = new Date()): { title: string; message: string } {
   const until = holdTime(hold.until, now);
   return {
-    title: `attn — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
+    title: `sameboard — ${hold.name} window${share === undefined ? "" : ` at ${share}%`}`,
     message:
       hold.kind === "stop"
         ? `Every agent at work is stopped, and no task starts or resumes until ${until}; stopped and held tasks resume by themselves then.`
@@ -217,11 +217,11 @@ export function levelNotification(hold: { kind: "turns" | "stop"; name: string; 
 
 // The paragraph that opens the prompt of a run resumed after a hold on a limit, before the
 // answer it carries, if any.
-export const HELD_PARAGRAPH = `Your previous run on this task was stopped by the Claude subscription's usage limit, not by anything you did; the limit has reset and attn resumed you.`;
+export const HELD_PARAGRAPH = `Your previous run on this task was stopped by the Claude subscription's usage limit, not by anything you did; the limit has reset and sameboard resumed you.`;
 
 // The paragraph that opens the prompt of a run resumed after the \`stop\` level of a window's
 // thresholds stopped it (task 345), before the answer it carries, if any.
-export const STOPPED_PARAGRAPH = `Your previous run on this task was stopped by attn, not by anything you did: the Claude subscription's usage reached the share at which the developer asked attn to stop every agent. The usage window has reset and attn resumed you.`;
+export const STOPPED_PARAGRAPH = `Your previous run on this task was stopped by sameboard, not by anything you did: the Claude subscription's usage reached the share at which the developer asked sameboard to stop every agent. The usage window has reset and sameboard resumed you.`;
 
 // The prompt of a run resumed after the \`stop\` level stopped it, carrying no answer.
 export const STOPPED_RESUME_PROMPT = `${STOPPED_PARAGRAPH} Look at what is already done, then continue the task where you left off. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
@@ -229,23 +229,26 @@ export const STOPPED_RESUME_PROMPT = `${STOPPED_PARAGRAPH} Look at what is alrea
 // The prompt of a run resumed after a hold on a limit, carrying no answer.
 export const HELD_RESUME_PROMPT = `${HELD_PARAGRAPH} Look at what is already done, then continue the task where you left off. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
-// The prompt of the run attn starts itself when the agent ended its turn without asking.
-export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and attn resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+// The prompt of the run sameboard starts itself when the agent ended its turn without asking.
+export const NO_ASK_PROMPT = `Your turn ended without a call to the \`ask\` tool, so the developer was told nothing and sameboard resumed you. If the work is not finished, continue it. If you were waiting for something (a background command, a check), wait for it inside your turn. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
-// How every answer attn writes itself begins (the CI nudge, the resolution of conflicts). The
+// How every answer sameboard writes itself begins (the CI nudge, the resolution of conflicts). The
 // store marks such an answer only by this text, so it is also how one is recognised.
-export const AUTOMATIC_ANSWER_START = "Automatic (attn), not written by the developer:";
+export const AUTOMATIC_ANSWER_START = "Automatic (sameboard), not written by the developer:";
 
 // How such an answer began before the rename to attn. Old conversations stay in the store,
 // so it is recognised for good.
 export const OLD_AUTOMATIC_ANSWER_START = "Automatic (Switch), not written by the developer:";
 
-/** Whether an ask's answer was written by attn itself, not by the developer: either start, new or old. */
+// How such an answer began before the rename to sameboard, recognised for good as well.
+export const PREVIOUS_AUTOMATIC_ANSWER_START = "Automatic (attn), not written by the developer:";
+
+/** Whether an ask's answer was written by sameboard itself, not by the developer: any start, new or old. */
 export function isAutomaticAnswer(answer: string): boolean {
-  return answer.startsWith(AUTOMATIC_ANSWER_START) || answer.startsWith(OLD_AUTOMATIC_ANSWER_START);
+  return [AUTOMATIC_ANSWER_START, PREVIOUS_AUTOMATIC_ANSWER_START, OLD_AUTOMATIC_ANSWER_START].some((start) => answer.startsWith(start));
 }
 
-// The answer attn itself gives to a task's open ask when a check failed on its
+// The answer sameboard itself gives to a task's open ask when a check failed on its
 // pull request (the CI nudge). Its first line says the developer did not write it.
 export function ciFailureAnswer(
   url: string,
@@ -277,14 +280,14 @@ function threadPlace(thread: ToldThread): string {
 }
 
 /** The line standing in a thread for a comment whose author may not write to the repository: neither its author, its text nor its number (task 371). */
-export const HELD_BACK_COMMENT = "   (a comment held back by attn: its author cannot write to this repository)";
+export const HELD_BACK_COMMENT = "   (a comment held back by sameboard: its author cannot write to this repository)";
 
 // How one comment of a thread is shown in the answer: its author and number (what
-// `reply_comment` takes), or attn's own reply, and whether it is new, then its text quoted;
+// `reply_comment` takes), or sameboard's own reply, and whether it is new, then its text quoted;
 // a held-back comment is one line alone.
 function commentText(c: ToldThread["comments"][number]): string {
   if ("heldBack" in c) return HELD_BACK_COMMENT;
-  const heading = c.posted ? "   attn, your reply (earlier in the thread):" : `   ${c.author}, comment ${c.githubId} (${c.isNew ? "new" : "earlier in the thread"}):`;
+  const heading = c.posted ? "   sameboard, your reply (earlier in the thread):" : `   ${c.author}, comment ${c.githubId} (${c.isNew ? "new" : "earlier in the thread"}):`;
   return `${heading}\n${quoted(c.body)}`;
 }
 
@@ -292,13 +295,13 @@ function commentText(c: ToldThread["comments"][number]): string {
 export const REVIEW_COMMENTS_STEPS = `Handle them in this order:
 1. Assess each new comment before acting: is it relevant to this pull request, and does it ask for a change, ask a question, or neither?
 2. Where a comment is relevant and asks for a change, make the change on the same branch, run the checks and push.
-3. Reply to every new comment with the tool \`reply_comment\`, giving the comment's number shown below, whether you addressed it or not: say what you changed, or answer the question, or say that the comment is irrelevant or that you intentionally do not address it, and why. Reply only with \`reply_comment\`: a reply attn did not post comes back to you as a new comment.
-4. Keep each reply to one or two sentences (at most ${MAX_REPLY} characters); attn adds the line \`${REPLY_FOOTER}\` under it.
+3. Reply to every new comment with the tool \`reply_comment\`, giving the comment's number shown below, whether you addressed it or not: say what you changed, or answer the question, or say that the comment is irrelevant or that you intentionally do not address it, and why. Reply only with \`reply_comment\`: a reply sameboard did not post comes back to you as a new comment.
+4. Keep each reply to one or two sentences (at most ${MAX_REPLY} characters); sameboard adds the line \`${REPLY_FOOTER}\` under it.
 5. Then report again with \`ask\`, naming comment by comment what you did, and any reply GitHub refused.`;
 
-// The answer attn itself gives to a task's open ask when comments were left on the lines
+// The answer sameboard itself gives to a task's open ask when comments were left on the lines
 // and files of its pull request on GitHub (main#248): each thread with a new comment, its
-// earlier comments too, attn's own replies shown as such, and how to handle and answer them
+// earlier comments too, sameboard's own replies shown as such, and how to handle and answer them
 // (slice 3). Its first line says the developer did not write it.
 export function reviewCommentsAnswer(url: string, threads: ToldThread[]): string {
   const count = threads.reduce((n, t) => n + t.comments.filter((c) => !("heldBack" in c) && c.isNew).length, 0);
@@ -318,7 +321,7 @@ ${list}`;
 export const humanConflictReason = (name: string, head: string): string =>
   `${name} conflicts with its base at ${head.slice(0, 7)}, and its task is yours: merge the base in yourself, then approve again`;
 
-// The answer attn itself gives to the task's open ask when its pull request, not approved,
+// The answer sameboard itself gives to the task's open ask when its pull request, not approved,
 // conflicts with its base and `review.conflicts` is on (task 412): merge the base in and hand back.
 export function conflictAnswer(url: string, head: string, base: string): string {
   return `${AUTOMATIC_ANSWER_START} ${url} conflicts with its base branch ${base} at commit ${head.slice(0, 7)}.
@@ -326,14 +329,14 @@ export function conflictAnswer(url: string, head: string, base: string): string 
 Merge the base branch into your branch: \`git fetch origin\`, then \`git merge origin/${base}\`. Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. If you cannot resolve it, push nothing and say so with \`ask\`.`;
 }
 
-// The answer attn itself gives to the task's open ask when its approved pull request
+// The answer sameboard itself gives to the task's open ask when its approved pull request
 // conflicts with its base at the head of its merge queue (ADR 0009, task 103): resolve
 // it as one merge commit and hand back. Its first line says the developer did not write it.
 export function resolutionAnswer(url: string, approved: string, base: string): string {
   const commit = approved.slice(0, 7);
   return `${AUTOMATIC_ANSWER_START} the developer approved ${url} at commit ${commit} and it is next to merge, but it conflicts with its base branch ${base}.
 
-Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Attn then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
+Merge the base branch into your branch as exactly one merge commit on top of ${commit}: \`git fetch origin\`, then \`git merge origin/${base}\`, with no other commit before or after it (no rebase, no squash, no separate fix-up commit: if a check fails because of the merge, amend the merge commit before pushing). Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. Sameboard then checks that the new head is one merge commit of ${base} on ${commit}, carries the approval to it and merges it once its checks are green; anything else dismisses the approval. This is the one attempt for this approval: if you cannot resolve it that way, push nothing and say so with \`ask\`.`;
 }
 
 // One event as a lead is told it: a task of its asked, the developer answered one
@@ -370,7 +373,7 @@ ${withAttached(answer ?? "", event.answerAttachments)}`;
 
 ${withAttached(ask.question, ask.attachments)}`;
   if (answer !== null) {
-    const who = isAutomaticAnswer(answer) ? "attn itself" : "the developer";
+    const who = isAutomaticAnswer(answer) ? "sameboard itself" : "the developer";
     return `${asked}
 
 It was answered meanwhile by ${who}, so there is nothing to answer: take it into account.
@@ -386,7 +389,7 @@ ${withAttached(answer, event.answerAttachments)}`;
 It waits for you: answer it with \`answer_task\` or pass it on with \`pass_to_developer\`, task ${slice.id}.`;
 }
 
-// The answer attn itself gives to a lead's open \`waiting\` ask when tasks it created
+// The answer sameboard itself gives to a lead's open \`waiting\` ask when tasks it created
 // asked (ADR 0010, decision 10): every event since it was last told, oldest first. Its
 // first line says the developer did not write it.
 // When its conversation is over its limit (`limit`, told once), a last paragraph says
@@ -414,15 +417,15 @@ export function conversationLimitLine({ tokens, limit }: ConversationLimit): str
   return `Its conversation has reached ${tokens} tokens, over the limit of ${limit} (\`lead.conversation-limit\`): told with this wake-up to write down what is only in its conversation, as it will be renewed at its next wake-up.`;
 }
 
-// What the summary of a lead's conversation is asked to keep when attn renews it (D1 of
+// What the summary of a lead's conversation is asked to keep when sameboard renews it (D1 of
 // lead-optimization#195): written after `/compact ` as the renewed run's first line.
-export const RENEWAL_INSTRUCTIONS = `This summary replaces the conversation of a lead task of attn, which carries on from it and from its doc \`Brief\`. Copy word for word, each under a heading of its own: every ask the lead has open, and every ask it passed on to the developer that is not yet answered, each with its task and ask number; what the lead last wrote in the Brief's last section, \`In flight\`, as far as the conversation shows it; everything the developer said to the lead that the Brief does not hold yet; and every task (as project#number), pull request (with its link) and doc (with its number) named in the conversation, each with a few words on what it is. Then summarise the rest briefly.`;
+export const RENEWAL_INSTRUCTIONS = `This summary replaces the conversation of a lead task of sameboard, which carries on from it and from its doc \`Brief\`. Copy word for word, each under a heading of its own: every ask the lead has open, and every ask it passed on to the developer that is not yet answered, each with its task and ask number; what the lead last wrote in the Brief's last section, \`In flight\`, as far as the conversation shows it; everything the developer said to the lead that the Brief does not hold yet; and every task (as project#number), pull request (with its link) and doc (with its number) named in the conversation, each with a few words on what it is. Then summarise the rest briefly.`;
 
 // The first paragraph of a renewed lead's wake text, before its resumed prompt: `brief`
 // is the number of its task doc `Brief`, null when it has none.
 export function renewedParagraph(brief: number | null): string {
   const doc = brief === null ? "your doc `Brief` (`doc_list` names it)" : `your doc \`Brief\` (doc ${brief})`;
-  return `Your conversation was renewed just before this message, as attn told you it would be: it is now a summary of itself, which may have dropped what only the conversation held. Before you answer anything, read ${doc} with \`doc_read\`, its last section \`In flight\` above all, then handle the events below as usual.`;
+  return `Your conversation was renewed just before this message, as sameboard told you it would be: it is now a summary of itself, which may have dropped what only the conversation held. Before you answer anything, read ${doc} with \`doc_read\`, its last section \`In flight\` above all, then handle the events below as usual.`;
 }
 
 // The line in a lead's conversation saying it was renewed, from what size to what size.
@@ -432,7 +435,7 @@ export function renewedLine({ pre, post }: { pre: number; post: number }): strin
 
 // The line in a lead's conversation saying its renewal failed.
 export function renewalFailedLine(reason: string): string {
-  return `Its conversation could not be renewed at this wake-up (\`/compact\`: ${reason}): it was woken with its events as usual, and attn tries again at its next wake-up.`;
+  return `Its conversation could not be renewed at this wake-up (\`/compact\`: ${reason}): it was woken with its events as usual, and sameboard tries again at its next wake-up.`;
 }
 
 // The fixed line over each message the developer sent as context (not an answer),
@@ -498,10 +501,10 @@ export function outsideConflictReason(
   );
 }
 
-/** The title of the task `attn try` creates; an open task of this title in the repository is the one a second `attn try` names. */
+/** The title of the task `sameboard try` creates; an open task of this title in the repository is the one a second `sameboard try` names. */
 export const TRY_TASK_TITLE = "First look at this repository";
 
-/** The description of the task `attn try` creates: a first investigation, which changes nothing and ends with a doc and a hand-back. */
+/** The description of the task `sameboard try` creates: a first investigation, which changes nothing and ends with a doc and a hand-back. */
 export const TRY_TASK_DESCRIPTION = `Take a first look at this repository, for someone who has never seen it.
 Find out and say:
 - what the repository is, and what it is for;
@@ -513,7 +516,7 @@ Hand back a doc \`Findings\` with the answers, and ask the developer to check it
 /** Why a confined task failed: a server named in permissions.mcp-servers is not in the user scope of Claude Code's configuration. */
 export function mcpServerMissing(names: readonly string[], file: string): string {
   const list = names.join(", ");
-  return `MCP server${names.length > 1 ? "s" : ""} ${list} named in permissions.mcp-servers not found among the user-scope servers of ${file}; add ${names.length > 1 ? "them" : "it"} with claude mcp add --scope user, or remove ${names.length > 1 ? "them" : "it"} with attn config unset permissions.mcp-servers <name>; the agent was not started`;
+  return `MCP server${names.length > 1 ? "s" : ""} ${list} named in permissions.mcp-servers not found among the user-scope servers of ${file}; add ${names.length > 1 ? "them" : "it"} with claude mcp add --scope user, or remove ${names.length > 1 ? "them" : "it"} with sameboard config unset permissions.mcp-servers <name>; the agent was not started`;
 }
 
 /** Why a confined task failed: a named server is started by a package runner (`why`: runnerRefusal's words). */
@@ -526,25 +529,25 @@ export function mcpServerWritable(name: string, at: string): string {
   return `MCP server ${name} refers to ${at}, where a confined agent may write, and it would run outside the confinement; point it elsewhere or remove it from permissions.mcp-servers; the agent was not started`;
 }
 
-/** What the welcome and `attn try` say before a first agent runs (ADR 0013; slice H of business#118): three lines. */
+/** What the welcome and `sameboard try` say before a first agent runs (ADR 0013; slice H of business#118): three lines. */
 export const CONFINEMENT_LINES = [
   "Agents run confined to their task's worktree: they cannot write elsewhere or read your private SSH keys, ~/.claude or your other projects.",
   "They can still reach GitHub with your login and the package registries (npm, PyPI, Go, RubyGems, crates.io); other hosts are refused.",
-  'To change it: attn config set permissions full (you are asked to confirm what that means); see the README, "Agents run confined".',
+  'To change it: sameboard config set permissions full (you are asked to confirm what that means); see the README, "Agents run confined".',
 ];
 
 export const confinementLines = (indent = ""): string => CONFINEMENT_LINES.map((l) => `${indent}${l}\n`).join("");
 
-/** `attn doctor`'s texts on confinement. */
+/** `sameboard doctor`'s texts on confinement. */
 export const CONFINEMENT_OK = "OK, agents can run confined";
 export const confinementMissing = (missing: string[]): string =>
-  `cannot start here: ${missing.join(" and ")} not found. Confined tasks will fail rather than run unconfined; install them (on Debian or Ubuntu: sudo apt install bubblewrap socat) or choose attn config set permissions full`;
+  `cannot start here: ${missing.join(" and ")} not found. Confined tasks will fail rather than run unconfined; install them (on Debian or Ubuntu: sudo apt install bubblewrap socat) or choose sameboard config set permissions full`;
 export const confinementBwrapFailed = (message: string): string =>
-  `cannot start here: bwrap is installed but could not create its namespaces (${message}). Confined tasks will fail rather than run unconfined. On Ubuntu 24.04 and later: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0, or give bwrap an AppArmor profile; in Docker: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined; or choose attn config set permissions full`;
+  `cannot start here: bwrap is installed but could not create its namespaces (${message}). Confined tasks will fail rather than run unconfined. On Ubuntu 24.04 and later: sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0, or give bwrap an AppArmor profile; in Docker: --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined; or choose sameboard config set permissions full`;
 export const confinementUnsupported = (platform: string): string =>
   `cannot start on ${platform}: Claude Code's sandbox runs on macOS and Linux. Confined tasks will fail rather than run unconfined`;
 export const PERMISSIONS_FULL_WARNING =
-  "your user level is full: agents run with every permission check off and no sandbox. To confine them again: attn config unset permissions";
+  "your user level is full: agents run with every permission check off and no sandbox. To confine them again: sameboard config unset permissions";
 export const SSH_NO_AGENT_WARNING =
   "this repository's remote is SSH but no SSH agent is running (SSH_AUTH_SOCK is not set): a confined agent cannot push or sign. Start an agent and add your key (ssh-add), or allow the key with permissions.read";
 

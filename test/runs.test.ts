@@ -13,15 +13,15 @@ let home: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-runs-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-runs-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
   createTask(db, "spend some tokens", home, "investigator");
   createTask(db, "another", home, "investigator");
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

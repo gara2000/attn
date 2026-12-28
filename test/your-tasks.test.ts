@@ -1,5 +1,5 @@
-// "Your tasks" in `attn stats` (ADR 0018, decision 13, slice I of human-tasks#362): the times of the
-// human tasks closed as Done, made by `flowStats` (`yours`) and shown by `attn stats`.
+// "Your tasks" in `sameboard stats` (ADR 0018, decision 13, slice I of human-tasks#362): the times of the
+// human tasks closed as Done, made by `flowStats` (`yours`) and shown by `sameboard stats`.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,15 +29,15 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-your-tasks-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-your-tasks-"));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -118,9 +118,9 @@ describe("Your tasks, in flowStats", () => {
   });
 });
 
-describe("attn stats, Your tasks", () => {
+describe("sameboard stats, Your tasks", () => {
   const cli = (...args: string[]) => {
-    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     return { out: r.stdout, err: r.stderr, code: r.status };
   };
 
@@ -143,14 +143,14 @@ describe("attn stats, Your tasks", () => {
   });
 });
 
-describe("attn stats --lead with a human slice", () => {
+describe("sameboard stats --lead with a human slice", () => {
   // Criterion 5
   it("shows it with its cost as -", () => {
     const lead = createTask(db, "the lead", work, "lead").id;
     const slice = createTask(db, "Publish to npm", work, "human", undefined, "ready").id;
     db.prepare("UPDATE tasks SET created_by = ? WHERE id = ?").run(lead, slice);
     expect(leadStats(db, lead).bySlice).toMatchObject([{ id: slice, costUsd: null }]);
-    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stderr).toBe("");
     const lines = r.stdout.split("\n");

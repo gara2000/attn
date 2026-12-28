@@ -147,11 +147,11 @@ function run(
       stdio: "ignore",
       env: {
         ...process.env,
-        ATTN_NOTIFY_EVENT: n.event,
-        ATTN_NOTIFY_TASK: n.task,
-        ATTN_NOTIFY_TASK_NAME: n.taskName,
-        ATTN_NOTIFY_KIND: n.kind,
-        ATTN_NOTIFY_URL: n.url,
+        SAMEBOARD_NOTIFY_EVENT: n.event,
+        SAMEBOARD_NOTIFY_TASK: n.task,
+        SAMEBOARD_NOTIFY_TASK_NAME: n.taskName,
+        SAMEBOARD_NOTIFY_KIND: n.kind,
+        SAMEBOARD_NOTIFY_URL: n.url,
       },
     });
     child.on("error", (err) => failed(err.message));
@@ -197,7 +197,7 @@ export const TAB_SHOWN_NO_SYSTEM = `Shown by an open tab of this page: the brows
 export const TAB_SILENT =
   "An open tab of this page was given it, but the browser did not confirm showing it within 5 seconds. Check that this browser is allowed in macOS System Settings › Notifications and that no Focus mode is on.";
 const SYSTEM_SENT =
-  "Handed to the system's notifier (osascript), which exited with 0. attn cannot tell whether the banner was shown: macOS may need to allow notifications from Script Editor.";
+  "Handed to the system's notifier (osascript), which exited with 0. sameboard cannot tell whether the banner was shown: macOS may need to allow notifications from Script Editor.";
 
 /** What a test notification came to, in words for the Settings screen. */
 export interface TestResult {
@@ -225,7 +225,7 @@ export async function sendTest(
     return {
       sent: false,
       tab: false,
-      message: "Notifications are off, so nothing was sent. Turn them on with `attn config set notify.enabled on` (and unset ATTN_NOTIFY=off in the daemon's environment if it is set).",
+      message: "Notifications are off, so nothing was sent. Turn them on with `sameboard config set notify.enabled on` (and unset SAMEBOARD_NOTIFY=off in the daemon's environment if it is set).",
     };
   }
   const chosen = choose(settings, n, channels);
@@ -234,7 +234,7 @@ export async function sendTest(
       sent: false,
       tab: false,
       message:
-        "Nothing can be sent: this system has no built-in notifier (only macOS has one), no notify.command is set, and no tab of the page can show notifications. Allow notifications in this browser above, or set a command with `attn config set notify.command <program>`.",
+        "Nothing can be sent: this system has no built-in notifier (only macOS has one), no notify.command is set, and no tab of the page can show notifications. Allow notifications in this browser above, or set a command with `sameboard config set notify.command <program>`.",
     };
   }
   const command = chosen.command

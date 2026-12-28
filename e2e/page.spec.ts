@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
-let daemon: Attn;
+let daemon: Sameboard;
 let url: string;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
   url = daemon.url;
 });
 

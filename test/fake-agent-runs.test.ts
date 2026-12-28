@@ -9,7 +9,7 @@ const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 // The fake agent's FAKE_AGENT_RUNS entry is chosen by its start's place in the record. Agents started
 // at the same moment (two tasks claimed in one poll) must each get a place of their own.
 it("gives agents started at the same moment each a run of its own", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "attn-fake-runs-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-fake-runs-"));
   const record = join(dir, "record.jsonl");
   try {
     const count = 8;

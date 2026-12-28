@@ -15,7 +15,7 @@ let dir: string;
 let report: string;
 let runner: ChildProcess | undefined;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "attn-leaks-"));
+  dir = mkdtempSync(join(tmpdir(), "sameboard-leaks-"));
   report = join(dir, "report.json");
 });
 afterEach(() => {
@@ -26,7 +26,7 @@ afterEach(() => {
 /** The run as a developer starts it: without what this run put in the environment. */
 function run(command: string[], leak: string) {
   const env: NodeJS.ProcessEnv = { ...process.env, LEAK: leak, LEAK_REPORT: report, LEAK_OUTPUT: join(dir, "output"), NO_COLOR: "1" };
-  for (const k of Object.keys(env)) if (/^(VITEST|ATTN_RUN_HOME|ATTN_TEST_DAEMONS|ATTN_HOME|NODE_OPTIONS|FORCE_COLOR|GITHUB_)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(VITEST|SAMEBOARD_RUN_HOME|SAMEBOARD_TEST_DAEMONS|SAMEBOARD_HOME|NODE_OPTIONS|FORCE_COLOR|GITHUB_)/.test(k)) delete env[k];
   const child = spawn(process.execPath, command, { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"] });
   runner = child;
   let out = "";
@@ -111,7 +111,7 @@ describe("the daemons end-to-end tests start", { timeout: 120_000 }, () => {
   it("are stopped when they do not come up", async () => {
     const { code, out } = await run(PLAYWRIGHT, "never up").ended;
     expect(code).toBe(1);
-    expect(out).not.toContain("The tests left"); // stopped by startAttn, not found at the run's end
+    expect(out).not.toContain("The tests left"); // stopped by startSameboard, not found at the run's end
     expectNothingLeft();
   });
 
@@ -135,7 +135,7 @@ describe("the daemons end-to-end tests start", { timeout: 120_000 }, () => {
 
 describe("the traces of a run's daemons", () => {
   it("count only for a live daemon that started before its trace was written", () => {
-    const runDir = mkdtempSync(join(tmpdir(), "attn-traces-"));
+    const runDir = mkdtempSync(join(tmpdir(), "sameboard-traces-"));
     try {
       // This process is no daemon; 2147483646 is no process.
       for (const [name, pid] of [["a", process.pid], ["b", 2147483646]] as const) {

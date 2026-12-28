@@ -20,7 +20,7 @@ const PHONE = 111;
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_ASK", "ATTN_NOTIFY", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "ATTN_TELEGRAM_API", "FAKE_AGENT_ASK_KIND", "FAKE_AGENT_ASK_DECISIONS"];
+const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_ASK", "SAMEBOARD_NOTIFY", "SAMEBOARD_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD", "SAMEBOARD_TELEGRAM_API", "FAKE_AGENT_ASK_KIND", "FAKE_AGENT_ASK_DECISIONS"];
 
 type Fake = Awaited<ReturnType<typeof startFakeTelegram>>;
 let home: string;
@@ -30,23 +30,23 @@ let daemon: Daemon | undefined;
 let lines: string[];
 
 beforeEach(async () => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-phone-daemon-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-phone-daemon-")));
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
-  process.env.ATTN_HOME = home;
-  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
-  process.env.ATTN_NOTIFY = "off";
-  fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
-  process.env.ATTN_TELEGRAM_API = fake.url;
+  process.env.SAMEBOARD_HOME = home;
+  process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
+  process.env.SAMEBOARD_NOTIFY = "off";
+  fake = await startFakeTelegram({ tokens: { [TOKEN]: "sameboard_test_bot" } });
+  process.env.SAMEBOARD_TELEGRAM_API = fake.url;
 });
 afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
   await fake.close();
   for (const k of ENV_KEYS) delete process.env[k];
-  process.env.ATTN_NOTIFY = "off";
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_NOTIFY = "off";
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   removeHome(home);
 });
 
@@ -68,7 +68,7 @@ const inDb = <T>(use: (db: ReturnType<typeof openDatabase>) => T): T => {
 async function startPhoneDaemon(fresh = true, withTask?: (db: ReturnType<typeof openDatabase>) => void): Promise<Daemon> {
   if (fresh) inDb((db) => {
     writeTelegramToken(home, TOKEN);
-    recordBot(db, "attn_test_bot");
+    recordBot(db, "sameboard_test_bot");
     const { code } = startPairing(db);
     handleUpdate(db, { update_id: 1, message: { chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code } });
     createTask(db, "Ask me one question", work, "investigator", undefined, "ready", undefined, [], "Phone");
@@ -102,8 +102,8 @@ describe("the phone, through a daemon", () => {
 
   it("sends nothing with phone.asks off, and notify.command still runs for the ask", async () => {
     const record = join(home, "notified.jsonl");
-    process.env.ATTN_NOTIFY = "on";
-    process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
+    process.env.SAMEBOARD_NOTIFY = "on";
+    process.env.SAMEBOARD_NOTIFY_CMD = FAKE_NOTIFIER;
     process.env.FAKE_NOTIFIER_RECORD = record;
     process.env.FAKE_AGENT_ASK = "Quiet phone?";
     inDb((db) => void setSetting(db, "phone.asks", "off", { level: "user" }));
@@ -125,7 +125,7 @@ describe("the phone, through a daemon", () => {
   });
 });
 
-describe("attn phone remove", () => {
+describe("sameboard phone remove", () => {
   it("removes the buttons of the asks sent, deletes the command list, and forgets everything, within 5 seconds", async () => {
     process.env.FAKE_AGENT_ASK = "Remove me?";
     await startPhoneDaemon();
@@ -134,12 +134,12 @@ describe("attn phone remove", () => {
     daemon = undefined;
     const started = Date.now();
     const code = await new Promise<number | null>((resolve) => {
-      const child = spawn(process.execPath, [CLI, "phone", "remove"], { env: { ...process.env, ATTN_HOME: home }, stdio: "ignore" });
+      const child = spawn(process.execPath, [CLI, "phone", "remove"], { env: { ...process.env, SAMEBOARD_HOME: home }, stdio: "ignore" });
       child.on("exit", resolve);
     });
     expect(code).toBe(0);
     expect(Date.now() - started).toBeLessThan(5000);
-    expect(fake.sent.map((m: { text: string }) => m.text).pop()).toBe("attn is no longer connected to this chat.");
+    expect(fake.sent.map((m: { text: string }) => m.text).pop()).toBe("sameboard is no longer connected to this chat.");
     expect(fake.requests.some((r: { method: string; params: { message_id?: number } }) => r.method === "editMessageReplyMarkup" && r.params.message_id === 1)).toBe(true);
     expect(fake.commands.has(PHONE)).toBe(false);
     expect(inDb((db) => phoneAskRows(db))).toEqual([]);

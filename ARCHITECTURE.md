@@ -27,8 +27,8 @@ Status: working.
 Core owns:
 
 - The database file and every operation on it.
-- Where the data is and how the environment is read (`src/core/env.ts`): `ATTN_X` only, and `~/.attn`, `attn.db` else an existing `~/.switch`, `switch.db` used in place.
-- The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `attn status`, and `attn move-store`, refused while a daemon runs or a task has a worktree in the old home.
+- Where the data is and how the environment is read (`src/core/env.ts`): `SAMEBOARD_X` only, and `~/.sameboard`, `sameboard.db` else an existing `~/.attn`, `attn.db` used in place.
+- The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `sameboard status`, and `sameboard move-store`, refused while a daemon runs or a task has a worktree in the old home.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
   A type may have no routine (ADR 0018): `human`, whose entry says `developer`, has no routine, deliverable, worktree or model, and is read through that one field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES`), never its name.
   Its tasks are moved by the developer (`startTask`, `readyTask` from Doing, `closeTask` from Doing), each move a `system` line (`STARTED_LINE`, `PUT_BACK_LINE`, `closedLine`, `REOPENED_LINE`); the claim and `interruptDoingTasks` leave them out, so the daemon never starts one.
@@ -36,7 +36,7 @@ Core owns:
   The page's routes call those functions and copy no rule: `POST /api/tasks/<n>/start` is `startTask`, the existing `ready` and `close` routes serve the put-back and the closing, and `refusalStatus` in `src/daemon/page.ts` maps their refusals.
   The page learns that a task is the developer's from `developer` on `GET /api/types` and on `GET /api/tasks/<n>` (`isHuman` there), never from the type's name.
 - The developer's own types of task (`src/core/custom-types.ts`, ADR 0016): the table `custom_types`, one row each (name, icon, summary, hand-back, doc title, opening text, phases as JSON), and their rules and limits, there and nowhere else.
-  The CLI (`attn type …`) and the page's Types screen write them, through the same functions; no agent tool reaches them.
+  The CLI (`sameboard type …`) and the page's Types screen write them, through the same functions; no agent tool reaches them.
   What a task's type decides, built in or custom (its hand-back and its kind of worktree), is read through `typeRules` there, by the core's type check, hand-back check and `pull_request` refusal and by the daemon's choice of worktree.
   `listTypes`, `typeNames` and `typeLabelFor` there are the one list of every type, built in then custom, that `GET /api/types`, the CLI's lists, help and refusals and the agent tools' descriptions read from the store each time (no restart).
   The guards of decision 6 are there too: a type with open tasks is not removed, and what it hands back does not change while an open task of it has started; `reopenTask` refuses a task whose custom type is gone (decision 6a).
@@ -56,17 +56,17 @@ Core owns:
   The merge rule (`tasksClosableByMerge`) counts, for a reopened task, only the pull requests registered after `reopened_at`, so its old merged pull request does not close it again.
   Its pull requests still open at the reopen carry over: `reopenTask` re-dates them to `reopened_at`, so they count; those merged or closed by then do not.
 - A lead's conversation size and its limit (task 223): the size at the end of its last run, kept by `recordConversationSize` for a lead only (`tasks.conversation_tokens`), and, at a wake over `lead.conversation-limit`, the paragraph in its answer, its `system` line and the stamp that it was told once (`tasks.limit_told_at`), written in `wakeLead`'s transaction.
-  Its renewal (task 224): `leadRenewal` says whether a run resumed by attn's wake renews (its `waiting` ask made after `limit_told_at`), and the daemon's `run` compacts first, then writes the wake text; `recordRenewal` clears the stamp and keeps the summary's size, `recordRenewalFailure` keeps the stamp, each with its `system` line.
+  Its renewal (task 224): `leadRenewal` says whether a run resumed by sameboard's wake renews (its `waiting` ask made after `limit_told_at`), and the daemon's `run` compacts first, then writes the wake text; `recordRenewal` clears the stamp and keeps the summary's size, `recordRenewalFailure` keeps the stamp, each with its `system` line.
 - The limits of the Claude subscription (task 216): one row each in `claude_usage`, as the agents' output last gave them (`recordClaudeUsage`), read by `claudeUsage`, which names them (`CLAUDE_LIMITS`) and shows one whose reset time has passed as reset.
 - What each turn of an agent consumed (task 272, S1 of cost-tracking#119): the table `runs`, one row per result line and per model that grew (its task, session, end time, model, input, output, cache-read and cache-write tokens, estimated cost, and the turn's `num_turns` and `duration_ms` on one row only).
   It is written by `recordTurnUsage` as the session's cumulative figures less the rows already recorded for that session and model, read by `taskUsage`, and worded by `usageText`, which every screen showing usage uses.
-  The totals (the store or one project, per project, per local day of the last 14, per model and per type) are `usageSummary`, read by the `Usage` section of `attn stats` and by `GET /api/usage/totals`, whose day's total the Status screen shows beside the Claude limits.
+  The totals (the store or one project, per project, per local day of the last 14, per model and per type) are `usageSummary`, read by the `Usage` section of `sameboard stats` and by `GET /api/usage/totals`, whose day's total the Status screen shows beside the Claude limits.
   The task route (`GET /api/tasks/:id`) carries `usage` and, when more than one model ran, `usageModels`.
-  A second writer, run by hand (`attn usage --from-logs`, task 276): `fillUsageFromLogs` in `src/daemon/usage-logs.ts` reads each `logs/task-<n>.log` through `readLog` in `src/daemon/channel.ts` and calls `recordTurnUsage` for the sessions with no row yet, each turn at the last timestamp read before its result line, else the log file's time.
+  A second writer, run by hand (`sameboard usage --from-logs`, task 276): `fillUsageFromLogs` in `src/daemon/usage-logs.ts` reads each `logs/task-<n>.log` through `readLog` in `src/daemon/channel.ts` and calls `recordTurnUsage` for the sessions with no row yet, each turn at the last timestamp read before its result line, else the log file's time.
   It changes no log and takes nothing from the daemon, so it runs beside one.
 - The holds on a limit of the Claude subscription (task 277, S5 of cost-tracking#119): the table `holds`, one row per hold (the limit's key, since and until when, when it was told, when it was lifted).
   `recordHold` keeps one acting hold per limit, joined by a later run on the same limit; `activeHold` is the one acting now, resting on its own reset time; `liftHold` ends it by hand.
-  `holdTask` puts a task whose run ended on the limit back to Ready on its session with attn's line, and `heldResumes` tells the next claim it was held (`ClaimedTask.held`), for its prompt.
+  `holdTask` puts a task whose run ended on the limit back to Ready on its session with sameboard's line, and `heldResumes` tells the next claim it was held (`ClaimedTask.held`), for its prompt.
   A row's `kind` (schema step 47, task 278) is `limit` for those, or `threshold` for a hold of tasks never started while a window is at or over its setting (`recordThresholdHolds`, `thresholdHold`); `activeHold` reads limit holds only, and `shownHold` is the one the CLI and the page say.
   Schema step 52 (task 345) adds the kinds `turns` and `stop`, the levels 2 and 3 of a window's thresholds, the second and third numbers of its setting (`recordLevelHolds`, `HOLD_LEVELS`): every start held, and at `stop` every agent at work stopped; `activeHold` now reads them too, after a limit's, as the hold of every start, and `stopHold` is the `stop` one.
   The same step makes `usage.hold-at` and `usage.hold-at-weekly` settings of the kind `levels` (three numbers), rewriting a single number stored before as level 1.
@@ -85,7 +85,7 @@ Core owns:
   It never reads the environment: the daemon passes the variables it was started with, the CLI those the running daemon wrote in `daemon.json`.
   A repository is its GitHub name `owner/repo`, in lower case (`repositoryName`); the core turns a remote's address (`repositoryFromRemote`) and a pull request's link (`repositoryOfPullRequest`) into one, and lists the repositories seen on tasks, pull requests and settings (`listRepositories`).
 - The repository of a task (`tasks.repository`), written by the daemon (`recordRepository`), null until its first start and when its directory has no GitHub remote.
-- The comments on the lines and files of pull requests (slice 2 of main#248): a row each in the table `review_comments` (its GitHub id, pull request, thread, file, line or none, author, text, when attn first saw it, when it was told to the agent or why it never will be, and whether attn posted it), and on the pull request's row when attn first read its comments (`comments_read_at`, cleared while `review.comments` is off).
+- The comments on the lines and files of pull requests (slice 2 of main#248): a row each in the table `review_comments` (its GitHub id, pull request, thread, file, line or none, author, text, when sameboard first saw it, when it was told to the agent or why it never will be, and whether sameboard posted it), and on the pull request's row when sameboard first read its comments (`comments_read_at`, cleared while `review.comments` is off).
 - The attachments of a conversation entry (task 243): a row each in the table `attachments` (its entry, the name its sender gave it, its kind, its size), fixed once written, and its content a file `attachments/<id>` beside the database, never in it.
   What a file may be is `src/core/attachments.ts`: a PNG, JPEG, GIF or WebP picture of 5 MB at most or a PDF of 10 MB at most, judged by its first bytes, five to an entry; `tellTask` takes them with the developer's message, checked before anything is written, rows and files written in its transaction.
   The daemon hands them to the agent with their entry (`withAttachments` in `src/daemon/index.ts`, task 245): each picture as an image block of the line after the entry's text, written by `userLine` in `src/daemon/channel.ts`.
@@ -93,7 +93,7 @@ Core owns:
   `askDeveloper` and `addNote` take an agent's the same way (task 246), its refusals worded for a tool call (`checkAttachments(files, "agent")`), and the files written removed when the entry is refused.
   A file can be missing behind its row: every reader survives it.
 - The guards on the schema (`openDatabase`): a store of a newer schema than the build knows is refused before anything is written (`NewerStoreError`), and no schema step is applied while a daemon runs on the store (`SchemaStepRefusedError`), which the core learns from the store's `daemon.json` (`runningDaemon`).
-- The phone's pairing with a Telegram bot (`src/core/phone.ts`, ADR 0017): the one-row table `phone_pairing` (the chat paired, the bot's username, the pending code and its wrong attempts, the last update read, when the token was refused, the text kept for decision 8), the one-time code and its rules, what an incoming update means (`handleUpdate`, which returns the replies and calls to make), and the texts the bot and the `attn phone` commands say.
+- The phone's pairing with a Telegram bot (`src/core/phone.ts`, ADR 0017): the one-row table `phone_pairing` (the chat paired, the bot's username, the pending code and its wrong attempts, the last update read, when the token was refused, the text kept for decision 8), the one-time code and its rules, what an incoming update means (`handleUpdate`, which returns the replies and calls to make), and the texts the bot and the `sameboard phone` commands say.
   It makes no network call.
 - The answers from the phone (`src/core/phone-answers.ts`, ADR 0017, task 322): what a reply to an ask's message, a plain text, a tap on Approve or on a kept text's button, and a message that is not text mean, and the bot's lines for them.
   Each answer is `tellTaskWithin` (the body of `tellTask`, which wraps it in its own transaction) inside the transaction of `handleUpdate`, which also writes the update's id and ends the ask's row as `phone`: an answer is neither lost nor given twice.
@@ -134,15 +134,15 @@ The daemon owns:
 - The permission level of each task (ADR 0013), worked out at its first start through `settingValue` and recorded on the task (`tasks.permissions`), which every later run uses; a task started before levels were recorded runs at full permissions.
 - The settings given to Claude Code for a confined run (`src/daemon/confinement.ts`, which builds them from what it reads of the machine at each launch: PATH, `ssh -G`, the signing key through `src/daemon/git.ts`), passed with `--settings` and `--strict-mcp-config`, and the `GH_TOKEN` it gets from `gh auth token` through `src/daemon/github.ts`.
   The launch adds to the built-in lists the entries of those three settings that apply to the task, read at each run.
-  The confined agents' package cache, `agent-cache` in attn's home, created by the launch and shared between confined tasks; the variables that point each tool attn knows at it are `cacheVariables` in `src/daemon/confinement.ts`, set in a confined agent's environment only.
+  The confined agents' package cache, `agent-cache` in sameboard's home, created by the launch and shared between confined tasks; the variables that point each tool sameboard knows at it are `cacheVariables` in `src/daemon/confinement.ts`, set in a confined agent's environment only.
 - The person's own MCP servers a confined agent is given (`src/core/claude-servers.ts`): it reads the user-scope servers of Claude Code's configuration, the top-level `mcpServers` of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`), and no other scope (neither a directory's local scope nor a repository's `.mcp.json`).
   It owns the refusal of a server started by a package runner (`packageRunner`) and the check that a definition points nowhere a confined agent may write (`writableReference`).
-  The core calls it when an entry of `permissions.mcp-servers` is set (the server must exist and not be started by a runner); the daemon calls it at each confined launch, puts the named definitions next to attn's in the run's `--mcp-config` file, and fails the task when one is missing, started by a runner or pointing into a writable place.
+  The core calls it when an entry of `permissions.mcp-servers` is set (the server must exist and not be started by a runner); the daemon calls it at each confined launch, puts the named definitions next to sameboard's in the run's `--mcp-config` file, and fails the task when one is missing, started by a runner or pointing into a writable place.
 - A task's GitHub repository, learnt at each run's start from `origin`'s address (`originUrl` in `src/daemon/git.ts`) before the model is worked out, and recorded on the task when found.
 - The worktree set-up command (`worktree.setup`, `src/daemon/setup.ts`): a command the developer stored for a repository, run with `sh` at the top of each new worktree before the agent starts, unconfined, with the daemon's environment, its output in the task's log, 10 minutes at most.
   It runs beside the one-at-a-time starts, counted as an agent, and the worktree is recorded only once it has succeeded.
   A failure removes the worktree and its new branch and fails the task forgetting its session, so a retry makes a new worktree and runs the command again as a first start; stopped with the daemon, the task is interrupted the same way.
-- Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/attn/daemons`).
+- Its entry in the user's list of running daemons (`src/daemon/registry.ts`: one file per daemon, outside every store, in `~/.local/state/sameboard/daemons`).
 - The calls to Telegram's Bot API (`src/daemon/telegram.ts`, ADR 0017), and nothing else calls it: the token's file, `fetch` with time limits, Telegram's errors turned into kinds with the token kept out of every text, and the loop that long-polls `getUpdates` while a token is kept, acts on each update through the core and sends its replies.
   The loop watches the store's `PRAGMA data_version` on a connection of its own and reads the token's file again at each change, so `phone remove` stops its calls within about a second; with no token kept it makes no call.
   A second loop, the sender, never waits behind the poll: it registers the command list for the paired chat, marks the asks that stopped waiting for the developer and sends the asks chosen for the phone, one message a second at most, each recorded as Telegram answers it; `close` waits for a send in flight.
@@ -165,7 +165,7 @@ The daemon owns:
   It also reads from each result line of a turn what the session consumed so far, per model (`modelUsage`), with the turn's `num_turns` and `duration_ms` (`readOutputLine`'s `usage`, `onUsage`), which the daemon hands to the core's `recordTurnUsage` with the run's session.
   It writes the compaction that renews a lead (`Channel.compact`: the line `/compact <instructions>`, what is sent meanwhile held until its result line, which does not end the turn), and reads how it ended: the sizes of its `compact_boundary` line, or the error of a `<synthetic>` reply when there is none.
   It also owns the arguments of a resumed run (`RESUME_ARGS`, `--system-prompt-snapshot off`), so that a resumed agent reads its routine as it is now, not as its first run had it.
-- The routine of a custom type (`src/daemon/instructions/routines/custom.ts`): attn's frame around the type's text, read from the store by the daemon at every launch, a resume included, and passed to `agentInstructions`.
+- The routine of a custom type (`src/daemon/instructions/routines/custom.ts`): sameboard's frame around the type's text, read from the store by the daemon at every launch, a resume included, and passed to `agentInstructions`.
 - The agent tool endpoint (MCP over HTTP, twenty-one tools):
   - `ask`
   - `pull_request`
@@ -176,14 +176,14 @@ The daemon owns:
   - the triage tools `triage_list`, `triage_read` and `triage_seen` (the open triage tasks of every project, and a sighting added to one)
   - the task tools `task_list` and `task_read` (the tasks of the calling task's project, and one in full)
   - `edit_task` (a task's description, title, model, type and dependencies)
-  - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `attn task ready` and `attn task close [--drop]`; never the calling task)
+  - `ready_task` and `close_task` (a Backlog task made Ready, a task closed as Done or Dropped, as `sameboard task ready` and `sameboard task close [--drop]`; never the calling task)
   - `note`
   - `answer_task` and `pass_to_developer` (a lead answers the open ask of a task it created, or passes it on to the developer with its recommendation; refused for any other caller and any other task)
   - `check_log` (the failed checks of the calling task's open pull requests, each with its failed log, fetched by the daemon with `gh` through `src/daemon/github.ts` and cut to its end; a confined agent cannot reach the logs' host)
-  - `reply_comment` (a reply in the thread of a comment on a line or a file that attn sent to the calling task, posted by the daemon with `replyToComment` in `src/daemon/github.ts`, the line `🤖 AI generated` added under it, and recorded as attn's own; slice 3 of main#248)
+  - `reply_comment` (a reply in the thread of a comment on a line or a file that sameboard sent to the calling task, posted by the daemon with `replyToComment` in `src/daemon/github.ts`, the line `🤖 AI generated` added under it, and recorded as sameboard's own; slice 3 of main#248)
 - The per-run tokens.
-  Each keeps where its run works (`RunPlace`: the directory the agent starts in, and the worktree's root or the task's directory), from which `ask` and `note` read the files an agent attaches (`readAttachments`), by their real paths, refusing one outside it: the daemon is not confined, so this check is what keeps an agent from having attn copy a file it may not read.
-  A file inside attn's home is refused unless the root is in it (the run's own worktree), so that a task whose directory holds the home sees none of the store; the file is opened without blocking and, after the open, proved by its device and inode to be the one a real path inside names.
+  Each keeps where its run works (`RunPlace`: the directory the agent starts in, and the worktree's root or the task's directory), from which `ask` and `note` read the files an agent attaches (`readAttachments`), by their real paths, refusing one outside it: the daemon is not confined, so this check is what keeps an agent from having sameboard copy a file it may not read.
+  A file inside sameboard's home is refused unless the root is in it (the run's own worktree), so that a task whose directory holds the home sees none of the store; the file is opened without blocking and, after the open, proved by its device and inode to be the one a real path inside names.
 - The wake of a lead that waits for its slices, on each poll: its `waiting` ask is answered by the daemon itself with the events of its slices, as the CI nudge answers an ask.
   An ask that is with its lead, and a lead's `waiting` ask, send no notification; an ask passed on does.
 - Each task's git worktree (created, reused, removed), on its own branch (deleted after the worktree) or, for a type that hands back a doc, detached with no branch and removed with whatever is in it.
@@ -194,7 +194,7 @@ The daemon owns:
   The new ones are sent by `sendReviewComments` once none has appeared for `REVIEW_QUIET_MS` (2 minutes), as an automatic answer to the task's open ask under the CI nudge's rules (`reviewCommentsAnswer` in `src/daemon/messages.ts`).
   They go before the rest of the check: when they are sent, the task's approvals are withdrawn as a message withdraws them, and a CI nudge due at the same round waits for the agent's next ask.
   The answer tells the agent to assess each new comment, change and push where one is relevant and asks for it, and reply to every one with `reply_comment` (slice 3 of main#248).
-  The one write for them is that reply: the daemon posts it when the agent calls the tool, and records it with `posted` set (`recordPostedReply` in the core), so that it is never sent as new and is shown as attn's in the thread of a later comment.
+  The one write for them is that reply: the daemon posts it when the agent calls the tool, and records it with `posted` set (`recordPostedReply` in the core), so that it is never sent as new and is shown as sameboard's in the thread of a later comment.
   `review.comments` is on by default.
   A comment whose author's association (`authorAssociation`, read in the same query) is not OWNER, MEMBER or COLLABORATOR (`TRUSTED_ASSOCIATIONS` in the core) is recorded as `untrusted` (schema step 53, which also adds the column `association`) and never sent; a line in the task's conversation names it without its text, and a thread sent for a newer comment shows it as one line with neither its author nor its text (task 371).
 - The sending back of a pull request not approved that conflicts with its base, in that check, when its repository's `review.conflicts` is on (task 412, off by default): an automatic answer to the task's open ask (`conflictAnswer` in `src/daemon/messages.ts`), once per head commit, recorded in `pull_requests.conflict_sent_head` by `sendBackForConflict` in the core (schema step 55).
@@ -209,7 +209,7 @@ The daemon owns:
   An agent that does not hand back a resolution (it asked something else, its task failed or was paused, or the conflict is still there) dismisses it too (task 104).
 - The time limit on a head of queue's checks (task 104): the time it first waited for its checks alone is kept on the pull request's row (`startChecksWait` in the core), and checks still running the repository's `merge.checks-time-limit` minutes (default 30) after it dismiss the approval.
 - The system notifications (an ask recorded, a task failed, an approval dismissed, and, when chosen, a pull request seen merged and all quiet), and the test notification the Settings screen asks for.
-- The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `ATTN_PORT`), serving:
+- The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SAMEBOARD_PORT`), serving:
   Every route under `/api` but `/api/events` answers only a request that carries the page's key in `X-Attn-Key` (`protection` there; task 215): a random key per home, made by the daemon and kept in `page.key` (`ensurePageKey` in `src/daemon/control.ts`), which the CLI prints after `#key=` in the page's address and the page keeps in `localStorage` (`web/src/key.ts`).
   It is what tells the developer's browser from another program of the machine, such as a confined agent's command, which reaches 127.0.0.1 but reads nothing of the home.
   The confined settings name `page.key` in the sandbox's `denyRead` (`src/daemon/confinement.ts`), so it is hidden from commands in a store outside the home too.
@@ -217,7 +217,7 @@ The daemon owns:
   - the page's files
   - the JSON API under `/api`, reading:
     - `status`
-    - `usage` (the limits of the Claude subscription, as `attn usage` prints them)
+    - `usage` (the limits of the Claude subscription, as `sameboard usage` prints them)
     - `hold` (the hold acting on a limit, or null)
     - `types`
     - `projects` (`?all=1`: archived ones too)
@@ -318,7 +318,7 @@ Its screens:
 - `claude process → Daemon (ask, pull_request, docs, create_task, file_triage, triage, task_list, task_read, edit_task, ready_task, close_task, note, answer_task, pass_to_developer, check_log, doc_edit and reply_comment tools, MCP over HTTP) → Core`
 - `Daemon → git` (worktrees, `origin`'s address, and the fetch and reading of a resolution's merge commit and its comparison with `git merge-tree`, through `src/daemon/git.ts`)
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and two calls that write, the merge of an approved pull request at the approved commit and a reply in a review comment's thread posted for `reply_comment`, all through `src/daemon/github.ts`)
-- `Daemon → notifier program` (through `src/daemon/notify.ts`, given a title and a message as arguments and, to a `notify.command`, the event, the task, its name, the kind of ask and the task page's link as `ATTN_NOTIFY_*` variables, never the page's key)
+- `Daemon → notifier program` (through `src/daemon/notify.ts`, given a title and a message as arguments and, to a `notify.command`, the event, the task, its name, the kind of ask and the task page's link as `SAMEBOARD_NOTIFY_*` variables, never the page's key)
 - `Page → Daemon → notifier program` (the Settings screen's button posts `POST /api/notify/test`, keyed like every `/api` route; the page listener calls back into the daemon, which sends one notification through `sendTest` in `src/daemon/notify.ts` and waits for the notifier's exit, with a time limit, to answer with what happened; the CLI makes no such request)
 - `Page → Daemon` for notifications (`POST /api/notify/next`, keyed like every `/api` route): the one tab of a browser that holds the Web Lock `attn-notifications` and whose browser allows notifications holds this request open, saying which notifications it showed, and is answered with what to show next (`web/src/notifications.ts`); the daemon keeps the tabs and the last 20 notifications in memory only (`BrowserNotices` in `src/daemon/browser-notices.ts`), and `/api/events` is not used for it.
 - `Page → Daemon` for a task's activity (`GET /api/tasks/<number>/activity`, keyed like every `/api` route): while the Activity view is chosen and the tab shown, the page asks for what follows the position of its last answer, held by the daemon while the task is Doing, with `fetch` as `web/src/notifications.ts` does (`useActivity` in `web/src/Activity.tsx`; task 384).
@@ -327,7 +327,7 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child through `src/daemon/awake.ts`, when the setting `keep-awake` says: while agents run, or for the daemon's whole life with `-s` on the adapter or `-i` always)
-- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `ATTN_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
+- `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `SAMEBOARD_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
   - `sendMessage` also sends the messages of the `/asks` list (a line and a button per open ask), and tells the chat when one of them was refused
@@ -336,13 +336,13 @@ Its screens:
   - `editMessageText` and `editMessageReplyMarkup`, to mark the asks (an answer's mark is tried again a few times) and to show the picks and the comment staged on an ask's last part, with its buttons, built from the store when the edit is made; the edits go one at a time
   - `setMyCommands` and `deleteMyCommands`
 - `Telegram → Daemon` (the phone's messages and taps, read by that long poll, never pushed: no webhook; each becomes an answer to an ask through `tellTaskWithin`, or a refusal)
-- `CLI → Telegram's Bot API` (`attn phone pair` checks the token with `getMe`, `phone test` sends the test message, `phone remove` tells the chat; through `src/daemon/telegram.ts` too)
+- `CLI → Telegram's Bot API` (`sameboard phone pair` checks the token with `getMe`, `phone test` sends the test message, `phone remove` tells the chat; through `src/daemon/telegram.ts` too)
 - `Daemon → ssh, npm, uv, go` (read at a confined launch for the settings, through `src/daemon/confinement.ts`)
 - `Core → ~/.claude.json` (its user-scope MCP servers, read only, through `src/core/claude-servers.ts`, when an entry of `permissions.mcp-servers` is set and at each confined launch)
 - `CLI → daemon process`:
-  - `attn start` launches `attn daemon` in the background
+  - `sameboard start` launches `sameboard daemon` in the background
   - `stop` signals it
-  - `restart` signals it, then launches `attn daemon` again
+  - `restart` signals it, then launches `sameboard daemon` again
   - `status` reads `daemon.json`
   - `status --all` and `stop --others` read the list of running daemons, check each process through `processInfo`, and open no store
 - `Browser (Web) → Daemon: page listener (files, /api, events over HTTP) → Core`

@@ -23,7 +23,7 @@ while (Date.now() < end) {
 
 describe("removeHome", () => {
   it("removes a home that a process is still writing into", async () => {
-    const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-remove-home-")));
+    const home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-remove-home-")));
     for (let i = 0; i < 200; i++) writeFileSync(join(home, `file-${i}`), "x");
     mkdirSync(join(home, "runs"));
     const writer = spawn(process.execPath, ["-e", LATE_WRITER, join(home, "notified.jsonl"), "500"], { stdio: ["ignore", "pipe", "inherit"] });

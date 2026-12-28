@@ -6,13 +6,13 @@ import { BrowserNotices } from "../src/daemon/browser-notices.js";
 import { createNotifier, plainNotification, sendTest, TAB_SHOWN, TAB_SHOWN_NO_SYSTEM, TAB_SILENT } from "../src/daemon/notify.js";
 
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
-const test = plainNotification({ event: "test", title: "attn — test notification", message: "This is a test", pageUrl: "http://h:1", screen: "/settings" });
+const test = plainNotification({ event: "test", title: "sameboard — test notification", message: "This is a test", pageUrl: "http://h:1", screen: "/settings" });
 
 let dir: string;
 let record: string;
 let envRecord: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "attn-notify-test-"));
+  dir = mkdtempSync(join(tmpdir(), "sameboard-notify-test-"));
   record = join(dir, "args.jsonl");
   envRecord = join(dir, "env.jsonl");
   process.env.FAKE_NOTIFIER_RECORD = record;
@@ -30,13 +30,13 @@ describe("sendTest", () => {
     const result = await sendTest({ enabled: true, events: [], command: FAKE_NOTIFIER }, test);
     expect(result.sent).toBe(true);
     expect(result.message).toContain(FAKE_NOTIFIER);
-    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(["attn — test notification", "This is a test"]);
+    expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(["sameboard — test notification", "This is a test"]);
     expect(JSON.parse(readFileSync(envRecord, "utf8"))).toEqual({
-      ATTN_NOTIFY_EVENT: "test",
-      ATTN_NOTIFY_TASK: "",
-      ATTN_NOTIFY_TASK_NAME: "",
-      ATTN_NOTIFY_KIND: "",
-      ATTN_NOTIFY_URL: "http://h:1/settings",
+      SAMEBOARD_NOTIFY_EVENT: "test",
+      SAMEBOARD_NOTIFY_TASK: "",
+      SAMEBOARD_NOTIFY_TASK_NAME: "",
+      SAMEBOARD_NOTIFY_KIND: "",
+      SAMEBOARD_NOTIFY_URL: "http://h:1/settings",
     });
   });
 
@@ -77,7 +77,7 @@ describe("sendTest", () => {
     expect(result.message).toContain("system's notifier (osascript)");
     expect(result.message).toContain("cannot tell");
     // osascript's own arguments come first, then the title and the message.
-    expect(JSON.parse(readFileSync(record, "utf8")).slice(-2)).toEqual(["attn — test notification", "This is a test"]);
+    expect(JSON.parse(readFileSync(record, "utf8")).slice(-2)).toEqual(["sameboard — test notification", "This is a test"]);
   });
 
   it("says nothing can be sent and why on a system with no notifier and no command", async () => {

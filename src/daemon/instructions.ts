@@ -26,7 +26,7 @@ const ROUTINES: Record<AgentType["routine"], Routine> = {
 // type has any more is taken as the code routine. The text itself lives in
 // instructions/: the base, the blocks, and one file per routine.
 // A custom type (ADR 0016), given as `custom` by a caller that read it from the store, gets
-// attn's frame around its own text (routines/custom.ts): a pull request type on its branch,
+// sameboard's frame around its own text (routines/custom.ts): a pull request type on its branch,
 // the base alone without one, as a built-in type on a branch; a doc type always.
 export function agentInstructions(
   type: string,

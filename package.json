@@ -1,5 +1,5 @@
 {
-  "name": "attn",
+  "name": "sameboard",
   "version": "0.1.0",
   "description": "A local task workspace for you and your Claude Code agents: your tasks and theirs on one board.",
   "license": "MIT",
@@ -29,7 +29,7 @@
     "THIRD-PARTY-NOTICES"
   ],
   "bin": {
-    "attn": "dist/bin.js"
+    "sameboard": "dist/bin.js"
   },
   "scripts": {
     "check:signoff": "node scripts/check-signoff.mjs",

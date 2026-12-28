@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // A pull request linked to a human task (slice F of human-tasks#362): the field on its page links it, the
 // row shows it as an agent's task's page does, it is approved while the developer is in Doing, and its merge
@@ -13,7 +13,7 @@ const HEAD = "abc1234" + "0".repeat(33);
 const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
 const PASSED = [{ __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }];
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 const github = (rollup: object[]) =>
   writeFileSync(
@@ -22,8 +22,8 @@ const github = (rollup: object[]) =>
   );
 
 test.beforeAll(async () => {
-  daemon = await startAttn((home) => ({
-    ATTN_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
+  daemon = await startSameboard((home) => ({
+    SAMEBOARD_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
   }));
 });
