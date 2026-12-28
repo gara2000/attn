@@ -24,35 +24,35 @@ async function freePort(): Promise<number> {
 }
 
 /** A daemon of its own for one spec file, run from dist/ with the fake agent, in a throwaway data directory. */
-export interface Attn {
+export interface Sameboard {
   /** The page's address. */
   url: string;
   /** Its data directory, where a spec can put the files its fakes read. */
   home: string;
-  /** Runs an `attn` command against this daemon's data and returns what it printed. */
+  /** Runs a `sameboard` command against this daemon's data and returns what it printed. */
   sw(...args: string[]): string;
   /** Stops the daemon and starts it again on the same data and port: what is shown afterwards was stored. */
   restart(): Promise<void>;
   stop(): Promise<void>;
 }
 
-/** Start one. `agent` sets the fake agent's variables (FAKE_AGENT_ASK, …), or any other of the daemon's (ATTN_GH_BIN, a function of its home). */
-export async function startAttn(
+/** Start one. `agent` sets the fake agent's variables (FAKE_AGENT_ASK, …), or any other of the daemon's (SAMEBOARD_GH_BIN, a function of its home). */
+export async function startSameboard(
   agent: Record<string, string> | ((home: string) => Record<string, string>) = {},
-): Promise<Attn> {
+): Promise<Sameboard> {
   expect(existsSync(join(ROOT, "dist", "web", "index.html")), "run npm run build first").toBe(true);
-  const home = realpathSync(mkdtempSync(join(process.env.ATTN_RUN_HOME!, "attn-e2e-")));
+  const home = realpathSync(mkdtempSync(join(process.env.SAMEBOARD_RUN_HOME!, "sameboard-e2e-")));
   const work = join(home, "work");
   mkdirSync(work);
   writeFileSync(join(home, "page.key"), E2E_PAGE_KEY + "\n", { mode: 0o600 });
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ATTN_HOME: home,
-    ATTN_DAEMONS_DIR: join(home, "daemons"), // never the developer's list of daemons
-    ATTN_PORT: String(await freePort()),
-    ATTN_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
-    ATTN_TELEGRAM_API: "http://127.0.0.1:0", // never the real Telegram (no flow sets up a phone)
-    ATTN_NOTIFY: "off",
+    SAMEBOARD_HOME: home,
+    SAMEBOARD_DAEMONS_DIR: join(home, "daemons"), // never the developer's list of daemons
+    SAMEBOARD_PORT: String(await freePort()),
+    SAMEBOARD_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
+    SAMEBOARD_TELEGRAM_API: "http://127.0.0.1:0", // never the real Telegram (no flow sets up a phone)
+    SAMEBOARD_NOTIFY: "off",
     ...(typeof agent === "function" ? agent(home) : agent),
   };
   let daemon: ChildProcess;
@@ -97,7 +97,7 @@ export function gitRepository(home: string): string {
   if (!existsSync(repo)) {
     const git = (...args: string[]) => expect(spawnSync("git", args, { encoding: "utf8" }).status).toBe(0);
     git("init", "-q", "-b", "main", repo);
-    git("-C", repo, "-c", "user.name=Attn", "-c", "user.email=attn@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
+    git("-C", repo, "-c", "user.name=Sameboard", "-c", "user.email=sameboard@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
   }
   return repo;
 }

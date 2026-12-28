@@ -2,18 +2,18 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Creating a task from the page, in a real browser: the write carries the browser's own proof
 // of where it comes from, and the board shows the new task without a reload.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startAttn({ FAKE_AGENT_ASK: "Which colour?" });
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "Which colour?" });
   daemon.sw("project", "add", "demo");
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-e2e-dir-")));
 });
 test.afterAll(async () => {
   await daemon.stop();

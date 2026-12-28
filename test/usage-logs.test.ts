@@ -8,21 +8,21 @@ import { readLog } from "../src/daemon/channel.js";
 import { fillUsageFromLogs } from "../src/daemon/usage-logs.js";
 import { RUN_HOME } from "./run-home.js";
 
-// Filling `runs` from the logs (task 276): `attn usage --from-logs`.
+// Filling `runs` from the logs (task 276): `sameboard usage --from-logs`.
 let home: string;
 let db: DatabaseSync;
 let logs: string;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-usage-logs-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-usage-logs-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
   logs = join(home, "logs");
   mkdirSync(logs);
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

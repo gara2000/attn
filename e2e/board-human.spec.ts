@@ -2,16 +2,16 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Human tasks on the board (ADR 0018, slice D): the mark, Needs you for one an agent waits for, Mine / Agents / All.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
+  daemon = await startSameboard();
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-e2e-dir-")));
 });
 test.afterAll(async () => {
   await daemon.stop();

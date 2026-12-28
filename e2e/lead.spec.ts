@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Led work on the page (ADR 0010, task 139): a slice whose ask is with its lead is in the board's `With lead`
 // column, not in Attention; the lead's answer is headed as the lead's; an ask the lead passes on moves to
@@ -11,7 +11,7 @@ import { startAttn, type Attn } from "./attn.js";
 
 const RECOMMENDATION = "Approve: the contract did not foresee a schema step, but it is small.";
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 /** Tells run `run` of the fake agent, once it has taken its prompt, to go on: a line sent earlier would be part of its prompt. */
 async function goOn(task: number, run: number): Promise<void> {
@@ -24,8 +24,8 @@ async function goOn(task: number, run: number): Promise<void> {
 }
 
 test.beforeAll(async () => {
-  daemon = await startAttn((home) => ({
-    ATTN_MAX_AGENTS: "1",
+  daemon = await startSameboard((home) => ({
+    SAMEBOARD_MAX_AGENTS: "1",
     FAKE_AGENT_RECORD: join(home, "agent.jsonl"),
     FAKE_AGENT_RUNS: JSON.stringify([
       // 1, the lead: it creates its slice, releases it, and waits.

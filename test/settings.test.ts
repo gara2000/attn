@@ -53,14 +53,14 @@ import { BEFORE_HOLD_LEVELS, BEFORE_PERMISSIONS, BEFORE_REPOSITORY, BEFORE_SETTI
 let home: string;
 let db: ReturnType<typeof openDatabase>;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-settings-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-settings-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
   addProject(db, "demo");
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -89,9 +89,9 @@ describe("the list of options", () => {
     expect(settingValue(db, "merge.method", { level: "repository", repository: "acme/other" }).value).toBe("merge");
   });
 
-  it("has model and permissions at the user, repository and project levels, model with ATTN_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
+  it("has model and permissions at the user, repository and project levels, model with SAMEBOARD_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
     expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...AGENT_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "review.conflicts", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
-    expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "ATTN_MODEL", default: null });
+    expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "SAMEBOARD_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges" || o.key === "review.comments" || o.key === "review.conflicts") expect(o.levels).toEqual(["user", "repository"]);
       else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base" || o.key === "worktree.setup") expect(o.levels).toEqual(["repository"]);
@@ -113,8 +113,8 @@ describe("the list of options", () => {
     expect(settingOption("worktree.setup")).toMatchObject({ kind: "text", default: null, defaultText: "none", notice: WORKTREE_SETUP_NOTICE });
     expect(settingOption("permissions")).toMatchObject({ kind: "choice", choices: ["confined", "full"], default: "confined", levels: ["user", "repository", "project"] });
     expect(settingOption("permissions").variable).toBeUndefined();
-    expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "ATTN_MAX_AGENTS", flag: "--max-agents" });
-    expect(settingOption("keep-awake")).toMatchObject({ kind: "choice", choices: ["agents", "adapter", "always", "off"], default: "agents", variable: "ATTN_KEEP_AWAKE" });
+    expect(settingOption("agents.max")).toMatchObject({ kind: "number", range: { min: 1, max: 1000 }, default: 10, variable: "SAMEBOARD_MAX_AGENTS", flag: "--max-agents" });
+    expect(settingOption("keep-awake")).toMatchObject({ kind: "choice", choices: ["agents", "adapter", "always", "off"], default: "agents", variable: "SAMEBOARD_KEEP_AWAKE" });
   });
 
   it("has usage.hold-at (90 / 100 / 100) and usage.hold-at-weekly (100 / 100 / 100), three shares from 1 to 100, at the user level only, under Claude usage (task 278, task 345)", () => {
@@ -212,8 +212,8 @@ describe("the list of options", () => {
   });
 
   it("takes from an environment the option variables that are set and not blank", () => {
-    expect(settingVariables({ ATTN_MODEL: " haiku ", ATTN_HOME: "/x" })).toEqual({ ATTN_MODEL: "haiku" });
-    expect(settingVariables({ ATTN_MODEL: "" })).toEqual({});
+    expect(settingVariables({ SAMEBOARD_MODEL: " haiku ", SAMEBOARD_HOME: "/x" })).toEqual({ SAMEBOARD_MODEL: "haiku" });
+    expect(settingVariables({ SAMEBOARD_MODEL: "" })).toEqual({});
     expect(settingVariables({ SWITCH_MODEL: "opus" })).toEqual({}); // the old name is not read
   });
 });
@@ -258,8 +258,8 @@ describe("the kinds of value", () => {
     expect(settingValue(db, "keep-awake", USER)).toEqual({ value: "off", origin: { kind: "user", key: "keep-awake" } });
     expect(valueText(settingOption("keep-awake"), settingValue(db, "keep-awake", USER).value)).toBe("off");
     // The variable takes the four and the old on.
-    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "adapter" }).value).toBe("adapter");
-    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "on" }).value).toBe("agents");
+    expect(settingValue(db, "keep-awake", USER, { SAMEBOARD_KEEP_AWAKE: "adapter" }).value).toBe("adapter");
+    expect(settingValue(db, "keep-awake", USER, { SAMEBOARD_KEEP_AWAKE: "on" }).value).toBe("agents");
     // Only the aliases' own keys: nothing of Object's prototype.
     expect(() => setSetting(db, "keep-awake", "constructor", USER)).toThrow(SettingValueError);
   });
@@ -280,30 +280,30 @@ describe("the kinds of value", () => {
     expect(settingValue(db, "notify.events", USER).origin).toEqual({ kind: "default" });
   });
 
-  it("ATTN_NOTIFY replaces notify.enabled when it is on or off, and does nothing otherwise; ATTN_NOTIFY_CMD replaces notify.command", () => {
+  it("SAMEBOARD_NOTIFY replaces notify.enabled when it is on or off, and does nothing otherwise; SAMEBOARD_NOTIFY_CMD replaces notify.command", () => {
     setSetting(db, "notify.enabled", "off", USER);
-    expect(settingValue(db, "notify.enabled", USER, { ATTN_NOTIFY: "on" })).toEqual({
+    expect(settingValue(db, "notify.enabled", USER, { SAMEBOARD_NOTIFY: "on" })).toEqual({
       value: true,
-      origin: { kind: "variable", name: "ATTN_NOTIFY" },
+      origin: { kind: "variable", name: "SAMEBOARD_NOTIFY" },
     });
-    expect(settingValue(db, "notify.enabled", USER, { ATTN_NOTIFY: "perhaps" }).origin).toEqual({ kind: "user", key: "notify.enabled" });
-    expect(settingValue(db, "notify.command", USER, { ATTN_NOTIFY_CMD: "/bin/x" }).value).toBe("/bin/x");
+    expect(settingValue(db, "notify.enabled", USER, { SAMEBOARD_NOTIFY: "perhaps" }).origin).toEqual({ kind: "user", key: "notify.enabled" });
+    expect(settingValue(db, "notify.command", USER, { SAMEBOARD_NOTIFY_CMD: "/bin/x" }).value).toBe("/bin/x");
   });
 
   it("a variable replaces the stored value, the command's option replaces the variable; one of the wrong kind is ignored", () => {
     setSetting(db, "agents.max", "3", USER);
-    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5" })).toEqual({
+    expect(settingValue(db, "agents.max", USER, { SAMEBOARD_MAX_AGENTS: "5" })).toEqual({
       value: 5,
-      origin: { kind: "variable", name: "ATTN_MAX_AGENTS" },
+      origin: { kind: "variable", name: "SAMEBOARD_MAX_AGENTS" },
     });
-    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "5", "--max-agents": "2" })).toEqual({
+    expect(settingValue(db, "agents.max", USER, { SAMEBOARD_MAX_AGENTS: "5", "--max-agents": "2" })).toEqual({
       value: 2,
       origin: { kind: "variable", name: "--max-agents" },
     });
-    expect(settingValue(db, "agents.max", USER, { ATTN_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
-    expect(settingValue(db, "keep-awake", USER, { ATTN_KEEP_AWAKE: "off" })).toEqual({
+    expect(settingValue(db, "agents.max", USER, { SAMEBOARD_MAX_AGENTS: "x" }).origin).toEqual({ kind: "user", key: "agents.max" });
+    expect(settingValue(db, "keep-awake", USER, { SAMEBOARD_KEEP_AWAKE: "off" })).toEqual({
       value: "off",
-      origin: { kind: "variable", name: "ATTN_KEEP_AWAKE" },
+      origin: { kind: "variable", name: "SAMEBOARD_KEEP_AWAKE" },
     });
     expect(originText({ kind: "variable", name: "--max-agents" })).toBe("set by --max-agents for this daemon");
   });
@@ -359,12 +359,12 @@ describe("setting and unsetting", () => {
 });
 
 describe("the value that acts", () => {
-  it("for a task: its own, the project's, the user's for its type, the user's (or ATTN_MODEL), the default", () => {
-    const vars = { ATTN_MODEL: "fable" };
+  it("for a task: its own, the project's, the user's for its type, the user's (or SAMEBOARD_MODEL), the default", () => {
+    const vars = { SAMEBOARD_MODEL: "fable" };
     expect(settingValue(db, "model", { task: task() })).toEqual({ value: null, origin: { kind: "default" } });
     expect(settingValue(db, "model", { task: task() }, vars)).toEqual({
       value: "fable",
-      origin: { kind: "variable", name: "ATTN_MODEL" },
+      origin: { kind: "variable", name: "SAMEBOARD_MODEL" },
     });
     setSetting(db, "model", "sonnet", USER);
     expect(settingValue(db, "model", { task: task() })).toEqual({ value: "sonnet", origin: { kind: "user", key: "model" } });
@@ -393,7 +393,7 @@ describe("the value that acts", () => {
     expect(settingValue(db, "model", DEMO)).toEqual({ value: "sonnet", origin: { kind: "user", key: "model" } });
     setSetting(db, "model", "opus", DEMO);
     expect(settingValue(db, "model", DEMO).value).toBe("opus");
-    expect(settingValue(db, "model", USER, { ATTN_MODEL: "haiku" }).origin).toEqual({ kind: "variable", name: "ATTN_MODEL" });
+    expect(settingValue(db, "model", USER, { SAMEBOARD_MODEL: "haiku" }).origin).toEqual({ kind: "variable", name: "SAMEBOARD_MODEL" });
     expect(() => settingValue(db, "model.builder", DEMO)).toThrow(SettingLevelError);
   });
 
@@ -481,9 +481,9 @@ describe("repositories", () => {
     expect(settingValue(db, "model", ACME)).toEqual({ value: null, origin: { kind: "default" } });
     setSetting(db, "model", "haiku", USER);
     expect(settingValue(db, "model", ACME)).toEqual({ value: "haiku", origin: { kind: "user", key: "model" } });
-    expect(settingValue(db, "model", ACME, { ATTN_MODEL: "fable" }).origin).toEqual({ kind: "variable", name: "ATTN_MODEL" });
+    expect(settingValue(db, "model", ACME, { SAMEBOARD_MODEL: "fable" }).origin).toEqual({ kind: "variable", name: "SAMEBOARD_MODEL" });
     setSetting(db, "model", "opus", ACME);
-    expect(settingValue(db, "model", ACME, { ATTN_MODEL: "fable" }).value).toBe("opus");
+    expect(settingValue(db, "model", ACME, { SAMEBOARD_MODEL: "fable" }).value).toBe("opus");
   });
 
   it("for a task: its own, then its repository's, then its project's, then the user's (decision 7)", () => {

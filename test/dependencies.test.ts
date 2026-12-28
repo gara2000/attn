@@ -38,13 +38,13 @@ import { BEFORE_URGENT } from "./asks.js";
 let home: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-deps-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-deps-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -70,7 +70,7 @@ describe("the schema step", () => {
     expect(listDependencies(db, 1)).toEqual([]);
     const backups = readdirSync(join(home, "backups"));
     expect(backups).toHaveLength(1);
-    expect(backups[0]).toMatch(/^attn-v21-\d{8}T\d{9}Z\.db$/);
+    expect(backups[0]).toMatch(/^sameboard-v21-\d{8}T\d{9}Z\.db$/);
     const copy = new DatabaseSync(join(home, "backups", backups[0]!), { readOnly: true });
     expect(copy.prepare("SELECT description FROM tasks").all()).toEqual([{ description: "an old task" }]);
     expect(copy.prepare("SELECT name FROM sqlite_master WHERE name = 'task_dependencies'").get()).toBeUndefined();

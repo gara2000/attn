@@ -19,7 +19,7 @@ export interface RunProcess {
 
 /** A directory for one run: its daemons are recognised by it. */
 export function makeRunDir(): string {
-  return realpathSync(mkdtempSync(join(tmpdir(), "attn-run-"))); // macOS: tmpdir is behind a symlink
+  return realpathSync(mkdtempSync(join(tmpdir(), "sameboard-run-"))); // macOS: tmpdir is behind a symlink
 }
 
 // What a run's process left of itself, and when: a vitest worker's directory of records (setup.ts), each daemon's
@@ -49,7 +49,7 @@ function traces(runDir: string): { pid: number; written: number; worker: boolean
     add(Number(worker.name), join(runDir, "daemons", worker.name), true);
     for (const record of list(join(runDir, "daemons", worker.name))) add(Number(record.name), join(runDir, "daemons", worker.name, record.name), false);
   }
-  // The stores are a few levels down at most (home, tmp/<test>/…, attn-e2e-…); a repository's insides are not looked at.
+  // The stores are a few levels down at most (home, tmp/<test>/…, sameboard-e2e-…); a repository's insides are not looked at.
   const walk = (dir: string, depth: number) => {
     for (const e of list(dir)) {
       const path = join(dir, e.name);
@@ -126,8 +126,8 @@ export async function stopRecordedDaemons(runDir: string, records: string, keep:
 export function beginRun(runDir: string): () => Promise<void> {
   mkdirSync(runDir, { recursive: true }); // watch mode begins again after an end
   const env = { ...process.env };
-  delete env.ATTN_RUN_HOME; // the guard is not one of the run's processes
-  delete env.ATTN_HOME;
+  delete env.SAMEBOARD_RUN_HOME; // the guard is not one of the run's processes
+  delete env.SAMEBOARD_HOME;
   // It holds the other end of a pipe from this process, which the system closes when this process ends: no signal,
   // SIGKILL included, prevents that. Detached, so that Ctrl-C does not reach the guard itself.
   const guard = spawn(process.execPath, [join(import.meta.dirname, "daemon-guard.mjs"), runDir], {

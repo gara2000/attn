@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import { SETTING_VARIABLES } from "../src/core/settings.js";
 import { PAGE_KEY_HEADER } from "../src/daemon/control.js";
-import { E2E_PAGE_KEY } from "./attn.js";
+import { E2E_PAGE_KEY } from "./sameboard.js";
 
 // Real-browser flows against a daemon run from dist/ (`npm run build` first).
 // A variable of the shell that replaces a stored setting would reach those daemons: none does.

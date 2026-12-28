@@ -48,7 +48,7 @@ import { startFakeTelegram } from "./fixtures/fake-telegram.mjs";
 
 // Asks on the phone (ADR 0017, task 321), against the fake Telegram only. An obviously fake token.
 const TOKEN = "123456:FAKE-test-token_not-real";
-const BOT = "attn_test_bot";
+const BOT = "sameboard_test_bot";
 const PHONE = 111;
 const NEW_PHONE = 333;
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
@@ -63,18 +63,18 @@ let watch: DatabaseSync;
 let fake: Fake;
 let loop: TelegramLoop | undefined;
 let lines: string[];
-const savedApi = process.env.ATTN_TELEGRAM_API;
+const savedApi = process.env.SAMEBOARD_TELEGRAM_API;
 
 beforeEach(async () => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-phone-asks-")));
-  process.env.ATTN_HOME = home;
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-phone-asks-")));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
   db = openDatabase();
   watch = openDatabase();
   fake = await startFakeTelegram({ tokens: { [TOKEN]: BOT } });
-  process.env.ATTN_TELEGRAM_API = fake.url;
+  process.env.SAMEBOARD_TELEGRAM_API = fake.url;
   lines = [];
 });
 afterEach(async () => {
@@ -83,8 +83,8 @@ afterEach(async () => {
   watch.close();
   db.close();
   await fake.close();
-  process.env.ATTN_HOME = RUN_HOME;
-  process.env.ATTN_TELEGRAM_API = savedApi;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
+  process.env.SAMEBOARD_TELEGRAM_API = savedApi;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -177,15 +177,15 @@ describe("the texts", () => {
     passedBy: null,
     taskName: "Pairing code",
     taskDescription: "",
-    taskProject: "attn",
+    taskProject: "sameboard",
     dismissal: null,
     priority: "medium",
     ...over,
   });
 
-  it("names the task, the kind and the whole question; escapes what is not attn's own", () => {
-    expect(askMessages(make({ question: "a < b & c > d" }), facts)).toEqual(["<b>❓ Question · attn#312 Pairing code</b>\na &lt; b &amp; c &gt; d\n\nReply to this message to answer."]);
-    expect(askMessages(make({ kind: "plan", taskName: "<x> & y" }), facts)[0]).toBe("<b>📋 Plan to approve · attn#312 &lt;x&gt; &amp; y</b>\nShould `phone pair` wait?\n\nApprove, or reply to this message to answer.");
+  it("names the task, the kind and the whole question; escapes what is not sameboard's own", () => {
+    expect(askMessages(make({ question: "a < b & c > d" }), facts)).toEqual(["<b>❓ Question · sameboard#312 Pairing code</b>\na &lt; b &amp; c &gt; d\n\nReply to this message to answer."]);
+    expect(askMessages(make({ kind: "plan", taskName: "<x> & y" }), facts)[0]).toBe("<b>📋 Plan to approve · sameboard#312 &lt;x&gt; &amp; y</b>\nShould `phone pair` wait?\n\nApprove, or reply to this message to answer.");
   });
 
   it("lists the decisions with their options and the recommended one marked, details indented", () => {
@@ -200,7 +200,7 @@ describe("the texts", () => {
     );
     expect(message).toBe(
       [
-        "<b>❓ Question · attn#312 Pairing code</b>",
+        "<b>❓ Question · sameboard#312 Pairing code</b>",
         "Should `phone pair` wait?",
         "",
         "1. Button text",
@@ -221,7 +221,7 @@ describe("the texts", () => {
   it("says how many files are attached, names the docs, and gives a hand-back's pull requests", () => {
     expect(askMessages(make({ kind: "handback" }), { attachments: 2, docs: ["Plan", "Findings"], pullRequests: ["https://github.com/o/r/pull/1"] })[0]).toBe(
       [
-        "<b>📦 Hand-back to check · attn#312 Pairing code</b>",
+        "<b>📦 Hand-back to check · sameboard#312 Pairing code</b>",
         "Should `phone pair` wait?",
         "",
         "📎 2 files attached (pictures and PDFs are not sent here): open them on the Mac.",
@@ -234,8 +234,8 @@ describe("the texts", () => {
   });
 
   it("says an ask was passed on by its lead, with the lead's recommendation", () => {
-    const [message] = askMessages(make({ passedBy: { id: 311, project: "attn" }, recommendation: "Keep the first line" }), facts);
-    expect(message).toBe("<b>❓ Question, passed on by its lead attn#311 · attn#312 Pairing code</b>\nIts lead recommends: Keep the first line\n\nShould `phone pair` wait?\n\nReply to this message to answer.");
+    const [message] = askMessages(make({ passedBy: { id: 311, project: "sameboard" }, recommendation: "Keep the first line" }), facts);
+    expect(message).toBe("<b>❓ Question, passed on by its lead sameboard#311 · sameboard#312 Pairing code</b>\nIts lead recommends: Keep the first line\n\nShould `phone pair` wait?\n\nReply to this message to answer.");
   });
 
   it("splits a long ask at the last blank line before 3 800 characters, marked (i/N), the heading first and the facts last", () => {
@@ -247,7 +247,7 @@ describe("the texts", () => {
       expect(p.startsWith(`(${i + 1}/${parts.length}) `)).toBe(true);
       expect(p.length).toBeLessThanOrEqual(PART_LIMIT);
     });
-    expect(parts[0]).toContain("<b>❓ Question · attn#312 Pairing code</b>");
+    expect(parts[0]).toContain("<b>❓ Question · sameboard#312 Pairing code</b>");
     expect(parts[1]).not.toContain("<b>");
     expect(parts[parts.length - 1]).toContain("Docs: Plan\nReply to any part to answer.");
     expect(parts.join("")).not.toContain("this message");
@@ -432,7 +432,7 @@ describe("at least once", () => {
     choose(askDeveloper(db, working(), "Once or twice?"));
     await until(() => fake.sent.length >= 2, 8000);
     await until(() => phoneAskRows(db)[0]?.sentAt != null);
-    // The first copy's id is unknown to attn; the second is the one recorded.
+    // The first copy's id is unknown to sameboard; the second is the one recorded.
     expect(bodies()[0]).toBe(bodies()[1]);
     expect(phoneAskRows(db)[0]!.telegramIds).toEqual([2]);
     await sleep(150);
@@ -465,17 +465,22 @@ describe("marking an ask that stopped waiting", () => {
 
   it("marks a task closed", async () => {
     const id = await sentAsk();
+    // The edit is seen before its answer, which is when the mark is recorded (task 429).
+    fake.delayNextEdit(100);
     closeTask(db, id, "dropped");
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you \(task closed\)\.$/);
+    await until(() => phoneAskRows(db)[0]?.ended != null);
     expect(phoneAskRows(db)[0]).toMatchObject({ ended: "closed" });
   });
 
   it("marks an ask for any other way it left the developer's queue", async () => {
     const id = await sentAsk();
+    fake.delayNextEdit(100);
     db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(id);
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you\.$/);
+    await until(() => phoneAskRows(db)[0]?.ended != null);
     expect(phoneAskRows(db)[0]).toMatchObject({ ended: "gone" });
   });
 
@@ -493,9 +498,12 @@ describe("marking an ask that stopped waiting", () => {
     expect(choose(ask)).toBe(true);
     await until(() => fake.sent.length === 1);
     // The lead runs again: the ask is with it, and the phone says so.
+    fake.delayNextEdit(100);
     db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you \(with its lead again\)\.$/);
+    // Recorded once Telegram answers the edit, not when the edit is seen.
+    await until(() => phoneAskRows(db)[0]?.ended != null);
     expect(pendingMarks(db)).toEqual([]);
     // Passed on: the developer's again, sent again.
     passToDeveloper(db, lead, slice, "Yours");
@@ -508,7 +516,7 @@ describe("marking an ask that stopped waiting", () => {
 describe("the bot's commands", () => {
   it("/help, /start and any other command get the help text; other chats get nothing", () => {
     pair();
-    for (const body of ["/help", "/start", "/nonsense@attn_test_bot"]) {
+    for (const body of ["/help", "/start", "/nonsense@sameboard_test_bot"]) {
       expect(handleUpdate(db, text(PHONE, body)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);
     }
     expect(handleUpdate(db, text(999, "/help")).replies).toEqual([]);
@@ -518,7 +526,7 @@ describe("the bot's commands", () => {
     expect(handleUpdate(db, { update_id: nextUpdate++, message: { chat: { id: 999, type: "private" } } }).replies).toEqual([]);
     expect(HELP_TEXT).toBe(
       [
-        "attn sends here the asks that wait for you.",
+        "sameboard sends here the asks that wait for you.",
         "• Reply to an ask's message to answer it in words.",
         "• Tap ✅ Approve to approve a plan or a hand-back.",
         "• Tap options, then 📨 Send, to answer an ask's decisions.",
@@ -599,7 +607,7 @@ describe("how the notifier chooses", () => {
   const noticeOf = (task: ReturnType<typeof createTask>, ask: { id: number }) =>
     askNotice({ id: task.id, project: "default", title: task.title, description: "d" }, "question", "Q", false, undefined, ask.id);
 
-  it("sends to the phone with notifications off, or with ask out of notify.events, and with ATTN_NOTIFY=off", async () => {
+  it("sends to the phone with notifications off, or with ask out of notify.events, and with SAMEBOARD_NOTIFY=off", async () => {
     pair();
     startLoop();
     const queued: number[] = [];
@@ -721,10 +729,10 @@ describe("when Telegram does not answer", () => {
 describe("the settings and the status", () => {
   it("shows phone.asks as an onoff option of Notifications, on by default, and says in the status when it is off", () => {
     recordBot(db, BOT);
-    expect(phoneStatusLines(db.prepare("SELECT * FROM phone_pairing").get() ? undefined : undefined, true)).toEqual(["Nothing is set up: run attn phone pair."]);
+    expect(phoneStatusLines(db.prepare("SELECT * FROM phone_pairing").get() ? undefined : undefined, true)).toEqual(["Nothing is set up: run sameboard phone pair."]);
     const row = { chatId: null, chatName: null, pairedAt: null, botUsername: BOT, code: null, codeExpiresAt: null, codeAttempts: 0, lastUpdateId: null, lastUpdateAt: null, tokenRefusedAt: null, conflictSince: null, sendsRefusedSince: null };
-    expect(phoneStatusLines(row, true)).toEqual([`Bot @${BOT}, no phone paired: run attn phone pair.`]);
-    expect(phoneStatusLines(row, true, new Date(), false)).toEqual([`Bot @${BOT}, no phone paired: run attn phone pair.`, "phone.asks is off."]);
+    expect(phoneStatusLines(row, true)).toEqual([`Bot @${BOT}, no phone paired: run sameboard phone pair.`]);
+    expect(phoneStatusLines(row, true, new Date(), false)).toEqual([`Bot @${BOT}, no phone paired: run sameboard phone pair.`, "phone.asks is off."]);
   });
 
   it("forgetting the phone deletes what was sent", () => {

@@ -40,8 +40,8 @@ let repo: string;
 let plain: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-custom-tasks-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-custom-tasks-"));
+  process.env.SAMEBOARD_HOME = home;
   repo = join(home, "repo");
   plain = join(home, "plain");
   mkdirSync(repo);
@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -191,7 +191,7 @@ describe("reopening a task whose custom type was removed (decision 6a)", () => {
     const before = listConversation(db, id).length;
     expect(() => reopenTask(db, id)).toThrow(TypeGoneError);
     expect(() => reopenTask(db, id)).toThrow(
-      `Task ${id} cannot be reopened: its type "reviewer" no longer exists. Add it again with attn type add, then reopen the task.`,
+      `Task ${id} cannot be reopened: its type "reviewer" no longer exists. Add it again with sameboard type add, then reopen the task.`,
     );
     expect(() => reopenPreview(db, id)).toThrow(TypeGoneError);
     expect(getTask(db, id).state).toBe("dropped");

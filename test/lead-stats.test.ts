@@ -1,5 +1,5 @@
 // A lead's figures (task 351): how long its slices' asks wait with it and with the developer, the rounds
-// per slice and phase, and its cost beside its slices', made by `leadStats` and shown by `attn stats --lead`.
+// per slice and phase, and its cost beside its slices', made by `leadStats` and shown by `sameboard stats --lead`.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -43,8 +43,8 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-lead-stats-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-lead-stats-"));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
@@ -52,7 +52,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -65,7 +65,7 @@ function asks(slice: number, kind: AskKind, text: string): void {
   if (kind === "handback") writeAgentDoc(db, slice, "task", "Findings", "what was found");
   askDeveloper(db, slice, text, kind);
 }
-/** attn wakes the waiting lead, which is claimed. */
+/** sameboard wakes the waiting lead, which is claimed. */
 function wake(lead: number): void {
   expect(wakeLead(db, lead, leadWakeAnswer)).toBeDefined();
   doing(lead);
@@ -341,7 +341,7 @@ describe("leadStats", () => {
     askDeveloper(db, lead, "Open", "question", [{ title: "X", options, recommended: 1 }]);
     // 1 and 3 of the first; the recommended of the second; two own words; B picked with no recommendation, A in words.
     expect(leadStats(db, lead).recommendations).toEqual({ decisions: 7, recommended: 2, another: 2, ownWords: 3 });
-    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     expect(r.stdout).toContain("Decisions: 7. The recommended option: 2. Another option: 2. Your own words: 3.\n");
     expect(r.stdout).toContain("Asks: 6 (1 still open). Waiting for your answers so far: ");
   });
@@ -377,7 +377,7 @@ describe("leadStats", () => {
     expect(leadStats(db, lead).cost!.perAskUsd).toBe(0.5);
     db.prepare("DELETE FROM runs WHERE task_id = ?").run(lead);
     expect(leadStats(db, lead).cost).toMatchObject({ lead: null, leadShare: 0, perAskUsd: null });
-    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stdout).toMatch(/^The lead +- +none recorded$/m);
     expect(r.stdout).toContain("The lead's cost per slice ask: -.\n");
@@ -441,9 +441,9 @@ describe("leadStats", () => {
   });
 });
 
-describe("attn stats --lead", () => {
+describe("sameboard stats --lead", () => {
   const cli = (...args: string[]) => {
-    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, ...args], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     return { out: r.stdout, err: r.stderr, code: r.status };
   };
 

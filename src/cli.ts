@@ -134,7 +134,7 @@ import {
   retryTask,
   reopenTask,
   openAskFor,
-  attnHome,
+  sameboardHome,
   databasePath,
   TaskAlreadyClosedError,
   DEFAULT_PRIORITY,
@@ -233,31 +233,33 @@ import {
 } from "./core/custom-types.js";
 import { deliverableName, HUMAN_HANDS_BACK, isHuman, taskType } from "./core/task-types.js";
 
-const WELCOME = `attn runs coding agents on your tasks and asks you only when it needs you.
-  attn try       in a git repository: a first task, and the page it runs on
-  attn doctor    what attn needs on this machine, and what is missing
-  attn --help    every command
+const WELCOME = `sameboard runs coding agents on your tasks and asks you only when it needs you.
+  sameboard try  in a git repository: a first task, and the page it runs on
+  sameboard doctor
+                                  what sameboard needs on this machine, and what is missing
+  sameboard --help
+                                  every command
 ${confinementLines("")}`;
-const TRY_USAGE = "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n";
+const TRY_USAGE = "Usage: sameboard try [--no-open] [--model <name>] [--skip-checks]\n";
 
 const helpText = (types: string): string => `Usage:
-  attn try [--no-open] [--model <name>] [--skip-checks]
-                                  In a git repository: check what attn needs,
+  sameboard try [--no-open] [--model <name>] [--skip-checks]
+                                  In a git repository: check what sameboard needs,
                                   start the daemon if none runs, and create one
                                   task asking an agent what the repository is, how
                                   to build and test it, and what to do next; open
                                   the page on it (--no-open: do not)
-  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>"
-  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] --file <path>
+  sameboard task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>"
+  sameboard task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] --file <path>
                                   Create a task in the project <name> (default:
                                   the default project); its agent works in <path>
                                   (default: the current directory) on the model
                                   <name>, as Claude Code understands it (default:
-                                  from attn config, else Claude Code's own). --file
+                                  from sameboard config, else Claude Code's own). --file
                                   reads the description from a file (--file -:
                                   from standard input) instead of the command line.
                                   --backlog creates it waiting, --ready Ready;
-                                  default: attn config's task.start, else Ready.
+                                  default: sameboard config's task.start, else Ready.
                                   --priority gives it its priority: highest,
                                   high, medium, low or lowest (default: medium).
                                   --depends-on names the tasks it depends on:
@@ -272,7 +274,7 @@ const helpText = (types: string): string => `Usage:
                                   --title names it on the board and in lists
                                   (one line, at most ${MAX_TASK_TITLE} characters); default:
                                   the first line of its description, cut
-  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]
+  sameboard task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]
                                   List open tasks of every active project, shown
                                   as <project>#<number> (--all: closed tasks and
                                   archived projects too; --project: that
@@ -281,13 +283,14 @@ const helpText = (types: string): string => `Usage:
                                   highest first, then oldest; --mine: only the
                                   tasks you work yourself, of type human;
                                   --agents: only the agents' tasks)
-  attn task show <task-id>      Show a task: its details, full description, and
+  sameboard task show <task-id>
+                                  Show a task: its details, full description, and
                                   its conversation: every ask with its answer,
                                   your messages, and the agent's notes
-  attn task tell <task-id> "<text>"
-  attn task tell <task-id> --file <path>
-  attn task tell <task-id> --now "<text>" | --file <path>
-  attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
+  sameboard task tell <task-id> "<text>"
+  sameboard task tell <task-id> --file <path>
+  sameboard task tell <task-id> --now "<text>" | --file <path>
+  sameboard task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
                                   Tell a task something (--file -: from standard
                                   input). Waiting on a question, it is the answer
                                   and the agent resumes; paused, it resumes the
@@ -302,41 +305,44 @@ const helpText = (types: string): string => `Usage:
                                   --pick answers with one option number per
                                   decision, in order, and --recommended with
                                   every recommended option
-  attn task note <task-id> "<text>"
+  sameboard task note <task-id> "<text>"
                                   Write a note on a task you work yourself (type
                                   human), kept in its conversation; it changes
                                   nothing else. A closed task refuses it, and an
                                   agent's task too: tell its agent with task tell
-  attn task pause <task-id>     Stop a working agent; its task waits in Attention
+  sameboard task pause <task-id>
+                                  Stop a working agent; its task waits in Attention
                                   until you tell it something, which resumes it
-  attn task approve <task-id> [--pr <number>]
+  sameboard task approve <task-id> [--pr <number>]
                                   Approve the task's open pull request at the head
-                                  commit attn last saw, whose short hash is
+                                  commit sameboard last saw, whose short hash is
                                   printed (--pr: which one, when it has several).
                                   Its task then no longer waits for you. Refused
                                   while its agent works (a human task's is
                                   approved in Doing too), and until a head is known.
                                   A message to the task withdraws it; a new commit
                                   or a close without merging dismisses it
-  attn task unapprove <task-id> [--pr <number>]
+  sameboard task unapprove <task-id> [--pr <number>]
                                   Withdraw that approval
-  attn task ready <task-id>     Release a backlog task: set it Ready. A human
+  sameboard task ready <task-id>
+                                  Release a backlog task: set it Ready. A human
                                   task you started goes back from Doing to Ready
-  attn task start <task-id>     Start a Ready human task, one you work
+  sameboard task start <task-id>
+                                  Start a Ready human task, one you work
                                   yourself: set it Doing (the daemon starts
                                   every other type). Refused while it is held
-  attn task link <task-id> <pull request's address>
+  sameboard task link <task-id> <pull request's address>
                                   Link a pull request of yours to an open human
-                                  task: attn follows it as an agent's, you approve
+                                  task: sameboard follows it as an agent's, you approve
                                   it, the daemon merges it and its merge closes the
                                   task. There is no unlink: close a wrong one on GitHub
-  attn task move <task-id> <project>
+  sameboard task move <task-id> <project>
                                   Move a task, in any state, to another project
-  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
+  sameboard task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>]
                        [--depends-on <id>,<id> | --no-depends-on] [--type <name>]
                        [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
                                   Change the model of an open task (--default-model:
-                                  back to attn config's, else Claude Code's own);
+                                  back to sameboard config's, else Claude Code's own);
                                   it is used from the task's next run, a running
                                   agent keeps the one it started on. Change its
                                   description (--description-file -: from
@@ -349,79 +355,84 @@ const helpText = (types: string): string => `Usage:
                                   --no-title removes it, at any time. --dir changes
                                   the directory its agent works in, only while it
                                   is in the Backlog, or Ready and never started
-  attn task close <task-id> [--drop]
+  sameboard task close <task-id> [--drop]
                                   Close a task as done (--drop: as dropped); a
                                   human task closes from Doing too
-  attn task retry <task-id> [--fresh]
+  sameboard task retry <task-id> [--fresh]
                                   Put a failed task back to work, resuming its
                                   session (--fresh: start over in a new one)
-  attn task reopen <task-id>
+  sameboard task reopen <task-id>
                                   Bring a done or dropped task back: in
                                   attention on the ask it was closed on, else
                                   paused, to resume its session; in the Backlog
                                   if its agent never ran. Names the tasks that
                                   depend on it and are held again
-  attn task watch <task-id> [--all] [--follow]
+  sameboard task watch <task-id> [--all] [--follow]
                                   Follow what a task's agent does, as it
                                   happens: its text, its actions, how each run
                                   ends. Starts at the task's last run (--all:
                                   the first), exits when the task is not
                                   working (--follow: stay open and wait for the
                                   next run). Ctrl-C leaves it; it only reads
-  attn ask list [--kind <kind>] List the questions agents are waiting on, and
+  sameboard ask list [--kind <kind>] List the questions agents are waiting on, and
                                   the tasks you paused (--kind: only question,
                                   plan or handback)
-  attn ask show <ask>           Show one ask (e.g. 3-1): its task, the question,
+  sameboard ask show <ask>      Show one ask (e.g. 3-1): its task, the question,
                                   and your answer
-  attn project add <name>       Create a project (lowercase letters, digits and
+  sameboard project add <name>  Create a project (lowercase letters, digits and
                                   hyphens, up to 32)
-  attn project list [--all]     List projects and their open tasks (--all:
+  sameboard project list [--all]
+                                  List projects and their open tasks (--all:
                                   archived ones too)
-  attn project rename <name> <new-name>
+  sameboard project rename <name> <new-name>
                                   Rename a project
-  attn project archive <name>   Hide a project with no open task, keeping it
-  attn project restore <name>   Make an archived project active again
-  attn project remove <name>    Delete a project that has no task and no doc
-  attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
+  sameboard project archive <name>
+                                  Hide a project with no open task, keeping it
+  sameboard project restore <name>
+                                  Make an archived project active again
+  sameboard project remove <name>
+                                  Delete a project that has no task and no doc
+  sameboard doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
                                   Add a doc from a file (--file -: from standard
                                   input) to a project's own docs (default: the
                                   default project), in a folder if given, or
                                   to a task
-  attn doc list [--project <name> | --task <task-id>] [--folder <name>]
+  sameboard doc list [--project <name> | --task <task-id>] [--folder <name>]
                                   List docs of every active project (--project:
                                   that project's, its tasks' included; --task:
                                   that task's), a project's own grouped by
                                   folder (--folder: that folder's only)
-  attn doc show <doc-id>        Show a doc: its title, where it belongs, who
+  sameboard doc show <doc-id>   Show a doc: its title, where it belongs, who
                                   last wrote it, and its text
-  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder] [--task <task-id> | --no-task]
+  sameboard doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder] [--task <task-id> | --no-task]
                                   Change a doc's title, its text, its folder
                                   (--no-folder: out of its folder), or several;
                                   --task moves it onto a task of its project,
                                   --no-task back among the project's own docs
-  attn doc remove <doc-id>      Delete a doc
-  attn type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
+  sameboard doc remove <doc-id>
+                                  Delete a doc
+  sameboard type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
                                   Define a type of task of your own: its opening
                                   text and its phases, in the order given, each
                                   read once from its file; it hands back a pull
                                   request or a doc titled --doc-title
-  attn type list                List the types: the built-in ones, then yours
-  attn type show <name>         Show a type: its icon, summary, hand-back, and
+  sameboard type list           List the types: the built-in ones, then yours
+  sameboard type show <name>    Show a type: its icon, summary, hand-back, and
                                   its opening text and phases in full
-  attn type show <name> --instructions
+  sameboard type show <name> --instructions
                                   The instructions its agent gets, exactly, as
                                   in a worktree (a branch written attn/task-<id>)
-  attn type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
+  sameboard type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
                                   Change what is given of a type of yours; the
                                   phases given replace them all
-  attn type remove <name>       Delete a type of yours
-  attn config list [--project <name>]
+  sameboard type remove <name>  Delete a type of yours
+  sameboard config list [--project <name>]
                                   Every option you can set for yourself (--project:
                                   for that project), with the value that acts
                                   and where it comes from
-  attn config get <key> [--project <name>]
+  sameboard config get <key> [--project <name>]
                                   One option's value and where it comes from
-  attn config set <key> <value> [--project <name>]
+  sameboard config set <key> <value> [--project <name>]
                                   Set an option for yourself (--project: for that
                                   project); it acts from its next use, with no
                                   restart. Options: ${SETTING_OPTIONS.map((o) => o.key).join(", ")}
@@ -430,133 +441,134 @@ const helpText = (types: string): string => `Usage:
                                   For a list (permissions.hosts, permissions.read,
                                   permissions.write), set ADDS one entry to the
                                   level's list, keeping the others
-  attn config unset <key> [<entry>] [--project <name>]
+  sameboard config unset <key> [<entry>] [--project <name>]
                                   Remove a value you set: the next level's acts.
                                   For a list, <entry> removes that one entry;
                                   without it, the level's whole list goes
-  attn doctor                   Check what attn needs (Node 24, git, claude and
+  sameboard doctor              Check what sameboard needs (Node 24, git, claude and
                                   its login, gh and its login, whether agents can
                                   run confined): one line each,
                                   exit 1 when a blocking one fails
-  attn start [--max-agents <n>] [--skip-checks]
+  sameboard start [--max-agents <n>] [--skip-checks]
                                 Start the daemon in the background; it runs
                                   agents on Ready tasks, up to <n> at the same
-                                  time (default: ATTN_MAX_AGENTS, else 10;
+                                  time (default: SAMEBOARD_MAX_AGENTS, else 10;
                                   output: daemon.log in the data directory;
-                                  web page on port ATTN_PORT, else 4747).
-                                  It first runs the checks of attn doctor and
+                                  web page on port SAMEBOARD_PORT, else 4747).
+                                  It first runs the checks of sameboard doctor and
                                   refuses when a blocking one fails, unless
                                   --skip-checks
-  attn stop                     Stop the background daemon
-  attn restart [--max-agents <n>] [--skip-checks]
+  sameboard stop                Stop the background daemon
+  sameboard restart [--max-agents <n>] [--skip-checks]
                                   Stop the daemon, then start it again (or just
                                   start it when none runs): after an upgrade,
                                   to run the installed build; working tasks
-                                  resume. It first runs the checks of attn
+                                  resume. It first runs the checks of sameboard
                                   doctor and, when a blocking one fails, stops
                                   nothing, unless --skip-checks
-  attn stop --others            Stop every other attn daemon of yours on this
+  sameboard stop --others       Stop every other sameboard daemon of yours on this
                                   machine, never the one of the store this shell
                                   uses; one with agents working is left running
-  attn status                   The data directory this shell uses (where
+  sameboard status              The data directory this shell uses (where
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
-  attn move-store               Move the data from the paths of when attn was
-                                  called Switch (~/.switch, switch.db,
-                                  ~/.local/state/switch) to the new ones, which
-                                  attn status warns about. Refused while the
-                                  daemon runs (attn stop first) or while a task
-                                  has a worktree in ~/.switch: nothing is moved
-  attn status --all             Every attn daemon of yours running on this
+  sameboard move-store          Move the data from the paths of when sameboard was
+                                  called attn (~/.attn, attn.db,
+                                  ~/.local/state/attn) to the new ones, which
+                                  sameboard status warns about. Refused while the
+                                  daemon runs (sameboard stop first) or while a task
+                                  has a worktree in ~/.attn: nothing is moved
+  sameboard status --all        Every sameboard daemon of yours running on this
                                   machine, one line each: its pid, when it
                                   started, its version, its store, its page and
                                   how many agents it is running. It only reads
-  attn stats [--days <n>] [--project <name>]
+  sameboard stats [--days <n>] [--project <name>]
                                   Where the time of tasks closed as done in the
                                   last <n> days (default 7) went: not started,
                                   the agent, waiting on you (by kind of ask),
                                   for every project or one. It only reads
-  attn stats --lead <task-id>   For a lead and its slices: how long their asks
+  sameboard stats --lead <task-id>
+                                  For a lead and its slices: how long their asks
                                   waited with the lead (time under a usage hold
                                   told apart) and with you, each slice's plan
                                   and hand-back rounds (sent back by the lead,
                                   corrected by you), and the lead's cost beside
                                   its slices'. It only reads
-  attn usage                    How much of your Claude subscription's limits is
+  sameboard usage               How much of your Claude subscription's limits is
                                   used (5-hour, weekly, Fable weekly) and when
                                   each resets, as your agents last reported it,
                                   and the hold on a limit reached, if any.
                                   It only reads
-  attn usage --lift             Lift the hold on a limit reached: tasks start
+  sameboard usage --lift        Lift the hold on a limit reached: tasks start
                                   again at the daemon's next poll
-  attn usage --from-logs        Give past tasks their usage from the logs the
+  sameboard usage --from-logs   Give past tasks their usage from the logs the
                                   store keeps: the sessions with none recorded
                                   yet. Run by hand; run again, it adds nothing
-  attn phone pair               Pair your phone with a Telegram bot of your own:
+  sameboard phone pair          Pair your phone with a Telegram bot of your own:
                                   asks for the bot's token (from @BotFather) when
                                   none is kept, then prints a one-time code to
                                   send to the bot; needs the daemon
-  attn phone status             Whether a bot is set up and a phone paired, and
+  sameboard phone status        Whether a bot is set up and a phone paired, and
                                   the last code's state; never the token
-  attn phone test               Send a test message to the paired phone
-  attn phone remove             Forget the bot's token and the pairing, telling
+  sameboard phone test          Send a test message to the paired phone
+  sameboard phone remove        Forget the bot's token and the pairing, telling
                                   the paired chat
-  attn daemon [--max-agents <n>] [--skip-checks]
+  sameboard daemon [--max-agents <n>] [--skip-checks]
                                   Run the daemon in the foreground (until Ctrl-C)
-  attn --version                Print the version and the commit it was built from
+  sameboard --version           Print the version and the commit it was built from
 `;
 
-const TELL_USAGE = `Usage: attn task tell <task-id> "<text>"\n       attn task tell <task-id> --file <path>\n       attn task tell <task-id> --now "<text>" | --file <path>\n       attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
-const NOTE_USAGE = `Usage: attn task note <task-id> "<text>"\n`;
-const SHOW_USAGE = `Usage: attn task show <task-id>\n`;
-const ASK_SHOW_USAGE = `Usage: attn ask show <ask>\n`;
-const CLOSE_USAGE = `Usage: attn task close <task-id> [--drop]\n`;
-const PAUSE_USAGE = `Usage: attn task pause <task-id>\n`;
-const APPROVE_USAGE = `Usage: attn task approve <task-id> [--pr <number>]\n`;
-const UNAPPROVE_USAGE = `Usage: attn task unapprove <task-id> [--pr <number>]\n`;
-const READY_USAGE = `Usage: attn task ready <task-id>\n`;
-const START_USAGE = `Usage: attn task start <task-id>\n`;
-const LINK_USAGE = `Usage: attn task link <task-id> <pull request's address>\n`;
-const LIST_USAGE = "Usage: attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]\n";
-const WATCH_USAGE = `Usage: attn task watch <task-id> [--all] [--follow]\n`;
-const RETRY_USAGE = `Usage: attn task retry <task-id> [--fresh]\n`;
-const REOPEN_USAGE = `Usage: attn task reopen <task-id>\n`;
-const MOVE_USAGE = `Usage: attn task move <task-id> <project>\n`;
-const EDIT_USAGE = `Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n`;
+const TELL_USAGE = `Usage: sameboard task tell <task-id> "<text>"\n       sameboard task tell <task-id> --file <path>\n       sameboard task tell <task-id> --now "<text>" | --file <path>\n       sameboard task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n`;
+const NOTE_USAGE = `Usage: sameboard task note <task-id> "<text>"\n`;
+const SHOW_USAGE = `Usage: sameboard task show <task-id>\n`;
+const ASK_SHOW_USAGE = `Usage: sameboard ask show <ask>\n`;
+const CLOSE_USAGE = `Usage: sameboard task close <task-id> [--drop]\n`;
+const PAUSE_USAGE = `Usage: sameboard task pause <task-id>\n`;
+const APPROVE_USAGE = `Usage: sameboard task approve <task-id> [--pr <number>]\n`;
+const UNAPPROVE_USAGE = `Usage: sameboard task unapprove <task-id> [--pr <number>]\n`;
+const READY_USAGE = `Usage: sameboard task ready <task-id>\n`;
+const START_USAGE = `Usage: sameboard task start <task-id>\n`;
+const LINK_USAGE = `Usage: sameboard task link <task-id> <pull request's address>\n`;
+const LIST_USAGE = "Usage: sameboard task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]\n";
+const WATCH_USAGE = `Usage: sameboard task watch <task-id> [--all] [--follow]\n`;
+const RETRY_USAGE = `Usage: sameboard task retry <task-id> [--fresh]\n`;
+const REOPEN_USAGE = `Usage: sameboard task reopen <task-id>\n`;
+const MOVE_USAGE = `Usage: sameboard task move <task-id> <project>\n`;
+const EDIT_USAGE = `Usage: sameboard task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n`;
 const DOC_USAGE = `Usage:
-  attn doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
-  attn doc list [--project <name> | --task <task-id>] [--folder <name>]
-  attn doc show <doc-id>
-  attn doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder] [--task <task-id> | --no-task]
-  attn doc remove <doc-id>
+  sameboard doc add --title "<title>" [--project <name> [--folder <name>] | --task <task-id>] --file <path>
+  sameboard doc list [--project <name> | --task <task-id>] [--folder <name>]
+  sameboard doc show <doc-id>
+  sameboard doc edit <doc-id> [--title "<title>"] [--file <path>] [--folder <name> | --no-folder] [--task <task-id> | --no-task]
+  sameboard doc remove <doc-id>
 `;
 const TASK_USAGE = `Usage:
-  attn task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>" | --file <path>
-  attn task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]
-  attn task show <task-id>
-  attn task tell <task-id> [--now] "<text>" | --file <path>
-  attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
-  attn task note <task-id> "<text>"
-  attn task pause <task-id>
-  attn task approve <task-id> [--pr <number>]
-  attn task unapprove <task-id> [--pr <number>]
-  attn task ready <task-id>
-  attn task start <task-id>
-  attn task link <task-id> <pull request's address>
-  attn task move <task-id> <project>
-  attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
-  attn task close <task-id> [--drop]
-  attn task retry <task-id> [--fresh]
-  attn task reopen <task-id>
-  attn task watch <task-id> [--all] [--follow]
+  sameboard task create [--backlog | --ready] [--project <name>] [--dir <path>] [--model <name>] [--depends-on <id>,<id>] --type <name> [--title "<title>"] [--priority <level>] "<description>" | --file <path>
+  sameboard task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]
+  sameboard task show <task-id>
+  sameboard task tell <task-id> [--now] "<text>" | --file <path>
+  sameboard task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]
+  sameboard task note <task-id> "<text>"
+  sameboard task pause <task-id>
+  sameboard task approve <task-id> [--pr <number>]
+  sameboard task unapprove <task-id> [--pr <number>]
+  sameboard task ready <task-id>
+  sameboard task start <task-id>
+  sameboard task link <task-id> <pull request's address>
+  sameboard task move <task-id> <project>
+  sameboard task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
+  sameboard task close <task-id> [--drop]
+  sameboard task retry <task-id> [--fresh]
+  sameboard task reopen <task-id>
+  sameboard task watch <task-id> [--all] [--follow]
 `;
 const ASK_USAGE = `Usage:
-  attn ask list [--kind <kind>]
-  attn ask show <ask>
+  sameboard ask list [--kind <kind>]
+  sameboard ask show <ask>
 `;
 
-// The subcommands of `attn task`, `attn ask` and `attn phone`, with the usage printed for a missing or unknown one.
+// The subcommands of `sameboard task`, `sameboard ask` and `sameboard phone`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
   task: { subcommands: ["create", "list", "show", "tell", "note", "pause", "approve", "unapprove", "ready", "start", "link", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
@@ -576,36 +588,36 @@ const MOVED: Record<string, string> = {
   answer: "task tell",
 };
 const TYPE_USAGE = `Usage:
-  attn type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
-  attn type list
-  attn type show <name> [--instructions]
-  attn type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
-  attn type remove <name>
+  sameboard type add <name> [--instructions <file>] --phase "<title>" <file> [--phase "<title>" <file> …] --hands-back pull-request|doc [--doc-title "<title>"] --summary "<line>" [--icon <emoji>]
+  sameboard type list
+  sameboard type show <name> [--instructions]
+  sameboard type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
+  sameboard type remove <name>
 `;
 const PROJECT_USAGE = `Usage:
-  attn project add <name>
-  attn project list [--all]
-  attn project rename <name> <new-name>
-  attn project archive <name>
-  attn project restore <name>
-  attn project remove <name>
+  sameboard project add <name>
+  sameboard project list [--all]
+  sameboard project rename <name> <new-name>
+  sameboard project archive <name>
+  sameboard project restore <name>
+  sameboard project remove <name>
 `;
 
 const CONFIG_USAGE = `Usage:
-  attn config list [--repo <owner/repo> | --project <name>]
-  attn config get <key> [--repo <owner/repo> | --project <name>]
-  attn config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes] [--level <n>]
-  attn config unset <key> [<entry>] [--repo <owner/repo> | --project <name>]
+  sameboard config list [--repo <owner/repo> | --project <name>]
+  sameboard config get <key> [--repo <owner/repo> | --project <name>]
+  sameboard config set <key> <value> [--repo <owner/repo> | --project <name>] [--yes] [--level <n>]
+  sameboard config unset <key> [<entry>] [--repo <owner/repo> | --project <name>]
 For a list (permissions.hosts, permissions.read, permissions.write), set adds one
 entry to the level's list and unset <key> <entry> removes one.
 For levels (usage.hold-at, usage.hold-at-weekly), set takes the numbers separated by
 commas, or one number with --level <n> to change that level alone.
 `;
-const STATS_USAGE = `Usage: attn stats [--days <n>] [--project <name>]\n       attn stats --lead <task-id>\n`;
+const STATS_USAGE = `Usage: sameboard stats [--days <n>] [--project <name>]\n       sameboard stats --lead <task-id>\n`;
 
-/** The refusal of a command that opens the store when SWITCH_HOME is set without ATTN_HOME. */
+/** The refusal of a command that opens the store when ATTN_HOME is set without SAMEBOARD_HOME. */
 function oldHomeRefusal(): string {
-  return `SWITCH_HOME is no longer read: this command would use ${attnHome()} instead of ${process.env.SWITCH_HOME}; set ATTN_HOME to the same value (export ATTN_HOME=${shellWord(process.env.SWITCH_HOME!)}).\n`;
+  return `ATTN_HOME is no longer read: this command would use ${sameboardHome()} instead of ${process.env.ATTN_HOME}; set SAMEBOARD_HOME to the same value (export SAMEBOARD_HOME=${shellWord(process.env.ATTN_HOME!)}).\n`;
 }
 
 /** A length of time in its two largest units, down to seconds: `3 h 12 min`, `4 min`, `42 s`. */
@@ -629,10 +641,10 @@ function table(rows: string[][]): string {
 
 const KIND_NAMES = { plan: "plan approval", handback: "hand-back", question: "question", waiting: "waiting" } as const;
 
-const USAGE_USAGE = `Usage: attn usage [--lift | --from-logs]\n`;
+const USAGE_USAGE = `Usage: sameboard usage [--lift | --from-logs]\n`;
 
 /**
- * The line that says a hold acts, for `attn status` and `attn usage`: the limit's, else a
+ * The line that says a hold acts, for `sameboard status` and `sameboard usage`: the limit's, else a
  * threshold's (`shownHold`), with its share now (`share`); empty with none.
  */
 function holdLines(hold: Hold | undefined, share: number | undefined, now: Date = new Date()): string {
@@ -645,16 +657,16 @@ function holdLines(hold: Hold | undefined, share: number | undefined, now: Date 
         : hold.kind === "stop"
           ? "agents at work are stopped and no task starts or resumes until then"
           : "no task starts until then";
-  return `${holdText(hold, share, now)} (since ${holdTime(hold.since, now)}): ${what}. To lift it: attn usage --lift\n`;
+  return `${holdText(hold, share, now)} (since ${holdTime(hold.since, now)}): ${what}. To lift it: sameboard usage --lift\n`;
 }
 
-/** The hold `attn status` and `attn usage` say, as `holdLines` takes it. */
+/** The hold `sameboard status` and `sameboard usage` say, as `holdLines` takes it. */
 function holdOf(db: ReturnType<typeof openDatabase>): [Hold | undefined, number | undefined] {
   const hold = shownHold(db);
   return [hold, hold === undefined ? undefined : holdShare(db, hold)];
 }
 
-/** What `attn usage --from-logs` prints. */
+/** What `sameboard usage --from-logs` prints. */
 function logFillText(f: LogFill): string {
   const n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
   const skipped = `Passed over: ${n(f.skipped, "log")} (of a task not in the store, or with no result line), ${n(f.unreadable, "unreadable line")}.\n`;
@@ -664,10 +676,10 @@ function logFillText(f: LogFill): string {
   return `Filled ${n(f.tasks, "task")}: ${n(f.sessions, "session")}, ${n(f.rows, "row")} recorded.\n${n(f.alreadyDone, "session")} already had usage, left as it was.\n${skipped}`;
 }
 
-/** What `attn usage` prints. */
+/** What `sameboard usage` prints. */
 function limitsText(limits: readonly ClaudeLimit[], now: Date = new Date()): string {
   if (limits.every((l) => l.seenAt === null)) {
-    return "No agent has reported your Claude usage yet.\nattn reads it from its agents' output: it shows once one has run.\n";
+    return "No agent has reported your Claude usage yet.\nsameboard reads it from its agents' output: it shows once one has run.\n";
   }
   const until = (iso: string) => duration(Math.max(0, new Date(iso).getTime() - now.getTime()));
   const rows = limits.map((l) =>
@@ -678,11 +690,11 @@ function limitsText(limits: readonly ClaudeLimit[], now: Date = new Date()): str
   return (
     "Your Claude usage, as your agents last reported it:\n\n" +
     table([["Limit", "Used", "Resets", "Last seen"], ...rows]) +
-    "\nattn reads these from its agents' output: they move only while an agent works.\n"
+    "\nsameboard reads these from its agents' output: they move only while an agent works.\n"
   );
 }
 
-/** What `attn stats` prints. */
+/** What `sameboard stats` prints. */
 function statsText(stats: FlowStats): string {
   const { total } = stats;
   const where = stats.project === null ? "all projects" : `project ${stats.project}`;
@@ -721,13 +733,13 @@ function statsText(stats: FlowStats): string {
   }
   const perTask = (total.asks / stats.tasks.length).toFixed(1);
   const medianWait = stats.medianWaitMs === null ? "" : `Median wait per ask: ${duration(stats.medianWaitMs)}. `;
-  text += `\n${medianWait}Asks per task: ${perTask}. Answered by attn, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
+  text += `\n${medianWait}Asks per task: ${perTask}. Answered by sameboard, not counted: ${stats.automatic}.${stats.byLead > 0 ? ` Answered by a lead, not counted: ${stats.byLead}.` : ""}\n`;
   text += "Agent time includes queueing between runs and waiting for CI.\n";
   text += "Waiting on you includes time paused and time Failed before a retry.\n";
   return text;
 }
 
-/** The section "Your tasks" of `attn stats`: the human tasks closed as Done in the period, from `flowStats`. */
+/** The section "Your tasks" of `sameboard stats`: the human tasks closed as Done in the period, from `flowStats`. */
 function yourTasksText(stats: FlowStats): string {
   const head = "Your tasks (tasks of the type human, done in the same period)\n\n";
   const { tasks, total } = stats.yours;
@@ -752,7 +764,7 @@ function roundsCell(r: PhaseRounds): string {
   return r.rounds === 0 ? "-" : `${r.rounds} (${r.sentBack}/${r.corrected})`;
 }
 
-/** What `attn stats --lead <task-id>` prints: the sums of `leadStats`, nothing worked out here. */
+/** What `sameboard stats --lead <task-id>` prints: the sums of `leadStats`, nothing worked out here. */
 function leadStatsText(s: LeadStats): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   let text = `Lead ${label(s.lead)}: ${oneLine(s.lead.title)}\n`;
@@ -783,7 +795,7 @@ function leadStatsText(s: LeadStats): string {
     }
     const lines = [
       w.open > 0 ? `Still with the lead: ${w.open}.` : "",
-      w.answeredElsewhere > 0 ? `Answered by you or attn before the lead acted, not counted: ${w.answeredElsewhere}.` : "",
+      w.answeredElsewhere > 0 ? `Answered by you or sameboard before the lead acted, not counted: ${w.answeredElsewhere}.` : "",
     ].filter((l) => l !== "");
     if (lines.length > 0) text += `${lines.join(" ")}\n`;
   }
@@ -795,7 +807,7 @@ function leadStatsText(s: LeadStats): string {
     const lines = [
       `Passed on: ${d.passed}.`,
       d.open > 0 ? `Still open: ${d.open}.` : "",
-      d.automatic > 0 ? `Answered by attn, not counted: ${d.automatic}.` : "",
+      d.automatic > 0 ? `Answered by sameboard, not counted: ${d.automatic}.` : "",
     ].filter((l) => l !== "");
     text += `${lines.join(" ")}\n`;
     if (d.byKind.length > 0) {
@@ -827,7 +839,7 @@ function leadStatsText(s: LeadStats): string {
   return text;
 }
 
-/** The section "Usage" of `attn stats`: the recorded usage in sums, every figure an estimate. */
+/** The section "Usage" of `sameboard stats`: the recorded usage in sums, every figure an estimate. */
 function usageSection(u: UsageSummary): string {
   const head = "Usage (estimated cost, at API prices)\n\n";
   if (u.empty) return `${head}No usage recorded yet.\n`;
@@ -840,7 +852,7 @@ function usageSection(u: UsageSummary): string {
   return text;
 }
 
-/** How a task is shown: its project and its global number, `attn#4`. */
+/** How a task is shown: its project and its global number, `sameboard#4`. */
 function label(task: { id: number; project: string }): string {
   return `${task.project}#${task.id}`;
 }
@@ -865,7 +877,7 @@ const MAX_DESCRIPTION = 60;
 function dismissalLine(reason: string | null, task: string): string {
   if (reason === null) return "";
   const [first, ...rest] = reason.split("\n");
-  return `    Approval dismissed: ${first}${rest.length > 0 ? ` (the rest: attn task show ${task})` : ""}\n`;
+  return `    Approval dismissed: ${first}${rest.length > 0 ? ` (the rest: sameboard task show ${task})` : ""}\n`;
 }
 
 /** A task's name (`taskName`) cut to fit a line of a list. */
@@ -931,7 +943,7 @@ function pageLine(info: DaemonInfo): string {
   return "";
 }
 
-/** Runs the checks of `attn doctor`, says only what fails or warns, and tells whether a blocking one failed. */
+/** Runs the checks of `sameboard doctor`, says only what fails or warns, and tells whether a blocking one failed. */
 async function refusedByChecks(): Promise<boolean> {
   const failed = (await checkPrerequisites()).filter((c: Check) => c.level !== "ok");
   for (const c of failed) process.stderr.write(`${checkLine(c)}\n`);
@@ -945,14 +957,14 @@ async function startInBackground(maxAgents: number | undefined, skipChecks: bool
     return 0;
   }
   if (!skipChecks && (await refusedByChecks())) {
-    process.stderr.write("attn did not start. To start anyway: attn start --skip-checks\n");
+    process.stderr.write("sameboard did not start. To start anyway: sameboard start --skip-checks\n");
     return 1;
   }
-  mkdirSync(attnHome(), { recursive: true });
+  mkdirSync(sameboardHome(), { recursive: true });
   const log = daemonLogPath();
   const fd = openSync(log, "a");
   const from = statSync(log).size;
-  // The same program, with the caller's environment (ATTN_HOME, ATTN_MODEL, ...).
+  // The same program, with the caller's environment (SAMEBOARD_HOME, SAMEBOARD_MODEL, ...).
   // The option is passed as checked here; the variable and the stored limit are the daemon's to read.
   const args = [
     fileURLToPath(import.meta.url),
@@ -997,28 +1009,28 @@ function openInBrowser(url: string): void {
   child.unref();
 }
 
-/** The last line of `attn try`: what happens to the task, by its state (a first task, or one already there). */
+/** The last line of `sameboard try`: what happens to the task, by its state (a first task, or one already there). */
 function tryLastLine(task: Task): string {
   if (task.state === "attention") return `It waits for you: read what the agent handed back, and answer, on the page.`;
   if (task.state === "failed") {
-    return `It failed: ${task.failureReason ?? "no reason was recorded"}. To run it again: attn task retry ${task.id}`;
+    return `It failed: ${task.failureReason ?? "no reason was recorded"}. To run it again: sameboard task retry ${task.id}`;
   }
   return "An agent is reading the repository; it will hand back a doc `Findings` and ask you to check it.";
 }
 
-/** `attn try`: a first task in the repository this shell is in, and the page on it. */
-async function tryAttn(options: { skipChecks: boolean; open: boolean; model: string | undefined }): Promise<number> {
+/** `sameboard try`: a first task in the repository this shell is in, and the page on it. */
+async function trySameboard(options: { skipChecks: boolean; open: boolean; model: string | undefined }): Promise<number> {
   const repository = await repositoryOf(process.cwd());
   if (repository === undefined) {
-    process.stderr.write("attn try works in a git repository: cd into one and run it again.\n");
+    process.stderr.write("sameboard try works in a git repository: cd into one and run it again.\n");
     return 1;
   }
   if (!(await hasCommit(repository.root))) {
-    process.stderr.write("This repository has no commit yet: make a first commit and run attn try again.\n");
+    process.stderr.write("This repository has no commit yet: make a first commit and run sameboard try again.\n");
     return 1;
   }
   if (!options.skipChecks && (await refusedByChecks())) {
-    process.stderr.write("attn did not try, and created nothing. To go ahead anyway: attn try --skip-checks\n");
+    process.stderr.write("sameboard did not try, and created nothing. To go ahead anyway: sameboard try --skip-checks\n");
     return 1;
   }
   // Opening the store is where a newer build's store, or one with steps to apply
@@ -1087,14 +1099,14 @@ async function stopDaemon(): Promise<number> {
   return 0;
 }
 
-/** The `attn status` line on keeping the Mac awake; nothing for a daemon that does not say. */
+/** The `sameboard status` line on keeping the Mac awake; nothing for a daemon that does not say. */
 export function awakeLine(awake: AwakeState | undefined, platform: string = process.platform): string {
   if (awake === undefined) return "";
   // A daemon of an older build says no mode: it held only for agents.
   if (awake.holding && awake.mode === "adapter") return "Keeping the Mac awake, always on the power adapter.\n";
   if (awake.holding && awake.mode === "always") return "Keeping the Mac awake, always.\n";
   if (awake.holding) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}.\n`;
-  if (awake.unavailable === "off") return `Not keeping the Mac awake (${awake.offBy ?? "ATTN_KEEP_AWAKE=off"}).\n`;
+  if (awake.unavailable === "off") return `Not keeping the Mac awake (${awake.offBy ?? "SAMEBOARD_KEEP_AWAKE=off"}).\n`;
   if (awake.unavailable === "unavailable") {
     return platform === "darwin"
       ? "Not keeping the Mac awake (not available here).\n"
@@ -1109,9 +1121,9 @@ function recommendationLines(recommendation: string | null, lead: { id: number; 
   return [`Passed on by ${lead === undefined ? "its lead" : `lead ${label(lead)}`}, who recommends:`, recommendation, ""];
 }
 
-/** The `attn status` line when the running daemon is not the installed build; nothing when it is. */
+/** The `sameboard status` line when the running daemon is not the installed build; nothing when it is. */
 export function installedLine(running: string, installed: string): string {
-  return running === installed ? "" : `Installed: ${installed}. Run: attn restart\n`;
+  return running === installed ? "" : `Installed: ${installed}. Run: sameboard restart\n`;
 }
 
 function showStatus(): number {
@@ -1128,7 +1140,7 @@ function showStatus(): number {
   // Unknown when no daemon runs, or when the running one is an older build.
   const limit = running?.maxAgents;
   process.stdout.write(
-    `Home: ${attnHome()}\n` +
+    `Home: ${sameboardHome()}\n` +
     (running === undefined
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
@@ -1150,12 +1162,12 @@ function showStatus(): number {
 
 /** Whether a daemon is the one of the store this shell uses; either sign is enough, so that one is never taken for another's. */
 function isCurrent(entry: DaemonEntry, current: DaemonInfo | undefined): boolean {
-  return sameStore(entry.store, attnHome()) || entry.pid === current?.pid;
+  return sameStore(entry.store, sameboardHome()) || entry.pid === current?.pid;
 }
 
 const agentCount = (n: number): string => `${n} agent${n === 1 ? "" : "s"}`;
 
-/** `attn status --all`: the running daemons, whatever their store. Opens no database. */
+/** `sameboard status --all`: the running daemons, whatever their store. Opens no database. */
 function showAllDaemons(): number {
   const entries = listEntries();
   const current = readDaemonInfo();
@@ -1180,7 +1192,7 @@ function showAllDaemons(): number {
       `The daemon of this store (pid ${current.pid}) runs but is not in the list: an older version does not write itself there. Once restarted on this version, it is.\n`,
     );
   } else if (entries.length === 0) {
-    process.stdout.write("No attn daemon is running.\n");
+    process.stdout.write("No sameboard daemon is running.\n");
   }
   return 0;
 }
@@ -1190,7 +1202,7 @@ function shellWord(text: string): string {
   return /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-/** `attn stop --others`: 1 when a daemon of another store is still running at the end. */
+/** `sameboard stop --others`: 1 when a daemon of another store is still running at the end. */
 async function stopOtherDaemons(): Promise<number> {
   const entries = listEntries();
   const current = readDaemonInfo();
@@ -1204,8 +1216,8 @@ async function stopOtherDaemons(): Promise<number> {
     if (entry === undefined) continue;
     if (entry.agents > 0) {
       code = 1;
-      // The store may be gone, and `attn stop` could not find the daemon through it.
-      const command = readDaemonInfo(entry.store)?.pid === pid ? `ATTN_HOME=${shellWord(entry.store)} attn stop` : `kill ${pid}`;
+      // The store may be gone, and `sameboard stop` could not find the daemon through it.
+      const command = readDaemonInfo(entry.store)?.pid === pid ? `SAMEBOARD_HOME=${shellWord(entry.store)} sameboard stop` : `kill ${pid}`;
       process.stdout.write(`Left ${name(entry)}: ${agentCount(entry.agents)} working. To stop it: ${command}\n`);
       continue;
     }
@@ -1226,9 +1238,9 @@ async function stopOtherDaemons(): Promise<number> {
       process.stdout.write(`Stopped ${name(entry)}.\n`);
     }
   }
-  if (others.length === 0) process.stdout.write("No other attn daemon is running.\n");
+  if (others.length === 0) process.stdout.write("No other sameboard daemon is running.\n");
   const own = entries.find((e) => isCurrent(e, current))?.pid ?? current?.pid;
-  if (own !== undefined) process.stdout.write(`Left pid ${own} (${attnHome()}): the daemon of this store.\n`);
+  if (own !== undefined) process.stdout.write(`Left pid ${own} (${sameboardHome()}): the daemon of this store.\n`);
   return code;
 }
 
@@ -1250,7 +1262,7 @@ async function watchTask(id: number, opts: { all: boolean; follow: boolean }): P
     process.stderr.write(`${new UnknownTaskError(id).message}\n`);
     return 1;
   }
-  const logPath = join(attnHome(), "logs", `task-${id}.log`);
+  const logPath = join(sameboardHome(), "logs", `task-${id}.log`);
   const colour = process.stdout.isTTY === true && !process.env.NO_COLOR;
   const renderer = createRenderer();
   let offset = 0;
@@ -1331,7 +1343,7 @@ function decisionLines(decisions: readonly Decision[]): string[] {
 /** The names of the types for the help: the store's (the developer's own too) when there is one to read, else the built-in ones. */
 function typeNamesForHelp(): string {
   const builtIn = TASK_TYPES.map((t) => t.name);
-  if (!existsSync(databasePath(attnHome()))) return builtIn.join(", ");
+  if (!existsSync(databasePath(sameboardHome()))) return builtIn.join(", ");
   try {
     const db = openDatabase();
     try {
@@ -1345,15 +1357,15 @@ function typeNamesForHelp(): string {
 }
 
 async function main(argv: string[]): Promise<number> {
-  // SWITCH_HOME alone is not merely ignored: the command would work on another store,
+  // ATTN_HOME alone is not merely ignored: the command would work on another store,
   // so a command that opens one refuses (below), and the others name it with the rest.
-  const oldHomeOnly = process.env.SWITCH_HOME !== undefined && process.env.ATTN_HOME === undefined;
-  for (const line of ignoredOldVariables()) if (!(oldHomeOnly && line.startsWith("SWITCH_HOME "))) process.stderr.write(`${line}\n`);
+  const oldHomeOnly = process.env.ATTN_HOME !== undefined && process.env.SAMEBOARD_HOME === undefined;
+  for (const line of ignoredOldVariables()) if (!(oldHomeOnly && line.startsWith("ATTN_HOME "))) process.stderr.write(`${line}\n`);
   // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
-  if (argv[0] !== "doctor" && isAgentHome(attnHome())) {
+  if (argv[0] !== "doctor" && isAgentHome(sameboardHome())) {
     process.stderr.write(
-      "This is an agent's home: agents change attn only through the MCP tools (mcp__attn__*), never the attn command.\n" +
-        "To try the command in a test, set ATTN_HOME to a directory of your own.\n",
+      "This is an agent's home: agents change sameboard only through the MCP tools (mcp__attn__*), never the sameboard command.\n" +
+        "To try the command in a test, set SAMEBOARD_HOME to a directory of your own.\n",
     );
     return 1;
   }
@@ -1515,22 +1527,22 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (version) {
-    if (oldHomeOnly) process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
+    if (oldHomeOnly) process.stderr.write("ATTN_HOME is ignored; use SAMEBOARD_HOME.\n");
     process.stdout.write(`${versionString()}\n`);
     return 0;
   }
 
   let [command, ...rest] = positionals;
   if (command === undefined || help) {
-    if (oldHomeOnly) process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
+    if (oldHomeOnly) process.stderr.write("ATTN_HOME is ignored; use SAMEBOARD_HOME.\n");
     // A fresh store (no database yet): a welcome, which opens nothing and creates nothing.
-    process.stdout.write(command === undefined && !help && !existsSync(databasePath(attnHome())) ? WELCOME : helpText(typeNamesForHelp()));
+    process.stdout.write(command === undefined && !help && !existsSync(databasePath(sameboardHome())) ? WELCOME : helpText(typeNamesForHelp()));
     return 0;
   }
 
   if (oldHomeOnly) {
     if (command === "doctor" || (command === "status" && all)) {
-      process.stderr.write("SWITCH_HOME is ignored; use ATTN_HOME.\n");
+      process.stderr.write("ATTN_HOME is ignored; use SAMEBOARD_HOME.\n");
     } else {
       process.stderr.write(oldHomeRefusal());
       return 1;
@@ -1538,13 +1550,13 @@ async function main(argv: string[]): Promise<number> {
   }
 
   if (Object.hasOwn(MOVED, command)) {
-    process.stderr.write(`Unknown command: ${command}. Use "attn ${MOVED[command]}".\n`);
+    process.stderr.write(`Unknown command: ${command}. Use "sameboard ${MOVED[command]}".\n`);
     return 1;
   }
 
   // One path to talk to a task (ADR 0006): answering an ask became telling its task.
   if (command === "ask" && rest[0] === "answer") {
-    process.stderr.write(`attn ask answer was removed: use attn task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n`);
+    process.stderr.write(`sameboard ask answer was removed: use sameboard task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n`);
     return 1;
   }
 
@@ -1585,7 +1597,7 @@ async function main(argv: string[]): Promise<number> {
       }
     }
     if (description.trim() === "") {
-      process.stderr.write("A task description is required: attn task create \"<description>\" or --file <path>\n");
+      process.stderr.write("A task description is required: sameboard task create \"<description>\" or --file <path>\n");
       return 1;
     }
     const dependsOn = dependsOnOption === undefined ? [] : parseDependsOn(dependsOnOption);
@@ -1695,7 +1707,7 @@ async function main(argv: string[]): Promise<number> {
     }
     if (tasks.length === 0) {
       process.stdout.write(minPriority !== undefined || mine || agentsOnly ? "No task matches.\n" : all ? "No tasks.\n" : "No open tasks.\n");
-      if (anyClosed) process.stdout.write('Use "attn task list --all" to see closed tasks.\n');
+      if (anyClosed) process.stdout.write('Use "sameboard task list --all" to see closed tasks.\n');
       return 0;
     }
     const labelWidth = Math.max(...tasks.map((t) => label(t).length));
@@ -1744,7 +1756,7 @@ async function main(argv: string[]): Promise<number> {
     const entries = asks.map((a) => {
       const question = a.question.replace(/^(?=.)/gm, "    ");
       const n = a.decisions.length;
-      const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: attn ask show ${askLabel(a)})\n`;
+      const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: sameboard ask show ${askLabel(a)})\n`;
       const dismissed = dismissalLine(a.dismissal, label({ id: a.taskId, project: a.taskProject }));
       const passed = recommendationLines(a.recommendation, a.passedBy ?? undefined).map((l) => l.replace(/^(?=.)/gm, "    ") + "\n").join("");
       const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskName)}\n${dismissed}${passed}${question}\n${more}`;
@@ -1795,12 +1807,12 @@ async function main(argv: string[]): Promise<number> {
       ...decisionLines(ask.decisions),
       "",
     ];
-    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : isAutomaticAnswer(ask.answer) ? "Attn's automatic answer:" : "Your answer:", ask.answer);
+    if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : isAutomaticAnswer(ask.answer) ? "Sameboard's automatic answer:" : "Your answer:", ask.answer);
     else if (task.state === "attention" && ask.kind === "waiting") lines.push("Waiting for its slices, not for you.");
-    else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: attn task tell ${task.id} <answer>.`);
+    else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: sameboard task tell ${task.id} <answer>.`);
     else if (task.state === "attention" && ask.decisions.length > 0) {
       const all = ask.decisions.every((d) => d.recommended !== undefined) ? ", --recommended" : "";
-      lines.push(`Waiting for your answer: attn task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
+      lines.push(`Waiting for your answer: sameboard task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
     } else lines.push(task.state === "attention" ? "Waiting for your answer." : "Never answered.");
     process.stdout.write(lines.join("\n") + "\n");
     return 0;
@@ -1898,7 +1910,7 @@ async function main(argv: string[]): Promise<number> {
     const dropped = dependsOn.filter((d) => d.state === "dropped");
     if (dropped.length > 0 && (holders.length > 0 || task.state === "backlog")) {
       const names = `${dropped.map(label).join(", ")} ${dropped.length === 1 ? "was" : "were"} dropped`;
-      const ways = `Remove the dependency (attn task edit ${task.id} --no-depends-on) or drop this task (attn task close ${task.id} --drop).`;
+      const ways = `Remove the dependency (sameboard task edit ${task.id} --no-depends-on) or drop this task (sameboard task close ${task.id} --drop).`;
       lines.push(
         holders.length > 0
           ? `Held by a dropped task: ${names}, so this task will not start. ${ways}`
@@ -1918,7 +1930,7 @@ async function main(argv: string[]): Promise<number> {
       if (added.hosts.length > 0) lines.push(`  Hosts added: ${entriesText(added.hosts)}`);
       if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
       if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
-      // attn's own server always; the person's own ones named for it, when any.
+      // sameboard's own server always; the person's own ones named for it, when any.
       if (servers.length > 0) lines.push(`  MCP servers: attn, ${entriesText(servers)}`);
     }
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
@@ -1966,7 +1978,7 @@ async function main(argv: string[]): Promise<number> {
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
-        lines.push("", `${isAutomaticAnswer(m.body) ? "Attn's automatic answer" : "Your answer"}${waiting}:`, m.body, ...attached(m));
+        lines.push("", `${isAutomaticAnswer(m.body) ? "Sameboard's automatic answer" : "Your answer"}${waiting}:`, m.body, ...attached(m));
       } else if (m.kind === "developer" && human) {
         // On a task you work yourself, what you wrote is a note (ADR 0018, decision 10).
         lines.push("", rule(`Your note (${localMinute(m.createdAt)})`), m.body, ...attached(m));
@@ -1979,8 +1991,8 @@ async function main(argv: string[]): Promise<number> {
         // A sighting: the agent of another task saw this triage task's problem again.
         lines.push("", rule(`Seen again by ${m.seenBy.project}#${m.seenBy.id} (${localMinute(m.createdAt)})`), m.body, ...attached(m));
       } else {
-        // The agent's notes, and attn's lines (a pause).
-        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Attn"), m.body, ...attached(m));
+        // The agent's notes, and sameboard's lines (a pause).
+        lines.push("", rule(m.kind === "note" ? "Note from the agent" : "Sameboard"), m.body, ...attached(m));
       }
     }
     process.stdout.write(lines.join("\n") + "\n");
@@ -2192,7 +2204,7 @@ async function main(argv: string[]): Promise<number> {
     const db = openDatabase();
     try {
       const task = startTask(db, Number(id));
-      process.stdout.write(`Started ${label(task)}: it is Doing. Close it with attn task close ${task.id}, or put it back with attn task ready ${task.id}.\n`);
+      process.stdout.write(`Started ${label(task)}: it is Doing. Close it with sameboard task close ${task.id}, or put it back with sameboard task ready ${task.id}.\n`);
       return 0;
     } catch (err) {
       const refused =
@@ -2216,7 +2228,7 @@ async function main(argv: string[]): Promise<number> {
       const { task, pullRequest, added } = linkPullRequest(db, Number(id), address);
       process.stdout.write(
         added
-          ? `Linked ${pullRequest.url} to ${label(task)}: attn follows it from the daemon's next check.\n`
+          ? `Linked ${pullRequest.url} to ${label(task)}: sameboard follows it from the daemon's next check.\n`
           : `${pullRequest.url} was already linked to ${label(task)}.\n`,
       );
       return 0;
@@ -2294,10 +2306,10 @@ async function main(argv: string[]): Promise<number> {
       const ask = task.state === "attention" ? openAskFor(db, task.id) : undefined;
       process.stdout.write(
         task.state === "backlog"
-          ? `Task ${task.id} is reopened, in the Backlog${isHuman(task.type) ? "" : ": its agent never ran"}. Release it with attn task ready ${task.id}.\n`
+          ? `Task ${task.id} is reopened, in the Backlog${isHuman(task.type) ? "" : ": its agent never ran"}. Release it with sameboard task ready ${task.id}.\n`
           : ask === undefined
-            ? `Task ${task.id} is reopened, paused: write to it with attn task tell ${task.id} to resume its session.\n`
-            : `Task ${task.id} is reopened, in attention on ask ${task.id}-${ask.seq}: answer it with attn task tell ${task.id} to resume its session.\n`,
+            ? `Task ${task.id} is reopened, paused: write to it with sameboard task tell ${task.id} to resume its session.\n`
+            : `Task ${task.id} is reopened, in attention on ask ${task.id}-${ask.seq}: answer it with sameboard task tell ${task.id} to resume its session.\n`,
       );
       if (heldAgain.length > 0) {
         process.stdout.write(`Held again until it is Done:\n${heldAgain.map((t) => `  ${t.project}#${t.id} ${t.title}\n`).join("")}`);
@@ -2522,7 +2534,7 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (fromLogs) {
-        process.stdout.write(logFillText(fillUsageFromLogs(db, join(attnHome(), "logs"))));
+        process.stdout.write(logFillText(fillUsageFromLogs(db, join(sameboardHome(), "logs"))));
         return 0;
       }
       const hold = holdLines(...holdOf(db));
@@ -2586,7 +2598,7 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "move-store") {
     if (rest.length > 0) {
-      process.stderr.write("Usage: attn move-store\n");
+      process.stderr.write("Usage: sameboard move-store\n");
       return 1;
     }
     let moved;
@@ -2599,7 +2611,7 @@ async function main(argv: string[]): Promise<number> {
     }
     process.stdout.write(
       moved.length === 0
-        ? `Nothing to move: attn uses ${attnHome()}.\n`
+        ? `Nothing to move: sameboard uses ${sameboardHome()}.\n`
         : moved.map((p) => `Moved ${p.from} to ${p.to}.\n`).join(""),
     );
     return 0;
@@ -2610,12 +2622,12 @@ async function main(argv: string[]): Promise<number> {
       process.stderr.write(TRY_USAGE);
       return 1;
     }
-    return tryAttn({ skipChecks, open: !noOpen, model });
+    return trySameboard({ skipChecks, open: !noOpen, model });
   }
 
   if (command === "doctor") {
     if (rest.length > 0) {
-      process.stderr.write("Usage: attn doctor\n");
+      process.stderr.write("Usage: sameboard doctor\n");
       return 1;
     }
     const checks = await checkPrerequisites();
@@ -2626,7 +2638,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === "start" || command === "restart" || command === "stop" || command === "status") {
     if (rest.length > 0 || (all && command !== "status") || (others && command !== "stop")) {
       const options = { start: " [--max-agents <n>] [--skip-checks]", restart: " [--max-agents <n>] [--skip-checks]", stop: " [--others]", status: " [--all]" }[command];
-      process.stderr.write(`Usage: attn ${command}${options}\n`);
+      process.stderr.write(`Usage: sameboard ${command}${options}\n`);
       return 1;
     }
     if (command === "start" || command === "restart") {
@@ -2643,7 +2655,7 @@ async function main(argv: string[]): Promise<number> {
       if (command === "restart") {
         // Checked before anything is stopped: a refusal leaves the running daemon as it is.
         if (!skipChecks && (await refusedByChecks())) {
-          process.stderr.write("attn did not restart, and nothing was stopped. To restart anyway: attn restart --skip-checks\n");
+          process.stderr.write("sameboard did not restart, and nothing was stopped. To restart anyway: sameboard restart --skip-checks\n");
           return 1;
         }
         const stopped = await stopDaemon();
@@ -2668,7 +2680,7 @@ async function main(argv: string[]): Promise<number> {
       return 1;
     }
     if (!skipChecks && (await refusedByChecks())) {
-      process.stderr.write("attn did not start. To start anyway: attn daemon --skip-checks\n");
+      process.stderr.write("sameboard did not start. To start anyway: sameboard daemon --skip-checks\n");
       return 1;
     }
     // Listen before starting: the pid file is written early in startup, and a
@@ -2703,7 +2715,7 @@ async function main(argv: string[]): Promise<number> {
   return 1;
 }
 
-// `attn project <subcommand> ...`.
+// `sameboard project <subcommand> ...`.
 function projectCommand(args: string[], all: boolean): number {
   const [sub, ...names] = args;
   const arity: Record<string, number> = { add: 1, list: 0, rename: 2, archive: 1, restore: 1, remove: 1 };
@@ -2757,7 +2769,7 @@ function projectCommand(args: string[], all: boolean): number {
   }
 }
 
-// `attn config <subcommand> ...`: the values read with the variables of the daemon
+// `sameboard config <subcommand> ...`: the values read with the variables of the daemon
 // running on this store, which act there, and none when no daemon runs.
 async function configCommand(
   args: string[],
@@ -2887,7 +2899,7 @@ function docPlace(doc: Doc): string {
 
 const ID = /^[1-9]\d*$/;
 
-// `attn doc <subcommand> ...`.
+// `sameboard doc <subcommand> ...`.
 async function docCommand(
   args: string[],
   options: { title?: string; file?: string; project?: string; task?: string; folder?: string; noFolder?: true; noTask?: true },
@@ -2928,7 +2940,7 @@ async function docCommand(
     body = read.text;
   }
   if (sub === "add" && (title === undefined || body === undefined)) {
-    return fail(`A doc needs a title and a text: attn doc add --title "<title>" --file <path>\n`);
+    return fail(`A doc needs a title and a text: sameboard doc add --title "<title>" --file <path>\n`);
   }
   if (
     sub === "edit" &&
@@ -3006,11 +3018,11 @@ async function docCommand(
   }
 }
 
-// The reader of a pipe went away (`attn status | head -1`): whatever was
+// The reader of a pipe went away (`sameboard status | head -1`): whatever was
 // written is all it wanted, so stop quietly rather than print a stack trace.
 process.stdout.on("error", (err: NodeJS.ErrnoException) => {
   if (err.code === "EPIPE") process.exit(0);
-  process.stderr.write(`attn: ${err.message}\n`);
+  process.stderr.write(`sameboard: ${err.message}\n`);
   process.exit(1);
 });
 
@@ -3020,10 +3032,10 @@ try {
   // Anything that escapes a command is reported in one line, never as a stack
   // trace. A refused upgrade already says what happened; anything else (a
   // corrupt or locked database, an unusable data directory) is a raw message
-  // from SQLite or the file system, so it is marked as coming from attn.
+  // from SQLite or the file system, so it is marked as coming from sameboard.
   const message = err instanceof Error ? err.message : String(err);
   const said = err instanceof BackupFailedError || err instanceof SchemaStepRefusedError || err instanceof NewerStoreError;
-  process.stderr.write(said ? `${message}\n` : `attn: ${message}\n`);
+  process.stderr.write(said ? `${message}\n` : `sameboard: ${message}\n`);
   process.exitCode = 1;
 }
 
@@ -3051,7 +3063,7 @@ function customTypeText(type: CustomType): string {
 }
 
 /**
- * `attn type add|list|show|edit|remove`: the developer's own types of task (ADR 0016).
+ * `sameboard type add|list|show|edit|remove`: the developer's own types of task (ADR 0016).
  * Its files are read once, here, and their text stored; the rules are the core's
  * (src/core/custom-types.ts), which refuses with the reason and stores nothing.
  */
@@ -3157,11 +3169,11 @@ async function typeCommand(argv: string[]): Promise<number> {
     } else if (sub === "show") {
       const builtIn = taskType(name);
       if (builtIn?.developer === true) {
-        process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${HUMAN_HANDS_BACK}\nBuilt into attn: no agent works its tasks, you do; the daemon never starts them.\n`);
+        process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${HUMAN_HANDS_BACK}\nBuilt into sameboard: no agent works its tasks, you do; the daemon never starts them.\n`);
         return 0;
       }
       if (builtIn !== undefined) {
-        process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${deliverableName(builtIn.handsBack)}\nBuilt into attn: its instructions are attn's own.\n`);
+        process.stdout.write(`${builtIn.icon} ${builtIn.name}\nHands back: ${deliverableName(builtIn.handsBack)}\nBuilt into sameboard: its instructions are sameboard's own.\n`);
         return 0;
       }
       const type = customType(db, name);

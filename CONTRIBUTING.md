@@ -1,4 +1,4 @@
-# Contributing to attn
+# Contributing to sameboard
 
 Thank you for wanting to help.
 Three rules, then how to build and test.
@@ -11,7 +11,7 @@ Small fixes (a typo, a broken link) can go straight to a pull request.
 
 ## 2. Contributions come in under the MIT licence
 
-attn is under the MIT licence ([LICENSE](LICENSE)).
+sameboard is under the MIT licence ([LICENSE](LICENSE)).
 By sending a contribution, you agree that it is published under that same licence.
 There is no Contributor Licence Agreement (CLA) to sign.
 
@@ -25,6 +25,6 @@ To run the check yourself: `npm run check:signoff -- origin/main`.
 
 ## Building and testing
 
-How to install, build and run attn is in [README.md](README.md).
+How to install, build and run sameboard is in [README.md](README.md).
 The commands to build, test and check a change before review (`npm run verify`), and the conventions of the code, are in [CLAUDE.md](CLAUDE.md).
 A pull request passes `npm run verify` and says how to demonstrate the change.

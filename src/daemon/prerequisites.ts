@@ -1,11 +1,11 @@
-// What attn needs on the machine: `attn doctor` prints every check, `attn start` and
-// `attn daemon` run the same ones and refuse on a blocking failure (ADR 0011, decision 6).
-// The checks run the programs of ATTN_CLAUDE_BIN and ATTN_GH_BIN, so tests use the fakes.
+// What sameboard needs on the machine: `sameboard doctor` prints every check, `sameboard start` and
+// `sameboard daemon` run the same ones and refuse on a blocking failure (ADR 0011, decision 6).
+// The checks run the programs of SAMEBOARD_CLAUDE_BIN and SAMEBOARD_GH_BIN, so tests use the fakes.
 // `gh` is reached only through github.ts and `git` only through git.ts.
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { attnHome, databasePath, openDatabase } from "../core/index.js";
+import { sameboardHome, databasePath, openDatabase } from "../core/index.js";
 import { settingValue } from "../core/settings.js";
 import { sshRemote } from "./confinement.js";
 import { CONFINEMENT_OK, PERMISSIONS_FULL_WARNING, SSH_NO_AGENT_WARNING, confinementBwrapFailed, confinementMissing, confinementUnsupported } from "./messages.js";
@@ -20,7 +20,7 @@ export const CHECK_TIMEOUT_MS = 5_000;
 
 export interface Check {
   name: string;
-  /** A "block" stops `attn start`; a "warn" is only said. */
+  /** A "block" stops `sameboard start`; a "warn" is only said. */
   level: "ok" | "warn" | "block";
   /** The line, without the name: what is the case, and what to run. */
   text: string;
@@ -70,7 +70,7 @@ export function olderThan(a: string, b: string): boolean {
   return false;
 }
 
-/** claude: found, logged in (as `claude auth status` says), and not older than the version attn was checked against. */
+/** claude: found, logged in (as `claude auth status` says), and not older than the version sameboard was checked against. */
 export async function checkClaude(): Promise<Check[]> {
   const program = env("CLAUDE_BIN") || "claude";
   const found = await run(program, ["--version"]);
@@ -97,7 +97,7 @@ export async function checkClaude(): Promise<Check[]> {
     checks.push(ok("claude", `OK${label}, logged in`));
   }
   if (version !== undefined && olderThan(version, CHECKED_CLAUDE_VERSION)) {
-    checks.push(warn("claude", `${version} is older than ${CHECKED_CLAUDE_VERSION}, the version attn was checked against. Run: claude update`));
+    checks.push(warn("claude", `${version} is older than ${CHECKED_CLAUDE_VERSION}, the version sameboard was checked against. Run: claude update`));
   }
   return checks;
 }
@@ -149,7 +149,7 @@ function tryBwrap(bwrap: string): Promise<"ok" | "timeout" | { message: string }
 
 /** A warning when the user level is full permissions; reads a store only when one exists, and opens nothing otherwise. */
 export function checkPermissions(): Check | undefined {
-  if (!existsSync(databasePath(attnHome()))) return undefined;
+  if (!existsSync(databasePath(sameboardHome()))) return undefined;
   try {
     const db = openDatabase();
     try {

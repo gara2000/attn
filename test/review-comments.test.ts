@@ -48,8 +48,8 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-review-comments-")));
-  process.env.ATTN_HOME = home;
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-review-comments-")));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -353,7 +353,7 @@ describe("comments of people who may not write to the repository (task 371)", ()
   });
 });
 
-describe("replies attn posted (slice 3 of main#248)", () => {
+describe("replies sameboard posted (slice 3 of main#248)", () => {
   /** A task whose comment 2 in thread T1 (after comment 1, there before) was sent to its agent. */
   function sent(): { task: number; pr: number } {
     const ids = handedBack();
@@ -384,7 +384,7 @@ describe("replies attn posted (slice 3 of main#248)", () => {
     expect(() => replyTarget(db, other, 2)).toThrow(NotYourCommentError);
   });
 
-  it("records a reply as attn's own: never told, never marked gone, shown as attn's with a reviewer's later comment", () => {
+  it("records a reply as sameboard's own: never told, never marked gone, shown as sameboard's with a reviewer's later comment", () => {
     const { task, pr } = sent();
     recordPostedReply(db, replyTarget(db, task, 2), reply(3));
     expect(rows(pr)).toMatchObject([{ github_id: 1 }, { github_id: 2, told: 1 }, { github_id: 3, thread: "T1", told: 0, not_sent: null, posted: 1 }]);
@@ -396,7 +396,7 @@ describe("replies attn posted (slice 3 of main#248)", () => {
     expect(sendReviewComments(db, pr, 0, answer)).toEqual({ sent: false, reason: "none" });
     recordReviewComments(db, pr, [thread("T1", all.slice(0, 2))]);
     expect(rows(pr)).toMatchObject([{}, {}, { not_sent: null, posted: 1 }]);
-    // A reviewer's follow-up is sent with the thread, the reply among it as attn's.
+    // A reviewer's follow-up is sent with the thread, the reply among it as sameboard's.
     recordReviewComments(db, pr, [thread("T1", [...all, comment(4, "no, do it anyway")])]);
     expect(sendReviewComments(db, pr, 0, answer)).toMatchObject({ sent: true, comments: 1 });
     expect(told.at(-1)![0]!.comments).toEqual([
@@ -407,7 +407,7 @@ describe("replies attn posted (slice 3 of main#248)", () => {
     ]);
   });
 
-  it("marks a reply the check read first as attn's own", () => {
+  it("marks a reply the check read first as sameboard's own", () => {
     const { task, pr } = sent();
     recordReviewComments(db, pr, [thread("T1", [comment(1, "before"), comment(2, "why?"), reply(3)])]);
     expect(rows(pr)).toMatchObject([{}, {}, { github_id: 3, posted: 0, not_sent: null }]);

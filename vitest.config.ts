@@ -7,14 +7,14 @@ import { makeRunDir } from "./test/daemons.js";
 
 // Every test and every CLI process or daemon a test starts lands in this directory: `home` is the data directory
 // unless the test names its own, `tmp` is where tmpdir() puts those. test/global-setup.ts removes it when the run
-// ends. Never the developer's real ~/.attn or ~/.switch.
+// ends. Never the developer's real ~/.sameboard or ~/.attn.
 // The config is evaluated more than once in a run (in the main process and in its children), so the first
 // evaluation names the directory in the environment and the others reuse it.
-const runDir = (process.env.ATTN_RUN_HOME ??= makeRunDir());
-// The old names of the variables (SWITCH_*) are not read, but each one set adds a line to the stderr of every
-// CLI process (`SWITCH_X is ignored`), which tests compare: none from the developer's shell may reach a test.
-for (const name of Object.keys(process.env)) if (name.startsWith("SWITCH_")) delete process.env[name];
-// Nor one that replaces a stored setting (ATTN_MODEL, which an agent's shell has): the daemons tests start would
+const runDir = (process.env.SAMEBOARD_RUN_HOME ??= makeRunDir());
+// The old names of the variables (ATTN_*) are not read, but each one set adds a line to the stderr of every
+// CLI process (`ATTN_X is ignored`), which tests compare: none from the developer's shell may reach a test.
+for (const name of Object.keys(process.env)) if (name.startsWith("ATTN_")) delete process.env[name];
+// Nor one that replaces a stored setting (SAMEBOARD_MODEL, which an agent's shell has): the daemons tests start would
 // use it. A test that wants one sets it itself.
 for (const name of SETTING_VARIABLES) delete process.env[name];
 const home = join(runDir, "home");
@@ -32,17 +32,17 @@ export const nodeTests = {
   // (test/daemons.ts).
   env: {
     // The prerequisite checks of start and daemon run in every test, against the fakes: a logged-in claude and gh.
-    ATTN_CLAUDE_BIN: join(import.meta.dirname, "test", "fixtures", "fake-agent.mjs"),
-    ATTN_GH_BIN: join(import.meta.dirname, "test", "fixtures", "fake-gh.mjs"),
+    SAMEBOARD_CLAUDE_BIN: join(import.meta.dirname, "test", "fixtures", "fake-agent.mjs"),
+    SAMEBOARD_GH_BIN: join(import.meta.dirname, "test", "fixtures", "fake-gh.mjs"),
     // No test reaches the real Telegram: port 0 never accepts a connection. A test of the phone points it at
     // test/fixtures/fake-telegram.mjs.
-    ATTN_TELEGRAM_API: "http://127.0.0.1:0",
-    ATTN_NOTIFY: "off",
-    ATTN_KEEP_AWAKE: "off",
-    ATTN_PORT: "0",
-    ATTN_HOME: home,
-    // Its daemons never enter the developer's list of them (attn status --all).
-    ATTN_DAEMONS_DIR: join(runDir, "entries"),
+    SAMEBOARD_TELEGRAM_API: "http://127.0.0.1:0",
+    SAMEBOARD_NOTIFY: "off",
+    SAMEBOARD_KEEP_AWAKE: "off",
+    SAMEBOARD_PORT: "0",
+    SAMEBOARD_HOME: home,
+    // Its daemons never enter the developer's list of them (sameboard status --all).
+    SAMEBOARD_DAEMONS_DIR: join(runDir, "entries"),
     TMPDIR: tmp,
     // Claude Code's own configuration (its user-scope MCP servers, src/core/claude-servers.ts) is read from here, never the developer's ~/.claude.json.
     // test/setup.ts gives each test file a directory of its own inside it.

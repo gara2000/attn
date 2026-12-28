@@ -20,7 +20,7 @@ import {
 const HOME = "/Users/dev";
 const MISE = `${HOME}/.local/share/mise/installs`;
 
-// This machine as doc 158 found it: mise's installs on PATH, an SSH remote, a signing key, gh; the agents' cache in attn's home.
+// This machine as doc 158 found it: mise's installs on PATH, an SSH remote, a signing key, gh; the agents' cache in sameboard's home.
 const machine = (over: Partial<Machine> = {}): Machine => ({
   home: HOME,
   path: [
@@ -39,25 +39,25 @@ const machine = (over: Partial<Machine> = {}): Machine => ({
   },
   signingKey: `${HOME}/.ssh/id_ed25519.pub`,
   ghConfigDir: `${HOME}/.config/gh`,
-  agentCache: `${HOME}/.attn/agent-cache`,
-  agentHome: `${HOME}/.attn/runs/task-7.home`,
+  agentCache: `${HOME}/.sameboard/agent-cache`,
+  agentHome: `${HOME}/.sameboard/runs/task-7.home`,
   ...over,
 });
 
 describe("the confined settings (doc 158, section 3)", () => {
   // Task 215: the read block hides the home and the common mount points, not a store kept elsewhere.
   it("hide the page's key from commands by name, wherever the store lies, and no listed path opens it again", () => {
-    const key = "/opt/attn/page.key";
-    const m = machine({ agentCache: "/opt/attn/agent-cache", agentHome: "/opt/attn/runs/task-7.home", hidden: [key], resolve: (p) => p.replace(/^\/opt\//, "/private/opt/") });
-    const s = confinedSettings(m, { hosts: [], read: [key, "/opt/attn"], write: ["/private/opt/attn/page.key"] });
-    expect(s.sandbox.filesystem.denyRead).toEqual([key, "/private/opt/attn/page.key"]);
+    const key = "/opt/sameboard/page.key";
+    const m = machine({ agentCache: "/opt/sameboard/agent-cache", agentHome: "/opt/sameboard/runs/task-7.home", hidden: [key], resolve: (p) => p.replace(/^\/opt\//, "/private/opt/") });
+    const s = confinedSettings(m, { hosts: [], read: [key, "/opt/sameboard"], write: ["/private/opt/sameboard/page.key"] });
+    expect(s.sandbox.filesystem.denyRead).toEqual([key, "/private/opt/sameboard/page.key"]);
     for (const list of [s.sandbox.filesystem.allowRead, s.sandbox.filesystem.allowWrite]) {
       expect(list.filter((p) => p.endsWith("page.key"))).toEqual([]);
     }
-    expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn"); // a broader path stays; the exact entry wins inside it
+    expect(s.sandbox.filesystem.allowRead).toContain("/opt/sameboard"); // a broader path stays; the exact entry wins inside it
     expect(JSON.parse(settingsText(s))).toEqual(s);
     // Under the home it is written as the settings write the home's paths.
-    expect(confinedSettings(machine({ hidden: [`${HOME}/.attn/page.key`] })).sandbox.filesystem.denyRead).toEqual(["~/.attn/page.key"]);
+    expect(confinedSettings(machine({ hidden: [`${HOME}/.sameboard/page.key`] })).sandbox.filesystem.denyRead).toEqual(["~/.sameboard/page.key"]);
     expect(confinedSettings(machine()).sandbox.filesystem.denyRead).toEqual([]);
   });
 
@@ -66,27 +66,27 @@ describe("the confined settings (doc 158, section 3)", () => {
     const opt = (p: string) => p.replace(/^\/opt\//, "/private/opt/");
     const outside = (over: Partial<Machine> = {}) =>
       machine({
-        store: "/opt/attn",
-        workingDirectory: "/opt/attn/worktrees/task-7",
-        agentCache: "/opt/attn/agent-cache",
-        agentHome: "/opt/attn/runs/task-7.home",
-        hidden: ["/opt/attn/page.key"],
+        store: "/opt/sameboard",
+        workingDirectory: "/opt/sameboard/worktrees/task-7",
+        agentCache: "/opt/sameboard/agent-cache",
+        agentHome: "/opt/sameboard/runs/task-7.home",
+        hidden: ["/opt/sameboard/page.key"],
         resolve: opt,
         ...over,
       });
-    const inStore = (p: string) => /^(\/private)?\/opt\/attn(\/|$)/.test(p);
+    const inStore = (p: string) => /^(\/private)?\/opt\/sameboard(\/|$)/.test(p);
 
     it("outside the home: the store and the key denied, as written and as resolved", () => {
       const s = confinedSettings(outside());
-      expect(s.sandbox.filesystem.denyRead).toEqual(["/opt/attn", "/private/opt/attn", "/opt/attn/page.key", "/private/opt/attn/page.key"]);
+      expect(s.sandbox.filesystem.denyRead).toEqual(["/opt/sameboard", "/private/opt/sameboard", "/opt/sameboard/page.key", "/private/opt/sameboard/page.key"]);
       expect(s.sandbox.filesystem.allowRead.filter(inStore).sort()).toEqual(
         [
-          "/opt/attn/worktrees/task-7",
-          "/private/opt/attn/worktrees/task-7",
-          "/opt/attn/agent-cache",
-          "/private/opt/attn/agent-cache",
-          "/opt/attn/runs/task-7.home",
-          "/private/opt/attn/runs/task-7.home",
+          "/opt/sameboard/worktrees/task-7",
+          "/private/opt/sameboard/worktrees/task-7",
+          "/opt/sameboard/agent-cache",
+          "/private/opt/sameboard/agent-cache",
+          "/opt/sameboard/runs/task-7.home",
+          "/private/opt/sameboard/runs/task-7.home",
         ].sort(),
       );
       expect(JSON.parse(settingsText(s))).toEqual(s);
@@ -94,34 +94,34 @@ describe("the confined settings (doc 158, section 3)", () => {
 
     it("gives a path in the store in both forms even when it is not there yet to be resolved", () => {
       // The resolver knows only the store (the agent's home is made after the settings are read).
-      const s = confinedSettings(outside({ resolve: (p) => (p === "/opt/attn" ? "/private/opt/attn" : p) }));
-      expect(s.sandbox.filesystem.allowRead).toContain("/private/opt/attn/runs/task-7.home");
-      expect(s.sandbox.filesystem.allowRead).toContain("/private/opt/attn/worktrees/task-7");
-      expect(s.sandbox.filesystem.denyRead).toContain("/private/opt/attn/page.key");
+      const s = confinedSettings(outside({ resolve: (p) => (p === "/opt/sameboard" ? "/private/opt/sameboard" : p) }));
+      expect(s.sandbox.filesystem.allowRead).toContain("/private/opt/sameboard/runs/task-7.home");
+      expect(s.sandbox.filesystem.allowRead).toContain("/private/opt/sameboard/worktrees/task-7");
+      expect(s.sandbox.filesystem.denyRead).toContain("/private/opt/sameboard/page.key");
     });
 
     it("under the home: the store denied as the settings write the home's paths, its three paths opened", () => {
       const s = confinedSettings(
-        machine({ store: `${HOME}/.attn`, workingDirectory: `${HOME}/.attn/worktrees/task-7`, hidden: [`${HOME}/.attn/page.key`] }),
+        machine({ store: `${HOME}/.sameboard`, workingDirectory: `${HOME}/.sameboard/worktrees/task-7`, hidden: [`${HOME}/.sameboard/page.key`] }),
       );
-      expect(s.sandbox.filesystem.denyRead).toEqual(["~/.attn", "~/.attn/page.key"]);
-      expect(s.sandbox.filesystem.allowRead.filter((p) => p.startsWith("~/.attn"))).toEqual([
-        "~/.attn/agent-cache",
-        "~/.attn/runs/task-7.home",
-        "~/.attn/worktrees/task-7",
+      expect(s.sandbox.filesystem.denyRead).toEqual(["~/.sameboard", "~/.sameboard/page.key"]);
+      expect(s.sandbox.filesystem.allowRead.filter((p) => p.startsWith("~/.sameboard"))).toEqual([
+        "~/.sameboard/agent-cache",
+        "~/.sameboard/runs/task-7.home",
+        "~/.sameboard/worktrees/task-7",
       ]);
-      expect(s.sandbox.filesystem.allowWrite).toEqual(["~/.attn/agent-cache", "~/.attn/runs/task-7.home"]);
+      expect(s.sandbox.filesystem.allowWrite).toEqual(["~/.sameboard/agent-cache", "~/.sameboard/runs/task-7.home"]);
     });
 
     it("does not open a working directory that lies outside the store", () => {
       const s = confinedSettings(outside({ workingDirectory: "/opt/code/repo" }));
       expect(s.sandbox.filesystem.allowRead.some((p) => p.includes("/opt/code"))).toBe(false);
-      expect(s.sandbox.filesystem.denyRead).toContain("/opt/attn");
+      expect(s.sandbox.filesystem.denyRead).toContain("/opt/sameboard");
     });
 
     it("opens nothing else of the store from the rules, a gh directory or PATH's directories kept there", () => {
       const s = confinedSettings(
-        outside({ ghConfigDir: "/opt/attn/gh", path: [{ written: "/opt/attn/tools/node/bin", resolved: "/opt/attn/tools/node/bin" }] }),
+        outside({ ghConfigDir: "/opt/sameboard/gh", path: [{ written: "/opt/sameboard/tools/node/bin", resolved: "/opt/sameboard/tools/node/bin" }] }),
       );
       expect(s.sandbox.filesystem.allowRead.filter(inStore)).toHaveLength(6);
     });
@@ -129,17 +129,17 @@ describe("the confined settings (doc 158, section 3)", () => {
     it("lets no listed path open the store itself or the key; a path inside it listed is opened as today", () => {
       const s = confinedSettings(outside(), {
         hosts: [],
-        read: ["/opt/attn", "/private/opt/attn", "/opt/attn/page.key", "/opt/attn/logs"],
-        write: ["/opt/attn", "/private/opt/attn/page.key", "/opt/attn/backups"],
+        read: ["/opt/sameboard", "/private/opt/sameboard", "/opt/sameboard/page.key", "/opt/sameboard/logs"],
+        write: ["/opt/sameboard", "/private/opt/sameboard/page.key", "/opt/sameboard/backups"],
       });
       for (const list of [s.sandbox.filesystem.allowRead, s.sandbox.filesystem.allowWrite]) {
-        expect(list).not.toContain("/opt/attn");
-        expect(list).not.toContain("/private/opt/attn");
+        expect(list).not.toContain("/opt/sameboard");
+        expect(list).not.toContain("/private/opt/sameboard");
         expect(list.filter((p) => p.endsWith("page.key"))).toEqual([]);
       }
-      expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn/logs");
-      expect(s.sandbox.filesystem.allowRead).toContain("/opt/attn/backups");
-      expect(s.sandbox.filesystem.allowWrite).toContain("/opt/attn/backups");
+      expect(s.sandbox.filesystem.allowRead).toContain("/opt/sameboard/logs");
+      expect(s.sandbox.filesystem.allowRead).toContain("/opt/sameboard/backups");
+      expect(s.sandbox.filesystem.allowWrite).toContain("/opt/sameboard/backups");
     });
   });
 
@@ -159,7 +159,7 @@ describe("the confined settings (doc 158, section 3)", () => {
           allowMachLookup: ["com.apple.TrustEvaluationAgent"],
         },
         filesystem: {
-          allowWrite: ["~/.attn/agent-cache", "~/.attn/runs/task-7.home"],
+          allowWrite: ["~/.sameboard/agent-cache", "~/.sameboard/runs/task-7.home"],
           allowRead: [
             "~/.local/share/mise/installs/node/lts/bin",
             "~/.local/share/mise/installs/node/26.13.1/bin",
@@ -174,8 +174,8 @@ describe("the confined settings (doc 158, section 3)", () => {
             "~/.ssh/id_ed25519.pub",
             "~/.ssh/config",
             "~/.config/gh",
-            "~/.attn/agent-cache",
-            "~/.attn/runs/task-7.home",
+            "~/.sameboard/agent-cache",
+            "~/.sameboard/runs/task-7.home",
           ],
           denyRead: [],
         },
@@ -258,11 +258,11 @@ describe("what stays readable (doc 158, section 4)", () => {
         expect(list).not.toContain(cache);
       }
     }
-    expect(s.sandbox.filesystem.allowWrite).toContain("~/.attn/agent-cache");
+    expect(s.sandbox.filesystem.allowWrite).toContain("~/.sameboard/agent-cache");
   });
 
   it("points npm, uv, pip, Go and gem at the agents' cache, and nothing at gh's (XDG_CACHE_HOME)", () => {
-    const dir = "/Users/dev/.attn/agent-cache";
+    const dir = "/Users/dev/.sameboard/agent-cache";
     expect(cacheVariables(dir)).toEqual({
       npm_config_cache: `${dir}/npm`,
       UV_CACHE_DIR: `${dir}/uv`,
@@ -308,7 +308,7 @@ describe("what the person adds (permissions.hosts, .read, .write)", () => {
     const s = confinedSettings(machine(), {
       hosts: ["github.com"],
       read: ["~/Library/Keychains", `${HOME}/Library/Keychains/login.keychain-db`, "relative/path"],
-      write: ["~/Library/Keychains/x", "~/.attn/agent-cache"],
+      write: ["~/Library/Keychains/x", "~/.sameboard/agent-cache"],
     });
     expect(s.sandbox.network.allowedDomains).toEqual([...BUILT_IN_HOSTS]);
     expect(s.sandbox.filesystem).toEqual(confinedSettings(machine()).sandbox.filesystem);
@@ -377,7 +377,7 @@ describe("reading the machine at launch", () => {
     chmodSync(join(bin, name), 0o755);
   };
   beforeEach(() => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-confinement-")));
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-confinement-")));
     bin = join(dir, "home", "tools", "bin");
     mkdirSync(bin, { recursive: true });
     saved.GIT_CONFIG_GLOBAL = process.env.GIT_CONFIG_GLOBAL;

@@ -2,11 +2,11 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
-let daemon: Attn;
+let daemon: Sameboard;
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
 });
 test.afterAll(() => daemon.stop());
 
@@ -40,7 +40,7 @@ test("a doc written in the page is a doc for the CLI, and the page follows a doc
   // A doc written from the CLI appears in the list by itself.
   await page.getByRole("link", { name: "Docs of demo" }).click();
   await expect(page.locator("[data-doc]")).toHaveCount(1);
-  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-doc-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-e2e-doc-"));
   try {
     writeFileSync(join(dir, "roadmap.md"), "# Roadmap\n\nFirst A, then B.");
     sw("doc", "add", "--project", "demo", "--title", "Roadmap", "--file", join(dir, "roadmap.md"));
@@ -54,7 +54,7 @@ test("a doc written in the page is a doc for the CLI, and the page follows a doc
 test("a doc picked in the tree opens at its top, the tree staying where it was", async ({ page }) => {
   const { url, sw } = daemon;
   sw("project", "add", "reading");
-  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-doc-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-e2e-doc-"));
   try {
     writeFileSync(join(dir, "long.md"), Array.from({ length: 120 }, (_, i) => `Paragraph ${i + 1}.`).join("\n\n"));
     // Enough docs that the tree scrolls in its own box at this height.
@@ -105,7 +105,7 @@ test("a doc picked in the tree opens at its top, the tree staying where it was",
 test("each row the keyboard reaches in the tree shows its whole ring, the tree scrolling by itself", async ({ page }) => {
   const { url, sw } = daemon;
   sw("project", "add", "keys");
-  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-doc-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-e2e-doc-"));
   try {
     writeFileSync(join(dir, "d.md"), "Text.");
     for (let i = 1; i <= 40; i++) sw("doc", "add", "--project", "keys", "--title", `Key ${String(i).padStart(2, "0")}`, ...(i % 4 === 0 ? ["--folder", "f"] : []), "--file", join(dir, "d.md"));
@@ -159,7 +159,7 @@ test("a doc opened by its address while another project's tree shows names no ot
   const { url, sw } = daemon;
   sw("project", "add", "first");
   sw("project", "add", "second");
-  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-doc-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-e2e-doc-"));
   let other = 0;
   try {
     writeFileSync(join(dir, "d.md"), "Text.");

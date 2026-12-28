@@ -1,7 +1,7 @@
 // Settings (the Decision of task system-config#109, ADR to come): values the developer
 // sets for themselves (the user level), for a repository or for a project, read
 // whenever they are used, so a change acts with no restart. The options are built into
-// attn, one entry each, as the task types are: the store records only the values
+// sameboard, one entry each, as the task types are: the store records only the values
 // set, a row each.
 //
 // A repository is its GitHub name, `owner/repo`, in lower case (decision 6). A task's
@@ -38,7 +38,7 @@ export type SettingKind = "text" | "number" | "onoff" | "choice" | "list" | "mul
 export type SettingStored = string | number | boolean | string[] | number[];
 
 export interface SettingOption {
-  /** The key typed in `attn config`, e.g. `model` or `model.builder`. */
+  /** The key typed in `sameboard config`, e.g. `model` or `model.builder`. */
   key: string;
   kind: SettingKind;
   /** For a `number`, and each number of a `levels`: its lowest and highest value. */
@@ -57,7 +57,7 @@ export interface SettingOption {
   directory?: true;
   /** A value that is set only once its warning has been confirmed (`setSetting`'s `confirmed`). */
   confirm?: { value: SettingStored; warning: string };
-  /** What acts when the value is set nowhere; null: nothing attn chooses (`defaultText` says what then). */
+  /** What acts when the value is set nowhere; null: nothing sameboard chooses (`defaultText` says what then). */
   default: SettingStored | null;
   /** How the default is shown when it is null. */
   defaultText: string;
@@ -95,7 +95,7 @@ export const MCP_SERVER_NOTICE =
 export const WORKTREE_SETUP_NOTICE =
   "The command runs in each new worktree of the repository, unconfined, with your own permissions.";
 
-/** The name of attn's own server in an agent's MCP configuration, which no entry may take. */
+/** The name of sameboard's own server in an agent's MCP configuration, which no entry may take. */
 export const ATTN_SERVER = "attn";
 
 /** The permission levels an agent runs at (ADR 0013, decision 10). */
@@ -116,7 +116,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: null,
     defaultText: MODEL_DEFAULT,
     levels: ["user", "repository", "project"],
-    variable: "ATTN_MODEL",
+    variable: "SAMEBOARD_MODEL",
     about: "The model of a task created without one",
     group: "Agents",
   },
@@ -170,7 +170,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: 10,
     defaultText: "10",
     levels: ["user"],
-    variable: "ATTN_MAX_AGENTS",
+    variable: "SAMEBOARD_MAX_AGENTS",
     flag: "--max-agents",
     about: "How many agents run at the same time",
     group: "Machine",
@@ -184,7 +184,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: "agents",
     defaultText: "agents",
     levels: ["user"],
-    variable: "ATTN_KEEP_AWAKE",
+    variable: "SAMEBOARD_KEEP_AWAKE",
     about: "When the Mac is kept awake: while agents work, always on the power adapter, always, or never (off)",
     group: "Machine",
   },
@@ -218,7 +218,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: true,
     defaultText: "on",
     levels: ["user"],
-    variable: "ATTN_NOTIFY",
+    variable: "SAMEBOARD_NOTIFY",
     about: "Send notifications",
   },
   {
@@ -238,7 +238,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: true,
     defaultText: "on",
     levels: ["user", "project"],
-    about: "Send the asks that wait for you to the paired phone (no effect until a phone is paired with attn phone pair); notify.enabled and notify.events do not govern it",
+    about: "Send the asks that wait for you to the paired phone (no effect until a phone is paired with sameboard phone pair); notify.enabled and notify.events do not govern it",
   },
   {
     key: "notify.command",
@@ -247,7 +247,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     default: null,
     defaultText: "the system's notifier",
     levels: ["user"],
-    variable: "ATTN_NOTIFY_CMD",
+    variable: "SAMEBOARD_NOTIFY_CMD",
     about: "A program run with the title and the message instead of the system's notifier",
   },
   {
@@ -376,7 +376,7 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "none",
     levels: ["user", "repository", "project"],
     notice: MCP_SERVER_NOTICE,
-    about: "Your own MCP servers (user scope of ~/.claude.json, by name) a confined agent gets beside attn's; config set adds one",
+    about: "Your own MCP servers (user scope of ~/.claude.json, by name) a confined agent gets beside sameboard's; config set adds one",
     group: "Permissions",
   },
   {
@@ -411,7 +411,7 @@ export const SETTING_VARIABLES: readonly string[] = SETTING_OPTIONS.flatMap((o) 
 export function settingVariables(vars: NodeJS.ProcessEnv): Record<string, string> {
   const found: Record<string, string> = {};
   for (const name of SETTING_VARIABLES) {
-    const value = env(name.replace(/^ATTN_/, ""), vars);
+    const value = env(name.replace(/^SAMEBOARD_/, ""), vars);
     if (value !== undefined && value.trim() !== "") found[name] = value.trim();
   }
   return found;
@@ -683,12 +683,12 @@ export type SettingOrigin =
   | { kind: "default" };
 
 export interface SettingValue {
-  /** The value that acts; null: the option's default is nothing attn chooses. */
+  /** The value that acts; null: the option's default is nothing sameboard chooses. */
   value: SettingStored | null;
   origin: SettingOrigin;
 }
 
-/** How an origin is shown: `repository acme/demo`, `project demo`, `user`, `user's model.designer`, `set by ATTN_MODEL for this daemon`. */
+/** How an origin is shown: `repository acme/demo`, `project demo`, `user`, `user's model.designer`, `set by SAMEBOARD_MODEL for this daemon`. */
 export function originText(origin: SettingOrigin, key?: string): string {
   switch (origin.kind) {
     case "task":
@@ -1040,7 +1040,7 @@ export function addedPermissions(db: DatabaseSync, task: SettingTask): AddedPerm
   };
 }
 
-/** The MCP servers a task's confined run gets besides attn's, read at each run (ADR 0013, m4). */
+/** The MCP servers a task's confined run gets besides sameboard's, read at each run (ADR 0013, m4). */
 export function taskMcpServers(db: DatabaseSync, task: SettingTask): ListEntry[] {
   return listEntries(db, "permissions.mcp-servers", { task });
 }
@@ -1064,7 +1064,7 @@ export function listSettings(
 }
 
 /**
- * The repositories attn has seen, sorted by name: recorded on a task, in a GitHub pull
+ * The repositories sameboard has seen, sorted by name: recorded on a task, in a GitHub pull
  * request's link, or with a setting. For the Settings screen's level picker.
  */
 export function listRepositories(db: DatabaseSync): string[] {

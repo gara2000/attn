@@ -21,43 +21,43 @@ vi.mock("../src/core/processes.js", async (original) => {
   };
 });
 
-const RUN_DIR = process.env.ATTN_DAEMONS_DIR!;
+const RUN_DIR = process.env.SAMEBOARD_DAEMONS_DIR!;
 const GONE = 2147483646;
 let dir: string;
 let children: ChildProcess[];
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "attn-registry-"));
-  process.env.ATTN_DAEMONS_DIR = join(dir, "list");
+  dir = mkdtempSync(join(tmpdir(), "sameboard-registry-"));
+  process.env.SAMEBOARD_DAEMONS_DIR = join(dir, "list");
   children = [];
 });
 afterEach(() => {
   for (const c of children) c.kill("SIGKILL");
-  process.env.ATTN_DAEMONS_DIR = RUN_DIR;
+  process.env.SAMEBOARD_DAEMONS_DIR = RUN_DIR;
   rmSync(dir, { recursive: true, force: true });
 });
 
 function entry(pid = process.pid, over: Partial<DaemonEntry> = {}): DaemonEntry {
   const processStartedAt = processInfo(pid)?.startedAt ?? "2026-01-01T00:00:00.000Z";
-  return { pid, processStartedAt, store: "/s", version: "attn 0.0.0 (x)", startedAt: "2026-12-01T10:00:00.000Z", agents: 0, ...over };
+  return { pid, processStartedAt, store: "/s", version: "sameboard 0.0.0 (x)", startedAt: "2026-12-01T10:00:00.000Z", agents: 0, ...over };
 }
 const file = (pid: number) => join(daemonsDir(), `${pid}.json`);
 
 describe("the list of running daemons", () => {
-  it("is in the user's own state directory unless ATTN_DAEMONS_DIR says otherwise", () => {
+  it("is in the user's own state directory unless SAMEBOARD_DAEMONS_DIR says otherwise", () => {
     expect(daemonsDir("/x")).toBe("/x");
-    const user = mkdtempSync(join(tmpdir(), "attn-user-"));
+    const user = mkdtempSync(join(tmpdir(), "sameboard-user-"));
+    expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "sameboard", "daemons"));
+    // The list of a build from before the rename is used in place, until there is a sameboard one.
+    mkdirSync(join(user, ".local", "state", "attn", "daemons"), { recursive: true });
     expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "attn", "daemons"));
-    // The list of a build from before the rename is used in place, until there is an attn one.
-    mkdirSync(join(user, ".local", "state", "switch", "daemons"), { recursive: true });
-    expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "switch", "daemons"));
-    mkdirSync(join(user, ".local", "state", "attn"));
-    expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "attn", "daemons"));
+    mkdirSync(join(user, ".local", "state", "sameboard"));
+    expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "sameboard", "daemons"));
     rmSync(user, { recursive: true, force: true });
   });
 
-  it("is never in SWITCH_DAEMONS_DIR, the old name", () => {
-    expect(env("DAEMONS_DIR", { SWITCH_DAEMONS_DIR: "/old" })).toBeUndefined();
-    expect(env("DAEMONS_DIR", { ATTN_DAEMONS_DIR: "/new", SWITCH_DAEMONS_DIR: "/old" })).toBe("/new");
+  it("is never in ATTN_DAEMONS_DIR, the old name", () => {
+    expect(env("DAEMONS_DIR", { ATTN_DAEMONS_DIR: "/old" })).toBeUndefined();
+    expect(env("DAEMONS_DIR", { SAMEBOARD_DAEMONS_DIR: "/new", ATTN_DAEMONS_DIR: "/old" })).toBe("/new");
   });
 
   it("holds what is written, readable by the user alone, until removed", () => {

@@ -45,7 +45,7 @@ import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-cli-"))); // macOS: tmpdir is behind a symlink
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-cli-"))); // macOS: tmpdir is behind a symlink
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -65,7 +65,7 @@ function runWithEnv(cwd: string, input: string | undefined, env: Record<string, 
   const r = spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     input,
-    env: { ...process.env, ATTN_HOME: home, ...env },
+    env: { ...process.env, SAMEBOARD_HOME: home, ...env },
     encoding: "utf8",
   });
   return { out: r.stdout, err: r.stderr, code: r.status };
@@ -73,11 +73,11 @@ function runWithEnv(cwd: string, input: string | undefined, env: Record<string, 
 
 describe("an agent's home", () => {
   it("refuses every command, saying to use the MCP tools, and opens no store", () => {
-    writeFileSync(join(home, ".attn-agent-home"), "");
+    writeFileSync(join(home, ".sameboard-agent-home"), "");
     const r = run("task", "list");
     expect(r.code).toBe(1);
     expect(r.err).toContain("MCP tools");
-    expect(existsSync(join(home, "attn.db"))).toBe(false);
+    expect(existsSync(join(home, "sameboard.db"))).toBe(false);
   });
 });
 
@@ -86,37 +86,37 @@ function escapeRegExp(text: string): string {
 }
 
 function storedDirs(): (string | null)[] {
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   const db = openDatabase();
   const dirs = listTasks(db, { all: true }).map((t) => t.dir);
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   return dirs;
 }
 
 // Run SQL against the test database, e.g. to pin a timestamp or a state.
 function sql(statement: string): void {
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   const db = openDatabase();
   db.exec(statement);
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
 }
 
 function ask(question: string, kind?: AskKind, decisions?: Decision[]): void {
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   const db = openDatabase();
   const task = claimNextReadyTask(db)!;
   // The tasks here are investigations: a hand-back needs their findings.
   if (kind === "handback") writeAgentDoc(db, task.id, "task", "Findings", "What was found.");
   askDeveloper(db, task.id, question, kind, decisions);
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
 }
 
 describe("cli", () => {
   it("reports an upgrade and its backup once, on stderr", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -129,14 +129,14 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 56; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 56; backup: ${join(home, "backups")}/sameboard-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
   });
 
   it("refuses to upgrade when the backup cannot be written", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec("CREATE TABLE tasks (id INTEGER PRIMARY KEY); PRAGMA user_version = 1");
     old.close();
     mkdirSync(join(home, "backups"));
@@ -151,21 +151,21 @@ describe("cli", () => {
   });
 
   it("reports a corrupt database in one line, without a stack trace", () => {
-    writeFileSync(join(home, "attn.db"), "this is not a database, just text padding it out\n".repeat(20));
+    writeFileSync(join(home, "sameboard.db"), "this is not a database, just text padding it out\n".repeat(20));
     const r = run("task", "list");
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/^attn: .+\n$/);
+    expect(r.err).toMatch(/^sameboard: .+\n$/);
   });
 
   it("reports an unusable data directory in one line, without a stack trace", () => {
     const file = join(home, "not-a-dir");
     writeFileSync(file, "");
     const r = spawnSync(process.execPath, [CLI, "task", "list"], {
-      env: { ...process.env, ATTN_HOME: file },
+      env: { ...process.env, SAMEBOARD_HOME: file },
       encoding: "utf8",
     });
     expect(r.status).toBe(1);
-    expect(r.stderr).toMatch(/^attn: .+\n$/);
+    expect(r.stderr).toMatch(/^sameboard: .+\n$/);
   });
 
   it("creates a task in the directory it is run from", () => {
@@ -181,11 +181,11 @@ describe("cli", () => {
   describe("create --file", () => {
     const page = "\n# Fix the login bug\n\nSteps:\n1. open the page\n2. click login\n\nExpected: it works.\n";
     const stored = () => {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       const all = listTasks(db, { all: true }).map((t) => t.description);
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       return all;
     };
 
@@ -231,11 +231,11 @@ describe("cli", () => {
   it("records the model given with --model, as written", () => {
     expect(runIn(home, "task", "create", "--type", "investigator", "--model", "sonnet", "x")).toMatchObject({ code: 0 });
     expect(runIn(home, "task", "create", "--type", "investigator", "y")).toMatchObject({ code: 0 });
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = openDatabase();
     const models = listTasks(db, { all: true }).map((t) => t.model);
     db.close();
-    process.env.ATTN_HOME = RUN_HOME;
+    process.env.SAMEBOARD_HOME = RUN_HOME;
     expect(models).toEqual(["sonnet", null]);
   });
 
@@ -303,11 +303,11 @@ describe("cli", () => {
 
   it("shows the reason after the description of a failed task", () => {
     run("task", "create", "--type", "investigator", "fix the login bug");
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = openDatabase();
     db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'exit code 1'");
     db.close();
-    process.env.ATTN_HOME = RUN_HOME;
+    process.env.SAMEBOARD_HOME = RUN_HOME;
     expect(run("task", "list").out).toBe("default#1  failed  [🕵️ investigator] fix the login bug  (exit code 1)\n");
   });
 
@@ -320,7 +320,7 @@ describe("cli", () => {
 
   it("stops the daemon on SIGINT: exit 0, pid file removed", async () => {
     const child = spawn(process.execPath, [CLI, "daemon"], {
-      env: { ...process.env, ATTN_HOME: home },
+      env: { ...process.env, SAMEBOARD_HOME: home },
       stdio: ["ignore", "pipe", "inherit"],
     });
     let out = "";
@@ -333,35 +333,35 @@ describe("cli", () => {
     child.kill("SIGINT");
     expect(await exited).toBe(0);
     expect(existsSync(pidFile)).toBe(false);
-    expect(out).toMatch(/attn \d+\.\d+\.\d+ \(\S+\) started/);
+    expect(out).toMatch(/sameboard \d+\.\d+\.\d+ \(\S+\) started/);
     expect(out).toMatch(/Stopped/);
   });
 
   it.each([["--version"], ["-v"]])("prints the version and build commit for %s", (flag) => {
     const r = run(flag);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/^attn \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
+    expect(r.out).toMatch(/^sameboard \d+\.\d+\.\d+ \(([0-9a-f]{7,}(\+dirty)?|unknown)\)\n$/);
   });
 
   it.each([[["--help"]]])("prints usage for %j", (args) => {
     const r = run(...args);
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/attn task create/);
-    expect(r.out).toMatch(/attn task list/);
-    expect(r.out).toMatch(/attn daemon/);
-    expect(r.out).toMatch(/attn ask list/);
-    expect(r.out).toMatch(/attn ask show <ask>/);
+    expect(r.out).toMatch(/sameboard task create/);
+    expect(r.out).toMatch(/sameboard task list/);
+    expect(r.out).toMatch(/sameboard daemon/);
+    expect(r.out).toMatch(/sameboard ask list/);
+    expect(r.out).toMatch(/sameboard ask show <ask>/);
     expect(r.out).not.toMatch(/ask answer/);
-    expect(r.out).toMatch(/attn task tell <task-id> "<text>"/);
-    expect(r.out).toMatch(/attn task tell <task-id> --file <path>/);
-    expect(r.out).toMatch(/attn task show <task-id>/);
-    expect(r.out).toMatch(/attn task close <task-id> \[--drop\]/);
-    expect(r.out).toMatch(/attn task retry <task-id> \[--fresh\]/);
-    expect(r.out).toMatch(/attn task reopen <task-id>/);
-    expect(r.out).toMatch(/attn task ready <task-id>/);
-    expect(r.out).toMatch(/attn task create \[--backlog \| --ready\]/);
-    expect(r.out).toMatch(/attn task list \[--all\]/);
-    expect(r.out).toMatch(/attn --version/);
+    expect(r.out).toMatch(/sameboard task tell <task-id> "<text>"/);
+    expect(r.out).toMatch(/sameboard task tell <task-id> --file <path>/);
+    expect(r.out).toMatch(/sameboard task show <task-id>/);
+    expect(r.out).toMatch(/sameboard task close <task-id> \[--drop\]/);
+    expect(r.out).toMatch(/sameboard task retry <task-id> \[--fresh\]/);
+    expect(r.out).toMatch(/sameboard task reopen <task-id>/);
+    expect(r.out).toMatch(/sameboard task ready <task-id>/);
+    expect(r.out).toMatch(/sameboard task create \[--backlog \| --ready\]/);
+    expect(r.out).toMatch(/sameboard task list \[--all\]/);
+    expect(r.out).toMatch(/sameboard --version/);
   });
 
   it("rejects unknown commands", () => {
@@ -384,7 +384,7 @@ describe("cli", () => {
   ])("refuses the old command %s and names %s", (old, replacement) => {
     expect(run(old, "1")).toMatchObject({
       out: "",
-      err: `Unknown command: ${old}. Use "attn ${replacement}".\n`,
+      err: `Unknown command: ${old}. Use "sameboard ${replacement}".\n`,
       code: 1,
     });
   });
@@ -394,17 +394,17 @@ describe("cli", () => {
     ask("q");
     expect(run("ask", "answer", "1-1", "x")).toMatchObject({
       out: "",
-      err: 'attn ask answer was removed: use attn task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n',
+      err: 'sameboard ask answer was removed: use sameboard task tell <task-id> "<text>". A message to a task waiting on a question is its answer.\n',
       code: 1,
     });
     expect(run("ask", "list").out).toMatch(/^Ask 1-1/);
   });
 
   it.each([
-    [["task"], /^Usage:\n  attn task create/],
-    [["task", "nonsense"], /^Usage:\n  attn task create/],
-    [["ask"], /^Usage:\n  attn ask list/],
-    [["ask", "nonsense"], /^Usage:\n  attn ask list/],
+    [["task"], /^Usage:\n  sameboard task create/],
+    [["task", "nonsense"], /^Usage:\n  sameboard task create/],
+    [["ask"], /^Usage:\n  sameboard ask list/],
+    [["ask", "nonsense"], /^Usage:\n  sameboard ask list/],
   ])("prints the group's usage for %j", (args, usage) => {
     const r = run(...args);
     expect(r).toMatchObject({ out: "", code: 1 });
@@ -443,7 +443,7 @@ describe("cli", () => {
     });
 
     it.each([[[]], [["1"]], [["abc"]], [["1-1", "2-1"]]])("prints the command's usage for %j", (args) => {
-      expect(run("ask", "show", ...args)).toMatchObject({ out: "", err: "Usage: attn ask show <ask>\n", code: 1 });
+      expect(run("ask", "show", ...args)).toMatchObject({ out: "", err: "Usage: sameboard ask show <ask>\n", code: 1 });
     });
   });
 
@@ -527,30 +527,30 @@ describe("cli", () => {
       code: 1,
     });
     expect(run("ask", "list").out.split("\n").filter((l) => l.startsWith("Ask"))).toHaveLength(3);
-    expect(run("--help").out).toMatch(/attn ask list \[--kind <kind>\]/);
-    expect(run("ask").err).toMatch(/attn ask list \[--kind <kind>\]/);
+    expect(run("--help").out).toMatch(/sameboard ask list \[--kind <kind>\]/);
+    expect(run("ask").err).toMatch(/sameboard ask list \[--kind <kind>\]/);
   });
 
   it("counts an ask recorded before kinds existed as a question in ask list --kind", () => {
     run("task", "create", "--type", "investigator", "old");
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = openDatabase();
     const task = claimNextReadyTask(db)!;
     db.exec(`INSERT INTO messages (task_id, kind, body) VALUES (${task.id}, 'question', 'old one')`);
     db.exec(`UPDATE tasks SET state = 'attention' WHERE id = ${task.id}`);
     db.close();
-    process.env.ATTN_HOME = RUN_HOME;
+    process.env.SAMEBOARD_HOME = RUN_HOME;
     expect(run("ask", "list", "--kind", "question").out).toBe("Ask 1-1 · question · task default#1 · old\n    old one\n");
     expect(run("ask", "list", "--kind", "plan").out).toBe("No open plan asks.\n");
   });
 
   describe("task tell", () => {
     const conversation = () => {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       const rows = listConversation(db, 1).map((m) => ({ kind: m.kind, body: m.body, answers: m.answers }));
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       return rows;
     };
 
@@ -570,12 +570,12 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "pick a fruit");
       ask("first?");
       run("task", "tell", "1", "pears");
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       askDeveloper(db, 1, "second?");
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       expect(run("ask", "list").out).toMatch(/^Ask 1-2 · question · task default#1/);
       expect(run("task", "tell", "1", "apples")).toMatchObject({
         out: "Answered default#1 (question 1-2). Its agent resumes.\n",
@@ -594,11 +594,11 @@ describe("cli", () => {
 
     it("records a message for a working task, which its agent gets when its current action ends", () => {
       run("task", "create", "--type", "investigator", "x");
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       expect(run("task", "tell", "1", "also this")).toMatchObject({
         out: "Sent to default#1. Its agent gets it when its current action ends.\n",
         code: 0,
@@ -608,11 +608,11 @@ describe("cli", () => {
 
     describe("task pause", () => {
       const inDb = (use: (db: ReturnType<typeof openDatabase>) => void) => {
-        process.env.ATTN_HOME = home;
+        process.env.SAMEBOARD_HOME = home;
         const db = openDatabase();
         use(db);
         db.close();
-        process.env.ATTN_HOME = RUN_HOME;
+        process.env.SAMEBOARD_HOME = RUN_HOME;
       };
       const paused = () => {
         run("task", "create", "--type", "investigator", "x");
@@ -626,7 +626,7 @@ describe("cli", () => {
         expect(run("task", "list").out).toMatch(/^default#1  attention/);
         expect(run("ask", "list").out).toBe("default#1: Paused by you · x\n");
         expect(run("ask", "list", "--kind", "question").out).toBe("No open question asks.\n");
-        expect(run("task", "show", "1").out).toMatch(/── Attn ─+\nPaused by you\n$/);
+        expect(run("task", "show", "1").out).toMatch(/── Sameboard ─+\nPaused by you\n$/);
         expect(run("task", "tell", "1", "--pick", "1")).toMatchObject({ err: "default#1 is not waiting on a question, so there is nothing to pick.\n", code: 1 });
         expect(run("task", "tell", "1", "go on")).toEqual({ out: "Sent to default#1. Its agent resumes.\n", err: "", code: 0 });
         expect(run("task", "list").out).toMatch(/^default#1  ready/);
@@ -652,7 +652,7 @@ describe("cli", () => {
       });
 
       it.each([[[]], [["x"]], [["1", "2"]]])("needs one task number: %j", (args) => {
-        expect(run("task", "pause", ...args)).toEqual({ out: "", err: "Usage: attn task pause <task-id>\n", code: 1 });
+        expect(run("task", "pause", ...args)).toEqual({ out: "", err: "Usage: sameboard task pause <task-id>\n", code: 1 });
       });
 
       it("refuses a task that does not exist", () => {
@@ -663,11 +663,11 @@ describe("cli", () => {
     describe("--now", () => {
       const doing = () => {
         run("task", "create", "--type", "investigator", "x");
-        process.env.ATTN_HOME = home;
+        process.env.SAMEBOARD_HOME = home;
         const db = openDatabase();
         claimNextReadyTask(db);
         db.close();
-        process.env.ATTN_HOME = RUN_HOME;
+        process.env.SAMEBOARD_HOME = RUN_HOME;
       };
       const SENT = "Sent now to default#1. Its current action is being stopped.\n";
       const NOTHING = "No agent is working on default#1, so --now changed nothing.\n";
@@ -759,7 +759,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "tell", ...args)).toMatchObject({
           out: "",
-          err: 'Usage: attn task tell <task-id> "<text>"\n       attn task tell <task-id> --file <path>\n       attn task tell <task-id> --now "<text>" | --file <path>\n       attn task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
+          err: 'Usage: sameboard task tell <task-id> "<text>"\n       sameboard task tell <task-id> --file <path>\n       sameboard task tell <task-id> --now "<text>" | --file <path>\n       sameboard task tell <task-id> --pick <n>,<n>,… | --recommended ["<comment>" | --file <path>]\n',
           code: 1,
         });
       },
@@ -788,15 +788,15 @@ describe("cli", () => {
     it("prints them numbered in ask show and task show, and counts them in ask list", () => {
       waiting();
       const shown = run("ask", "show", "1-1").out;
-      expect(shown).toContain(`two choices\n${PRINTED}\nWaiting for your answer: attn task tell 1 --pick <n> (one number per decision, as in 1,2), --recommended, or your own words.\n`);
+      expect(shown).toContain(`two choices\n${PRINTED}\nWaiting for your answer: sameboard task tell 1 --pick <n> (one number per decision, as in 1,2), --recommended, or your own words.\n`);
       expect(run("task", "show", "1").out).toContain(`two choices\n${PRINTED}`);
-      expect(run("ask", "list").out).toMatch(/\n    two choices\n    \(2 decisions: attn ask show 1-1\)\n$/);
+      expect(run("ask", "list").out).toMatch(/\n    two choices\n    \(2 decisions: sameboard ask show 1-1\)\n$/);
     });
 
     it("does not offer --recommended when a decision has none", () => {
       waiting(NOT_RECOMMENDED);
       expect(run("ask", "show", "1-1").out).toContain("as in 1,2), or your own words.");
-      expect(run("ask", "list").out).toContain("(1 decision: attn ask show 1-1)");
+      expect(run("ask", "list").out).toContain("(1 decision: sameboard ask show 1-1)");
     });
 
     it.each([
@@ -858,11 +858,11 @@ describe("cli", () => {
   describe("task tell --file", () => {
     const answer = "milk\neggs\n\nbread\n";
     const storedAnswer = () => {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       const row = askRows(db, "q.id = 1")[0]!;
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       return row.answer;
     };
 
@@ -891,7 +891,7 @@ describe("cli", () => {
       ["a directory", ["1", "--file", "."], /^Cannot read \.: /],
       ["an empty file", ["1", "--file", "empty.txt"], /^The message is empty: empty\.txt has no text\.\n$/],
       ["an unknown task", ["7", "--file", "x.txt"], /^Task 7 does not exist\.\n$/],
-      ["a bad task id", ["abc", "--file", "x.txt"], /^Usage: attn task tell/],
+      ["a bad task id", ["abc", "--file", "x.txt"], /^Usage: sameboard task tell/],
     ])("refuses %s, exit 1, and leaves the question open", (_, args, message) => {
       run("task", "create", "--type", "investigator", "shopping");
       ask("what should I buy?");
@@ -915,14 +915,14 @@ describe("cli", () => {
   });
 
   describe("show", () => {
-    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", ATTN_MODEL: "" }, ...args);
+    const utc = (...args: string[]) => runWithEnv(home, undefined, { TZ: "UTC", SAMEBOARD_MODEL: "" }, ...args);
     const created = "UPDATE tasks SET created_at = '2026-11-25T14:02:31.123Z'";
 
-    it("shows the model the next run would take, and where it comes from; the shell's ATTN_MODEL is not the daemon's", () => {
+    it("shows the model the next run would take, and where it comes from; the shell's SAMEBOARD_MODEL is not the daemon's", () => {
       runWithInput(home, "x", "task", "create", "--type", "investigator", "--model", "sonnet", "--file", "-");
       runWithInput(home, "y", "task", "create", "--type", "investigator", "--file", "-");
       const withEnv = (model: string, id: string) =>
-        runWithEnv(home, undefined, { ATTN_MODEL: model }, "task", "show", id).out;
+        runWithEnv(home, undefined, { SAMEBOARD_MODEL: model }, "task", "show", id).out;
       expect(withEnv("haiku", "1")).toContain(`Directory: ${home}\nModel: sonnet\n`);
       // No daemon runs: no variable acts.
       expect(withEnv("haiku", "2")).toContain(`Directory: ${home}\nModel: default\n`);
@@ -1033,7 +1033,7 @@ describe("cli", () => {
           "── Your message (not handed over yet) ──\n" +
           "Use the blue one.\n" +
           "\n" +
-          "── Attn ────────────────────────────────\n" +
+          "── Sameboard ───────────────────────────\n" +
           "Paused by you\n" +
           "\n" +
           "── Ask 1-1 · question (waiting for your answer) ──\n" +
@@ -1061,11 +1061,11 @@ describe("cli", () => {
       );
       // The daemon claims the task and launches the run: the answer is with the agent while it runs,
       // the message is stamped when Claude Code echoes it.
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       markHandedOver(db, claimNextReadyTask(db)!.kept.map((m) => m.id));
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       expect(body()).toMatch(
         new RegExp(
           "^\n" +
@@ -1145,7 +1145,7 @@ describe("cli", () => {
           "── Ask 1-1 · question (never answered) ──\n" +
           "q?\n" +
           "\n" +
-          "── Attn ────────────────────────────────\n" +
+          "── Sameboard ───────────────────────────\n" +
           "Closed as Dropped by you\n",
       );
     });
@@ -1165,17 +1165,17 @@ describe("cli", () => {
     });
 
     it.each([[[]], [["abc"]], [["0"]], [["1.5"]], [["1", "2"]]])("prints the command's usage for %j", (args) => {
-      expect(run("task", "show", ...args)).toMatchObject({ out: "", err: "Usage: attn task show <task-id>\n", code: 1 });
+      expect(run("task", "show", ...args)).toMatchObject({ out: "", err: "Usage: sameboard task show <task-id>\n", code: 1 });
     });
   });
 
   describe("close", () => {
     const setState = (sql: string) => {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       db.exec(sql);
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
     };
 
     it("closes a task as done and drops its ask from asks", () => {
@@ -1239,7 +1239,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "close", ...args)).toMatchObject({
           out: "",
-          err: "Usage: attn task close <task-id> [--drop]\n",
+          err: "Usage: sameboard task close <task-id> [--drop]\n",
           code: 1,
         });
       },
@@ -1264,7 +1264,7 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "one");
       run("task", "close", "1");
       expect(run("task", "list")).toMatchObject({
-        out: 'No open tasks.\nUse "attn task list --all" to see closed tasks.\n',
+        out: 'No open tasks.\nUse "sameboard task list --all" to see closed tasks.\n',
         code: 0,
       });
     });
@@ -1272,32 +1272,32 @@ describe("cli", () => {
 
   describe("retry", () => {
     const sql = (statement: string) => {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       const rows = db.prepare(statement).all();
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       return rows;
     };
     // Task 1, started and failed by a stopped daemon.
     const failed = () => {
       run("task", "create", "--type", "investigator", "x");
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       failTask(db, 1, "daemon stopped");
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
     };
 
     it("says a task whose agent never ran (a failed worktree set-up) starts from its description", () => {
       run("task", "create", "--type", "investigator", "x");
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       claimNextReadyTask(db);
       failTask(db, 1, "set-up command failed (exit 3) (false)", { forgetSession: true });
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       expect(run("task", "retry", "1")).toMatchObject({
         out: "Task 1 is ready again; its agent never ran, so it starts from its description.\n",
         code: 0,
@@ -1346,7 +1346,7 @@ describe("cli", () => {
       (args) => {
         expect(run("task", "retry", ...args)).toMatchObject({
           out: "",
-          err: "Usage: attn task retry <task-id> [--fresh]\n",
+          err: "Usage: sameboard task retry <task-id> [--fresh]\n",
           code: 1,
         });
       },
@@ -1355,11 +1355,11 @@ describe("cli", () => {
 
   describe("reopen", () => {
     const rows = (statement: string) => {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       const found = db.prepare(statement).all();
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       return found;
     };
 
@@ -1368,7 +1368,7 @@ describe("cli", () => {
       run("task", "create", "--type", "builder", "--title", "b", "--depends-on", "1", "y");
       expect(run("task", "close", "1").code).toBe(0);
       expect(run("task", "reopen", "1")).toMatchObject({
-        out: "Task 1 is reopened, in the Backlog: its agent never ran. Release it with attn task ready 1.\nHeld again until it is Done:\n  default#2 b\n",
+        out: "Task 1 is reopened, in the Backlog: its agent never ran. Release it with sameboard task ready 1.\nHeld again until it is Done:\n  default#2 b\n",
         err: "",
         code: 0,
       });
@@ -1384,7 +1384,7 @@ describe("cli", () => {
       expect(run("task", "close", "1", "--drop").code).toBe(0);
       expect(run("ask", "list").out).not.toContain("Tabs or spaces?");
       expect(run("task", "reopen", "1")).toMatchObject({
-        out: "Task 1 is reopened, in attention on ask 1-1: answer it with attn task tell 1 to resume its session.\n",
+        out: "Task 1 is reopened, in attention on ask 1-1: answer it with sameboard task tell 1 to resume its session.\n",
         code: 0,
       });
       expect(run("ask", "list").out).toContain("Tabs or spaces?");
@@ -1397,7 +1397,7 @@ describe("cli", () => {
       rows("UPDATE tasks SET state = 'attention' WHERE id = 1 RETURNING id");
       expect(run("task", "close", "1").code).toBe(0);
       expect(run("task", "reopen", "1")).toMatchObject({
-        out: "Task 1 is reopened, paused: write to it with attn task tell 1 to resume its session.\n",
+        out: "Task 1 is reopened, paused: write to it with sameboard task tell 1 to resume its session.\n",
         code: 0,
       });
       expect(run("ask", "list").out).toContain("Paused by you");
@@ -1415,7 +1415,7 @@ describe("cli", () => {
     });
 
     it.each([[[]], [["abc"]], [["0"]], [["1", "2"]]])("prints the command's usage for %j", (args) => {
-      expect(run("task", "reopen", ...args)).toMatchObject({ out: "", err: "Usage: attn task reopen <task-id>\n", code: 1 });
+      expect(run("task", "reopen", ...args)).toMatchObject({ out: "", err: "Usage: sameboard task reopen <task-id>\n", code: 1 });
     });
   });
 
@@ -1478,14 +1478,14 @@ describe("cli", () => {
       expect(run("task", "close", "4", "--drop").code).toBe(0);
       expect(run("task", "close", "5", "--drop").code).toBe(0);
       // No open task is High or above, but closed ones are: the message and the hint to use --all.
-      expect(run("task", "list", "--min-priority", "high")).toMatchObject({ out: 'No task matches.\nUse "attn task list --all" to see closed tasks.\n', code: 0 });
+      expect(run("task", "list", "--min-priority", "high")).toMatchObject({ out: 'No task matches.\nUse "sameboard task list --all" to see closed tasks.\n', code: 0 });
       expect(titles("--min-priority", "high", "--all")).toEqual(["Highest", "High", "High2"]);
       // --sort alone leaves no task out: the plain messages stay.
       expect(run("task", "list", "--sort", "priority").out.trim().split("\n")).toEqual(expect.arrayContaining([expect.stringContaining("Medium")]));
       expect(run("task", "close", "1", "--drop").code).toBe(0);
       expect(run("task", "close", "2", "--drop").code).toBe(0);
-      expect(run("task", "list", "--sort", "priority")).toMatchObject({ out: 'No open tasks.\nUse "attn task list --all" to see closed tasks.\n', code: 0 });
-      expect(run("task", "list", "--min-priority", "lowest")).toMatchObject({ out: 'No task matches.\nUse "attn task list --all" to see closed tasks.\n', code: 0 });
+      expect(run("task", "list", "--sort", "priority")).toMatchObject({ out: 'No open tasks.\nUse "sameboard task list --all" to see closed tasks.\n', code: 0 });
+      expect(run("task", "list", "--min-priority", "lowest")).toMatchObject({ out: 'No task matches.\nUse "sameboard task list --all" to see closed tasks.\n', code: 0 });
     });
 
     it("combines task list --min-priority and --sort with --project and --all", () => {
@@ -1572,7 +1572,7 @@ describe("cli", () => {
       for (const args of [[], ["abc"], ["0"], ["1", "2"]]) {
         expect(run("task", "ready", ...args)).toMatchObject({
           out: "",
-          err: "Usage: attn task ready <task-id>\n",
+          err: "Usage: sameboard task ready <task-id>\n",
           code: 1,
         });
       }
@@ -1583,7 +1583,7 @@ describe("cli", () => {
       run("task", "create", "--type", "investigator", "--backlog", "y");
       expect(run("task", "close", "1")).toMatchObject({ out: "Closed task 1 (done).\n", code: 0 });
       expect(run("task", "close", "2", "--drop")).toMatchObject({ out: "Closed task 2 (dropped).\n", code: 0 });
-      expect(run("task", "list").out).toBe("No open tasks.\nUse \"attn task list --all\" to see closed tasks.\n");
+      expect(run("task", "list").out).toBe("No open tasks.\nUse \"sameboard task list --all\" to see closed tasks.\n");
     });
   });
 
@@ -1597,7 +1597,7 @@ describe("cli", () => {
       mkdirSync(scratch);
     });
     const sw = (env: Record<string, string>, ...args: string[]) =>
-      runWithEnv(scratch, undefined, { ATTN_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, ...args);
+      runWithEnv(scratch, undefined, { SAMEBOARD_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, ...args);
 
     async function until(check: () => boolean, what: string): Promise<void> {
       const deadline = Date.now() + 10_000;
@@ -1610,9 +1610,9 @@ describe("cli", () => {
     it("shows the data directory of the shell it runs in, not the daemon's", async () => {
       expect(sw({}, "start").code).toBe(0);
       expect(sw({}, "status").out).toMatch(new RegExp(`^Home: ${escapeRegExp(home)}\nRunning `));
-      // Another ATTN_HOME: that is where `task create` would go, and no daemon serves it.
+      // Another SAMEBOARD_HOME: that is where `task create` would go, and no daemon serves it.
       const other = join(home, "other-home");
-      expect(sw({ ATTN_HOME: other }, "status").out).toBe(`Home: ${other}\nNot running.\nNo open tasks.\n`);
+      expect(sw({ SAMEBOARD_HOME: other }, "status").out).toBe(`Home: ${other}\nNot running.\nNo open tasks.\n`);
       expect(sw({}, "stop").code).toBe(0);
     });
 
@@ -1649,7 +1649,7 @@ describe("cli", () => {
       const status = sw({}, "status");
       expect(status.code).toBe(0);
       expect(status.out).toMatch(
-        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}#key=${key}\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
+        new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${pid}\\) since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d, sameboard \\d+\\.\\d+\\.\\d+ \\(\\S+\\), up to 10 agents\nPage: ${pageUrl}#key=${key}\nNot keeping the Mac awake \\(SAMEBOARD_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`),
       );
 
       // The daemon outlives the command that started it and runs a task.
@@ -1678,7 +1678,7 @@ describe("cli", () => {
     it("treats a daemon.json whose process is gone as not running", () => {
       writeFileSync(
         join(home, "daemon.json"),
-        JSON.stringify({ pid: 2147483646, version: "attn 0.0.0 (x)", startedAt: new Date().toISOString(), port: 1 }),
+        JSON.stringify({ pid: 2147483646, version: "sameboard 0.0.0 (x)", startedAt: new Date().toISOString(), port: 1 }),
       );
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nNo open tasks.\n`);
       expect(sw({}, "stop").out).toBe("Not running.\n");
@@ -1702,10 +1702,10 @@ describe("cli", () => {
       await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
       const port = String((taken.address() as AddressInfo).port);
       try {
-        const started = sw({ ATTN_PORT: port }, "start");
+        const started = sw({ SAMEBOARD_PORT: port }, "start");
         expect(started.code).toBe(0);
         expect(started.out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\n$`));
-        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNot keeping the Mac awake \\(ATTN_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`));
+        expect(sw({}, "status").out).toMatch(new RegExp(`\nPage not available: port ${port} is in use\nNot keeping the Mac awake \\(SAMEBOARD_KEEP_AWAKE=off\\)\.\nNo open tasks\.\n$`));
         expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(`Page not available: port ${port} is in use`);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       } finally {
@@ -1713,12 +1713,12 @@ describe("cli", () => {
       }
     });
 
-    it("refuses a ATTN_PORT that is not a port number, starting nothing", () => {
+    it("refuses a SAMEBOARD_PORT that is not a port number, starting nothing", () => {
       for (const bad of ["-1", "65536", "abc"]) {
         for (const command of ["start", "daemon"]) {
-          expect(sw({ ATTN_PORT: bad }, command)).toEqual({
+          expect(sw({ SAMEBOARD_PORT: bad }, command)).toEqual({
             out: "",
-            err: `ATTN_PORT must be a port number from 0 to 65535 (0: any free port), not "${bad}".\n`,
+            err: `SAMEBOARD_PORT must be a port number from 0 to 65535 (0: any free port), not "${bad}".\n`,
             code: 1,
           });
         }
@@ -1727,12 +1727,12 @@ describe("cli", () => {
     });
 
     it("reports the end of the log when the daemon fails to start", () => {
-      writeFileSync(join(home, "attn.db"), "not a database");
+      writeFileSync(join(home, "sameboard.db"), "not a database");
       const r = sw({}, "start");
       expect(r.code).toBe(1);
       expect(r.out).toBe("");
       expect(r.err).toBe(
-        `The daemon exited while starting. The end of ${join(home, "daemon.log")}:\nattn: file is not a database\n`,
+        `The daemon exited while starting. The end of ${join(home, "daemon.log")}:\nsameboard: file is not a database\n`,
       );
       expect(existsSync(join(home, "daemon.json"))).toBe(false);
     });
@@ -1740,9 +1740,9 @@ describe("cli", () => {
     it("refuses a limit that is not a whole number of 1 or more, starting nothing", () => {
       for (const bad of ["0", "-1", "2.5", "abc", ""]) {
         for (const command of ["start", "daemon"]) {
-          expect(sw({ ATTN_MAX_AGENTS: bad }, command)).toEqual({
+          expect(sw({ SAMEBOARD_MAX_AGENTS: bad }, command)).toEqual({
             out: "",
-            err: `ATTN_MAX_AGENTS must be a whole number of 1 or more, not "${bad}".\n`,
+            err: `SAMEBOARD_MAX_AGENTS must be a whole number of 1 or more, not "${bad}".\n`,
             code: 1,
           });
           expect(sw({}, command, `--max-agents=${bad}`)).toEqual({
@@ -1756,12 +1756,12 @@ describe("cli", () => {
       expect(existsSync(join(home, "daemon.log"))).toBe(false);
     });
 
-    it("takes the limit from ATTN_MAX_AGENTS, and from --max-agents before it", async () => {
-      expect(sw({ ATTN_MAX_AGENTS: "4" }, "start").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
+    it("takes the limit from SAMEBOARD_MAX_AGENTS, and from --max-agents before it", async () => {
+      expect(sw({ SAMEBOARD_MAX_AGENTS: "4" }, "start").code).toBe(0);
+      expect(sw({}, "status").out).toMatch(/, up to 4 agents\nPage: \S+\nNot keeping the Mac awake \(SAMEBOARD_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
 
-      expect(sw({ ATTN_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
+      expect(sw({ SAMEBOARD_MAX_AGENTS: "4", FAKE_AGENT_SLEEP_MS: "30000" }, "start", "--max-agents", "2").code).toBe(0);
       expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(/up to 2 agents\)\n.*Page: \S+\n$/);
       // Three tasks in directories of their own: two run, one waits for a place.
       for (const name of ["a", "b", "c"]) {
@@ -1769,7 +1769,7 @@ describe("cli", () => {
         sw({}, "task", "create", "--type", "investigator", "--dir", join(home, name), name);
       }
       await until(() => sw({}, "status").out.endsWith("ready 1, doing 2 of 2\n"), "two agents to run");
-      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nready 1, doing 2 of 2\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 2 agents\nPage: \S+\nNot keeping the Mac awake \(SAMEBOARD_KEEP_AWAKE=off\)\.\nready 1, doing 2 of 2\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
       // No daemon, no limit to show; the interrupted tasks are Ready again.
       expect(sw({}, "status").out).toBe(`Home: ${home}\nNot running.\nready 3\n`);
@@ -1777,11 +1777,11 @@ describe("cli", () => {
 
     it("says the chosen keep-awake in status: always on the power adapter, always (task 389)", async () => {
       const fake = join(import.meta.dirname, "fixtures", "fake-keep-awake.mjs");
-      expect(sw({ ATTN_KEEP_AWAKE: "adapter", ATTN_KEEP_AWAKE_CMD: fake }, "start").code).toBe(0);
+      expect(sw({ SAMEBOARD_KEEP_AWAKE: "adapter", SAMEBOARD_KEEP_AWAKE_CMD: fake }, "start").code).toBe(0);
       await until(() => sw({}, "status").out.includes("Keeping the Mac awake"), "the daemon to hold");
       expect(sw({}, "status").out).toMatch(/\nKeeping the Mac awake, always on the power adapter\.\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
-      expect(sw({ ATTN_KEEP_AWAKE: "always", ATTN_KEEP_AWAKE_CMD: fake }, "start").code).toBe(0);
+      expect(sw({ SAMEBOARD_KEEP_AWAKE: "always", SAMEBOARD_KEEP_AWAKE_CMD: fake }, "start").code).toBe(0);
       await until(() => sw({}, "status").out.includes("Keeping the Mac awake"), "the daemon to hold");
       expect(sw({}, "status").out).toMatch(/\nKeeping the Mac awake, always\.\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
@@ -1790,15 +1790,15 @@ describe("cli", () => {
     it("says in config list which agents.max and keep-awake act: the option, the variable, or the store", () => {
       sw({}, "config", "set", "agents.max", "6");
       expect(sw({}, "config", "get", "agents.max").out).toBe("6 (user)\n");
-      expect(sw({ ATTN_MAX_AGENTS: "4" }, "start", "--max-agents", "2").code).toBe(0);
-      const list = sw({ ATTN_MAX_AGENTS: "" }, "config", "list").out;
+      expect(sw({ SAMEBOARD_MAX_AGENTS: "4" }, "start", "--max-agents", "2").code).toBe(0);
+      const list = sw({ SAMEBOARD_MAX_AGENTS: "" }, "config", "list").out;
       expect(list).toMatch(/\nagents\.max +2 +set by --max-agents for this daemon\n/);
-      expect(list).toMatch(/\nkeep-awake +off +set by ATTN_KEEP_AWAKE for this daemon\n/);
+      expect(list).toMatch(/\nkeep-awake +off +set by SAMEBOARD_KEEP_AWAKE for this daemon\n/);
       expect(sw({}, "config", "set", "agents.max", "3").out).toBe(
         "Set agents.max to 3 for you.\nThe running daemon uses 2 (set by --max-agents for this daemon) until it is restarted without it.\n",
       );
       expect(sw({}, "stop").out).toBe("Stopped.\n");
-      expect(sw({ ATTN_MAX_AGENTS: "4" }, "start").code).toBe(0);
+      expect(sw({ SAMEBOARD_MAX_AGENTS: "4" }, "start").code).toBe(0);
       expect(sw({}, "status").out).toMatch(/, up to 4 agents\n/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
       expect(sw({}, "start").code).toBe(0);
@@ -1808,16 +1808,16 @@ describe("cli", () => {
 
     it("says `up to 1 agent` for a limit of 1, and shows no limit for a daemon.json without one", () => {
       expect(sw({}, "start", "--max-agents", "1").code).toBe(0);
-      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(ATTN_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/, up to 1 agent\nPage: \S+\nNot keeping the Mac awake \(SAMEBOARD_KEEP_AWAKE=off\)\.\nNo open tasks\.\n$/);
       // As an older build's daemon wrote it.
       const file = join(home, "daemon.json");
       const { maxAgents: _, ...old } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
       writeFileSync(file, JSON.stringify(old));
-      expect(sw({}, "status").out).toMatch(/attn \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
+      expect(sw({}, "status").out).toMatch(/sameboard \d+\.\d+\.\d+ \(\S+\)\nPage: \S+\nNot keeping[^\n]*\nNo open tasks\.\n$/);
       expect(sw({}, "stop").out).toBe("Stopped.\n");
     });
 
-    describe("attn try, and the welcome of a fresh store", () => {
+    describe("sameboard try, and the welcome of a fresh store", () => {
       let repo: string;
       beforeEach(() => {
         repo = join(home, "repo");
@@ -1826,17 +1826,17 @@ describe("cli", () => {
         spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"], { cwd: repo });
       });
       const tryIn = (cwd: string, env: Record<string, string>, ...args: string[]) =>
-        runWithEnv(cwd, undefined, { ATTN_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, "try", ...args);
+        runWithEnv(cwd, undefined, { SAMEBOARD_CLAUDE_BIN: FAKE_AGENT, FAKE_AGENT_RECORD: record, ...env }, "try", ...args);
       const tasks = () => sw({}, "task", "list").out;
 
       it("prints a short welcome on a fresh store, creating nothing, and the usage once there is a store", () => {
         const welcome = sw({}).out;
-        expect(welcome).toMatch(/^attn runs coding agents[^\n]*\n {2}attn try /);
-        expect(welcome).toContain("attn doctor");
-        expect(welcome).toContain("attn --help");
+        expect(welcome).toMatch(/^sameboard runs coding agents[^\n]*\n {2}sameboard try /);
+        expect(welcome).toContain("sameboard doctor");
+        expect(welcome).toContain("sameboard --help");
         expect(welcome).toContain(confinementLines());
-        expect(welcome).not.toContain("attn task create");
-        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(welcome).not.toContain("sameboard task create");
+        expect(existsSync(join(home, "sameboard.db"))).toBe(false);
         expect(sw({}, "--help").out).toMatch(/^Usage:\n/);
         sw({}, "task", "list"); // makes the store
         expect(sw({}).out).toMatch(/^Usage:\n/);
@@ -1877,12 +1877,12 @@ describe("cli", () => {
         expect(waiting.out).toMatch(/\nIt waits for you: read what the agent handed back, and answer, on the page\.\n$/);
         expect(waiting.out).not.toContain("An agent is reading");
         expect(sw({}, "stop").out).toBe("Stopped.\n");
-        const db = new DatabaseSync(join(home, "attn.db"));
+        const db = new DatabaseSync(join(home, "sameboard.db"));
         db.exec("UPDATE tasks SET state = 'failed', failure_reason = 'could not create worktree: boom' WHERE id = 1");
         db.close();
         const failed = tryIn(repo, {}, "--no-open");
         expect(failed.code).toBe(0);
-        expect(failed.out).toMatch(/\nIt failed: could not create worktree: boom\. To run it again: attn task retry 1\n$/);
+        expect(failed.out).toMatch(/\nIt failed: could not create worktree: boom\. To run it again: sameboard task retry 1\n$/);
         expect(failed.out).not.toContain("An agent is reading");
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
@@ -1893,10 +1893,10 @@ describe("cli", () => {
         spawnSync("git", ["init", "-q"], { cwd: bare });
         expect(tryIn(bare, {}, "--no-open")).toEqual({
           out: "",
-          err: "This repository has no commit yet: make a first commit and run attn try again.\n",
+          err: "This repository has no commit yet: make a first commit and run sameboard try again.\n",
           code: 1,
         });
-        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(existsSync(join(home, "sameboard.db"))).toBe(false);
         expect(existsSync(join(home, "daemon.json"))).toBe(false);
       });
 
@@ -1922,18 +1922,18 @@ describe("cli", () => {
         const outside = join(home, "outside");
         mkdirSync(outside);
         const r = tryIn(outside, {});
-        expect(r).toEqual({ out: "", err: "attn try works in a git repository: cd into one and run it again.\n", code: 1 });
-        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(r).toEqual({ out: "", err: "sameboard try works in a git repository: cd into one and run it again.\n", code: 1 });
+        expect(existsSync(join(home, "sameboard.db"))).toBe(false);
         expect(existsSync(join(home, "daemon.json"))).toBe(false);
       });
 
       it("refuses on a blocking check, creating and starting nothing, unless --skip-checks", () => {
-        const r = tryIn(repo, { ATTN_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open");
+        const r = tryIn(repo, { SAMEBOARD_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open");
         expect(r.code).toBe(1);
-        expect(r.err).toMatch(/attn did not try, and created nothing\. To go ahead anyway: attn try --skip-checks\n$/);
-        expect(existsSync(join(home, "attn.db"))).toBe(false);
+        expect(r.err).toMatch(/sameboard did not try, and created nothing\. To go ahead anyway: sameboard try --skip-checks\n$/);
+        expect(existsSync(join(home, "sameboard.db"))).toBe(false);
         expect(existsSync(join(home, "daemon.json"))).toBe(false);
-        const skipped = tryIn(repo, { ATTN_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open", "--skip-checks");
+        const skipped = tryIn(repo, { SAMEBOARD_CLAUDE_BIN: "/nonexistent/claude" }, "--no-open", "--skip-checks");
         expect(skipped.code).toBe(0);
         expect(tasks()).toMatch(/First look at this repository/);
         sw({}, "stop");
@@ -1941,28 +1941,28 @@ describe("cli", () => {
 
       it("lets a newer store's refusal through unchanged, creating and starting nothing", () => {
         expect(run("task", "list").code).toBe(0);
-        const db = new DatabaseSync(join(home, "attn.db"));
+        const db = new DatabaseSync(join(home, "sameboard.db"));
         db.exec("PRAGMA user_version = 999");
         db.close();
         const status = sw({}, "status");
         const r = tryIn(repo, {}, "--no-open");
         expect(r).toEqual({ out: "", err: status.err, code: 1 });
-        expect(r.err).toMatch(/^This store was written by a newer attn/);
+        expect(r.err).toMatch(/^This store was written by a newer sameboard/);
         expect(existsSync(join(home, "daemon.json"))).toBe(false);
       });
 
       it("uses a running daemon of another build, and says so", () => {
         expect(sw({}, "start").code).toBe(0);
         const file = join(home, "daemon.json");
-        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "attn 0.0.1 (old0000)" }));
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "sameboard 0.0.1 (old0000)" }));
         const r = tryIn(repo, { FAKE_AGENT_SLEEP_MS: "30000" }, "--no-open");
         expect(r.code).toBe(0);
-        expect(r.out).toContain(`Installed: ${run("--version").out.trim()}. Run: attn restart\n`);
+        expect(r.out).toContain(`Installed: ${run("--version").out.trim()}. Run: sameboard restart\n`);
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
 
       it("refuses an argument", () => {
-        expect(tryIn(repo, {}, "now")).toEqual({ out: "", err: "Usage: attn try [--no-open] [--model <name>] [--skip-checks]\n", code: 1 });
+        expect(tryIn(repo, {}, "now")).toEqual({ out: "", err: "Usage: sameboard try [--no-open] [--model <name>] [--skip-checks]\n", code: 1 });
       });
     });
 
@@ -1970,7 +1970,7 @@ describe("cli", () => {
       const installed = () => run("--version").out.trim();
       /** The store's schema version, read without the CLI's guards. */
       const userVersion = () => {
-        const db = new DatabaseSync(join(home, "attn.db"));
+        const db = new DatabaseSync(join(home, "sameboard.db"));
         try {
           return (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
         } finally {
@@ -1999,7 +1999,7 @@ describe("cli", () => {
        * whatever its last step is.
        */
       const oldStore = () => {
-        const db = new DatabaseSync(join(home, "attn.db"));
+        const db = new DatabaseSync(join(home, "sameboard.db"));
         db.exec(`CREATE TABLE tasks (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -2011,7 +2011,7 @@ describe("cli", () => {
         db.close();
       };
       const raw = (statement: string) => {
-        const db = new DatabaseSync(join(home, "attn.db"));
+        const db = new DatabaseSync(join(home, "sameboard.db"));
         db.exec(statement);
         db.close();
       };
@@ -2023,12 +2023,12 @@ describe("cli", () => {
         try {
           writeFileSync(
             join(home, "daemon.json"),
-            JSON.stringify({ pid: old.pid, version: "attn 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
+            JSON.stringify({ pid: old.pid, version: "sameboard 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
           );
           const refused = sw({}, "task", "list");
           expect(refused).toEqual({
             out: "",
-            err: `The running daemon (pid ${old.pid}) is attn 0.0.1 (old0000); ${installed()} is installed and must upgrade the store first. Run: attn restart\n`,
+            err: `The running daemon (pid ${old.pid}) is sameboard 0.0.1 (old0000); ${installed()} is installed and must upgrade the store first. Run: sameboard restart\n`,
             code: 1,
           });
           expect(userVersion()).toBe(1);
@@ -2039,7 +2039,7 @@ describe("cli", () => {
           expect(status.code).toBe(0);
           expect(status.err).toBe("");
           expect(status.out).toMatch(
-            new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${old.pid}\\) since [^\n]*, attn 0\\.0\\.1 \\(old0000\\)\nInstalled: ${escapeRegExp(installed())}\\. Run: attn restart\n$`),
+            new RegExp(`^Home: ${escapeRegExp(home)}\nRunning \\(pid ${old.pid}\\) since [^\n]*, sameboard 0\\.0\\.1 \\(old0000\\)\nInstalled: ${escapeRegExp(installed())}\\. Run: sameboard restart\n$`),
           );
           expect(userVersion()).toBe(1);
 
@@ -2052,7 +2052,7 @@ describe("cli", () => {
           const current = userVersion();
           expect(current).toBeGreaterThan(1);
           expect(readFileSync(join(home, "daemon.log"), "utf8")).toMatch(
-            new RegExp(`Database upgraded from version 1 to ${current}; backup: .*attn-v1-`),
+            new RegExp(`Database upgraded from version 1 to ${current}; backup: .*sameboard-v1-`),
           );
           expect(sw({}, "task", "list").out).toMatch(/an old task/);
           expect(sw({}, "status").out).not.toMatch(/Installed:/);
@@ -2068,7 +2068,7 @@ describe("cli", () => {
         try {
           writeFileSync(
             join(home, "daemon.json"),
-            JSON.stringify({ pid: old.pid, version: "attn 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
+            JSON.stringify({ pid: old.pid, version: "sameboard 0.0.1 (old0000)", startedAt: new Date().toISOString(), port: 1 }),
           );
           expect(sw({}, "stop")).toEqual({ out: "Stopped.\n", err: "", code: 0 });
           expect(userVersion()).toBe(1);
@@ -2081,7 +2081,7 @@ describe("cli", () => {
         expect(run("task", "list").code).toBe(0);
         const known = userVersion();
         raw("PRAGMA user_version = 999");
-        const message = `This store was written by a newer attn (schema 999; this build knows ${known}). Upgrade: npm i -g attn@latest\n`;
+        const message = `This store was written by a newer sameboard (schema 999; this build knows ${known}). Upgrade: npm i -g sameboard@latest\n`;
         expect(sw({}, "status")).toEqual({ out: "", err: message, code: 1 });
         expect(sw({}, "task", "list")).toEqual({ out: "", err: message, code: 1 });
         expect(userVersion()).toBe(999);
@@ -2097,9 +2097,9 @@ describe("cli", () => {
         expect(sw({}, "start").code).toBe(0);
         expect(sw({}, "status").out).not.toMatch(/Installed:/);
         const file = join(home, "daemon.json");
-        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "attn 0.0.1 (old0000)" }));
+        writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), version: "sameboard 0.0.1 (old0000)" }));
         expect(sw({}, "status").out).toMatch(
-          new RegExp(`, attn 0\\.0\\.1 \\(old0000\\), up to 10 agents\nInstalled: ${escapeRegExp(installed())}\\. Run: attn restart\nPage: `),
+          new RegExp(`, sameboard 0\\.0\\.1 \\(old0000\\), up to 10 agents\nInstalled: ${escapeRegExp(installed())}\\. Run: sameboard restart\nPage: `),
         );
         expect(sw({}, "stop").out).toBe("Stopped.\n");
       });
@@ -2131,12 +2131,12 @@ describe("cli", () => {
       });
 
       it("refuses an argument", () => {
-        expect(sw({}, "restart", "now")).toEqual({ out: "", err: "Usage: attn restart [--max-agents <n>] [--skip-checks]\n", code: 1 });
+        expect(sw({}, "restart", "now")).toEqual({ out: "", err: "Usage: sameboard restart [--max-agents <n>] [--skip-checks]\n", code: 1 });
       });
     });
 
     describe("every daemon: status --all, stop --others", () => {
-      const VERSION = "attn \\d+\\.\\d+\\.\\d+ \\(\\S+\\)";
+      const VERSION = "sameboard \\d+\\.\\d+\\.\\d+ \\(\\S+\\)";
       const line = (pid: number, store: string, agents: string, current: boolean) =>
         new RegExp(
           `^pid ${pid} +since \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d  ${VERSION}  ${escapeRegExp(store)} +http://127\\.0\\.0\\.1:\\d+ +${agents}${current ? " +\\(current\\)" : ""}$`,
@@ -2149,7 +2149,7 @@ describe("cli", () => {
       });
       /** Runs a command on a store, the list being this test's own. */
       const on = (store: string, env: Record<string, string>, ...args: string[]) =>
-        sw({ ATTN_DAEMONS_DIR: list, ATTN_HOME: store, ...env }, ...args);
+        sw({ SAMEBOARD_DAEMONS_DIR: list, SAMEBOARD_HOME: store, ...env }, ...args);
       const startOn = (store: string, env: Record<string, string> = {}): number => {
         const r = on(store, env, "start");
         expect(r, r.err).toMatchObject({ code: 0 });
@@ -2166,8 +2166,8 @@ describe("cli", () => {
       const linesOf = (text: string) => text.split("\n").slice(0, -1);
 
       it("says so when there is none, and makes no store", () => {
-        expect(on(other, {}, "status", "--all")).toEqual({ out: "No attn daemon is running.\n", err: "", code: 0 });
-        expect(on(other, {}, "stop", "--others")).toEqual({ out: "No other attn daemon is running.\n", err: "", code: 0 });
+        expect(on(other, {}, "status", "--all")).toEqual({ out: "No sameboard daemon is running.\n", err: "", code: 0 });
+        expect(on(other, {}, "stop", "--others")).toEqual({ out: "No other sameboard daemon is running.\n", err: "", code: 0 });
         expect(existsSync(other)).toBe(false);
       });
 
@@ -2189,7 +2189,7 @@ describe("cli", () => {
         expect([alive(a), alive(b)]).toEqual([true, false]);
         expect(linesOf(on(home, {}, "status", "--all").out)).toHaveLength(1);
         expect(on(home, {}, "stop", "--others").out).toBe(
-          `No other attn daemon is running.\nLeft pid ${a} (${home}): the daemon of this store.\n`,
+          `No other sameboard daemon is running.\nLeft pid ${a} (${home}): the daemon of this store.\n`,
         );
       });
 
@@ -2198,7 +2198,7 @@ describe("cli", () => {
         process.kill(a, "SIGKILL");
         while (alive(a));
         expect(existsSync(join(list, `${a}.json`))).toBe(true);
-        expect(on(other, {}, "status", "--all").out).toBe("No attn daemon is running.\n");
+        expect(on(other, {}, "status", "--all").out).toBe("No sameboard daemon is running.\n");
         expect(existsSync(join(list, `${a}.json`))).toBe(false);
       });
 
@@ -2224,12 +2224,12 @@ describe("cli", () => {
         on(other, {}, "task", "create", "--type", "investigator", "long");
         await until(() => / 1 agent$/m.test(on(home, {}, "status", "--all").out), "the agent to show");
         expect(on(home, {}, "stop", "--others")).toEqual({
-          out: `Left pid ${b} (${other}): 1 agent working. To stop it: ATTN_HOME='${other}' attn stop\n`,
+          out: `Left pid ${b} (${other}): 1 agent working. To stop it: SAMEBOARD_HOME='${other}' sameboard stop\n`,
           err: "",
           code: 1,
         });
         expect(alive(b)).toBe(true);
-        // With its store's description gone, `attn stop` would not find it.
+        // With its store's description gone, `sameboard stop` would not find it.
         const info = join(other, "daemon.json");
         const text = readFileSync(info, "utf8");
         rmSync(info);
@@ -2241,8 +2241,8 @@ describe("cli", () => {
       it("neither lists nor stops an older version's daemon, which has no file, and says so of the current store's", () => {
         const a = startOn(home);
         rmSync(join(list, `${a}.json`)); // as an older version, which writes none
-        expect(on(other, {}, "status", "--all").out).toBe("No attn daemon is running.\n");
-        expect(on(other, {}, "stop", "--others").out).toBe("No other attn daemon is running.\n");
+        expect(on(other, {}, "status", "--all").out).toBe("No sameboard daemon is running.\n");
+        expect(on(other, {}, "stop", "--others").out).toBe("No other sameboard daemon is running.\n");
         expect(on(home, {}, "status", "--all").out).toMatch(new RegExp(`^The daemon of this store \\(pid ${a}\\) runs but is not in the list`));
         expect(on(home, {}, "stop", "--others").out).toMatch(`Left pid ${a} (${home}): the daemon of this store.`);
         expect(alive(a)).toBe(true);
@@ -2254,27 +2254,27 @@ describe("cli", () => {
         [["status", "--others"], "status [--all]"],
         [["start", "--others"], "start [--max-agents <n>] [--skip-checks]"],
       ])("refuses %j", (args, usage) => {
-        expect(on(home, {}, ...args)).toEqual({ out: "", err: `Usage: attn ${usage}\n`, code: 1 });
+        expect(on(home, {}, ...args)).toEqual({ out: "", err: `Usage: sameboard ${usage}\n`, code: 1 });
       });
     });
 
-    it("passes the ATTN_MODEL given to start on to the agent", async () => {
-      expect(sw({ ATTN_MODEL: "haiku" }, "start").code).toBe(0);
+    it("passes the SAMEBOARD_MODEL given to start on to the agent", async () => {
+      expect(sw({ SAMEBOARD_MODEL: "haiku" }, "start").code).toBe(0);
       sw({}, "task", "create", "--type", "investigator", "x");
       await until(() => existsSync(record) && readFileSync(record, "utf8").includes('"end"'), "the agent to run");
       const args = (JSON.parse(readFileSync(record, "utf8").split("\n")[0]) as { args: string[] }).args;
       expect(args[args.indexOf("--model") + 1]).toBe("haiku");
       // It replaces the stored user model in that daemon, which the CLI says, whatever its own shell has.
       sw({}, "config", "set", "model", "opus");
-      expect(sw({ ATTN_MODEL: "" }, "config", "get", "model").out).toBe("haiku (set by ATTN_MODEL for this daemon)\n");
-      expect(sw({ ATTN_MODEL: "" }, "config", "list").out).toMatch(/^model +haiku +set by ATTN_MODEL for this daemon\n/);
-      expect(sw({ ATTN_MODEL: "" }, "task", "show", "1").out).toContain("Model: haiku (set by ATTN_MODEL for this daemon)\n");
+      expect(sw({ SAMEBOARD_MODEL: "" }, "config", "get", "model").out).toBe("haiku (set by SAMEBOARD_MODEL for this daemon)\n");
+      expect(sw({ SAMEBOARD_MODEL: "" }, "config", "list").out).toMatch(/^model +haiku +set by SAMEBOARD_MODEL for this daemon\n/);
+      expect(sw({ SAMEBOARD_MODEL: "" }, "task", "show", "1").out).toContain("Model: haiku (set by SAMEBOARD_MODEL for this daemon)\n");
       expect(sw({}, "stop").out).toBe("Stopped.\n");
-      expect(sw({ ATTN_MODEL: "haiku" }, "config", "get", "model").out).toBe("opus (user)\n");
+      expect(sw({ SAMEBOARD_MODEL: "haiku" }, "config", "get", "model").out).toBe("opus (user)\n");
     });
 
     it("runs a task on a model set since the daemon started, with no restart", async () => {
-      expect(sw({ ATTN_MODEL: "" }, "start").code).toBe(0);
+      expect(sw({ SAMEBOARD_MODEL: "" }, "start").code).toBe(0);
       sw({}, "project", "add", "demo");
       sw({}, "config", "set", "model", "sonnet");
       sw({}, "config", "set", "model", "opus", "--project", "demo");
@@ -2290,23 +2290,23 @@ describe("cli", () => {
   describe("tasks created by agents", () => {
     // demo#1 by the developer; its agent creates demo#2 and default#3; default#4 by the developer.
     function setUp(): void {
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db = openDatabase();
       addProject(db, "demo");
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       runIn(home, "task", "create", "--type", "investigator", "--project", "demo", "the caller");
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db2 = openDatabase();
       claimNextReadyTask(db2);
       createTaskForAgent(db2, 1, { type: "investigator", description: "write a.txt" });
       createTaskForAgent(db2, 1, { type: "investigator", description: "write b.txt", project: "default" });
       db2.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       runIn(home, "task", "create", "--type", "investigator", "--backlog", "mine");
     }
 
-    it("marks them in attn tasks with their creator", () => {
+    it("marks them in sameboard tasks with their creator", () => {
       setUp();
       expect(run("task", "list")).toMatchObject({
         out:
@@ -2329,13 +2329,13 @@ describe("cli", () => {
       expect(run("task", "show", "1").out).not.toContain("Created by:");
     });
 
-    it("marks a triage task as such in attn tasks and switch show", () => {
+    it("marks a triage task as such in sameboard tasks and switch show", () => {
       setUp();
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db2 = openDatabase();
       fileTriageTask(db2, 1, "README has a typo", "investigator");
       db2.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       expect(run("task", "list", "--project", "demo").out).toBe(
         "demo#1  doing    [🕵️ investigator] the caller\n" +
           "demo#2  backlog  [🕵️ investigator] write a.txt  (from demo#1)\n" +
@@ -2349,12 +2349,12 @@ describe("cli", () => {
 
     it("says how often a triage task was seen, and shows each sighting in its conversation", () => {
       setUp();
-      process.env.ATTN_HOME = home;
+      process.env.SAMEBOARD_HOME = home;
       const db2 = openDatabase();
       fileTriageTask(db2, 1, "README has a typo", "investigator");
       addSighting(db2, 2, 5, "Seen in README.md line 3 on commit abc123.");
       db2.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
       expect(run("task", "list", "--project", "demo").out).toContain(
         "demo#5  backlog  [🕵️ investigator] README has a typo  (triage from demo#1, seen 2 times)\n",
       );
@@ -2402,7 +2402,7 @@ describe("cli", () => {
       expect(sw("project", "list")).toMatchObject(ok("default  0 open\n"));
       expect(sw("project", "list", "--all")).toMatchObject(ok("default  0 open\nswitch   0 open  archived\n"));
       expect(sw("task", "create", "--type", "investigator", "--project", "switch", "x")).toMatchObject(
-        refused("Project switch is archived; restore it first (attn project restore switch).\n"),
+        refused("Project switch is archived; restore it first (sameboard project restore switch).\n"),
       );
       expect(sw("project", "restore", "switch")).toMatchObject(ok("Restored project switch.\n"));
       expect(sw("project", "rename", "default", "inbox")).toMatchObject(
@@ -2434,7 +2434,7 @@ describe("cli", () => {
       run("project", "add", "old");
       run("project", "archive", "old");
       expect(run("task", "move", "1", "old")).toMatchObject(
-        refused("Project old is archived; restore it first (attn project restore old).\n"),
+        refused("Project old is archived; restore it first (sameboard project restore old).\n"),
       );
       expect(run("task", "move", "99", "default")).toMatchObject(refused("Task 99 does not exist.\n"));
       expect(run("task", "move", "1", "default")).toMatchObject(refused("Task 1 is already in default.\n"));
@@ -2475,7 +2475,7 @@ describe("cli", () => {
       expect(run("task", "edit", "99", "--model", "opus")).toMatchObject(refused("Task 99 does not exist.\n"));
       for (const args of [["1"], ["--model", "opus"], ["x", "--model", "opus"], ["1", "2", "--model", "opus"], ["1", "--model", "opus", "--default-model"]]) {
         expect(run("task", "edit", ...args), args.join(" ")).toMatchObject(
-          refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n'),
+          refused('Usage: sameboard task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n'),
         );
       }
       run("task", "close", "1");
@@ -2511,7 +2511,7 @@ describe("cli", () => {
         refused(`Cannot read ${join(home, "nope.md")}: ENOENT\n`),
       );
       expect(run("task", "edit", "1", "--description", "x", "--description-file", empty)).toMatchObject(
-        refused('Usage: attn task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n'),
+        refused('Usage: sameboard task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]\n'),
       );
       expect(run("task", "show", "1").out).toContain("a");
       run("task", "close", "1");
@@ -2520,10 +2520,10 @@ describe("cli", () => {
 
     it("prints usage for a malformed project or move command", () => {
       for (const args of [["project"], ["project", "nope"], ["project", "add"], ["project", "rename", "a"], ["project", "list", "x"]]) {
-        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  attn project add <name>\n/), code: 1 });
+        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  sameboard project add <name>\n/), code: 1 });
       }
       for (const args of [["task", "move"], ["task", "move", "1"], ["task", "move", "x", "default"], ["task", "move", "1", "a", "b"]]) {
-        expect(run(...args)).toMatchObject(refused("Usage: attn task move <task-id> <project>\n"));
+        expect(run(...args)).toMatchObject(refused("Usage: sameboard task move <task-id> <project>\n"));
       }
     });
   });
@@ -2619,7 +2619,7 @@ describe("cli", () => {
       const child = spawn(
         process.execPath,
         ["--import", "data:text/javascript,process.stdin", CLI, "doc", "add", "--title", "Big", "--file", "-"],
-        { env: { ...process.env, ATTN_HOME: home } },
+        { env: { ...process.env, SAMEBOARD_HOME: home } },
       );
       let out = "";
       let err = "";
@@ -2660,11 +2660,11 @@ describe("cli", () => {
       run("project", "add", "old");
       run("project", "archive", "old");
       expect(add("y", "--title", "T", "--project", "old")).toMatchObject(
-        refused("Project old is archived; restore it first (attn project restore old).\n"),
+        refused("Project old is archived; restore it first (sameboard project restore old).\n"),
       );
       expect(run("doc", "add", "--file", "/nope/x", "--title", "T")).toMatchObject(refused("Cannot read /nope/x: ENOENT\n"));
       expect(run("doc", "add", "--title", "T")).toMatchObject(
-        refused('A doc needs a title and a text: attn doc add --title "<title>" --file <path>\n'),
+        refused('A doc needs a title and a text: sameboard doc add --title "<title>" --file <path>\n'),
       );
       expect(run("doc", "edit", "1")).toMatchObject(refused("Nothing to change: give --title, --file, --folder, --no-folder, --task or --no-task.\n"));
       expect(run("doc", "edit", "9", "--title", "X")).toMatchObject(refused("Doc 9 does not exist.\n"));
@@ -2674,7 +2674,7 @@ describe("cli", () => {
 
     it("prints usage for a malformed doc command", () => {
       for (const args of [["doc"], ["doc", "nope"], ["doc", "show"], ["doc", "show", "x"], ["doc", "remove", "1", "2"], ["doc", "list", "1"], ["doc", "show", "1", "--title", "x"], ["doc", "remove", "1", "--project", "p"]]) {
-        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  attn doc add /), code: 1 });
+        expect(run(...args)).toMatchObject({ out: "", err: expect.stringMatching(/^Usage:\n  sameboard doc add /), code: 1 });
       }
     });
 
@@ -2720,7 +2720,7 @@ describe("cli", () => {
       expect(run("doc", "list", "--project", "other").out).toMatch(/^2  Plan  other#1  /);
       expect(run("doc", "list", "--project", "demo").out).toMatch(/^1  House rules  demo  \S+ \S+\n$/);
       expect(run("project", "remove", "demo")).toMatchObject(
-        refused("Project demo has docs, so it cannot be removed; remove them (attn doc remove) or archive it instead.\n"),
+        refused("Project demo has docs, so it cannot be removed; remove them (sameboard doc remove) or archive it instead.\n"),
       );
       run("doc", "remove", "1");
       expect(run("project", "remove", "demo")).toMatchObject(ok("Removed project demo.\n"));
@@ -2732,13 +2732,13 @@ describe("cli", () => {
 describe("dependencies", () => {
   const create = (...args: string[]) => runIn(home, "task", "create", "--type", "investigator", ...args);
   function core<T>(use: (db: ReturnType<typeof openDatabase>) => T): T {
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = openDatabase();
     try {
       return use(db);
     } finally {
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
     }
   }
   const dependencies = () =>
@@ -2837,7 +2837,7 @@ describe("dependencies", () => {
     expect(held).toContain("\nDepends on: default#1 (dropped)\n");
     expect(held).toContain(
       "\nHeld by a dropped task: default#1 was dropped, so this task will not start. " +
-        "Remove the dependency (attn task edit 2 --no-depends-on) or drop this task (attn task close 2 --drop).\n",
+        "Remove the dependency (sameboard task edit 2 --no-depends-on) or drop this task (sameboard task close 2 --drop).\n",
     );
     expect(held).not.toContain("Held: waiting");
     expect(run("task", "show", "3").out).toContain(
@@ -2956,12 +2956,12 @@ describe("task watch", () => {
   const noise = JSON.stringify({ type: "rate_limit_event" });
 
   function makeTask(state?: "doing") {
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = openDatabase();
     const task = createTask(db, "watch me", home, "investigator");
     if (state === "doing") claimNextReadyTask(db);
     db.close();
-    process.env.ATTN_HOME = RUN_HOME;
+    process.env.SAMEBOARD_HOME = RUN_HOME;
     mkdirSync(join(home, "logs"), { recursive: true });
     return task.id;
   }
@@ -3005,7 +3005,7 @@ describe("task watch", () => {
   it("--follow waits for a log and prints what is appended", async () => {
     const id = makeTask();
     const child = spawn(process.execPath, [CLI, "task", "watch", String(id), "--follow"], {
-      env: { ...process.env, ATTN_HOME: home },
+      env: { ...process.env, SAMEBOARD_HOME: home },
     });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
@@ -3025,7 +3025,7 @@ describe("task watch", () => {
     const id = makeTask("doing");
     writeFileSync(logOf(id), init(1) + "\n" + say("working") + "\n");
     const child = spawn(process.execPath, [CLI, "task", "watch", String(id)], {
-      env: { ...process.env, ATTN_HOME: home },
+      env: { ...process.env, SAMEBOARD_HOME: home },
     });
     let out = "";
     child.stdout.on("data", (d) => (out += d));
@@ -3033,11 +3033,11 @@ describe("task watch", () => {
     await new Promise((r) => setTimeout(r, 800));
     expect(out).toContain("working");
     appendFileSync(logOf(id), say("last words") + "\n" + ended + "\n");
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = openDatabase();
     failTask(db, id, "boom");
     db.close();
-    process.env.ATTN_HOME = RUN_HOME;
+    process.env.SAMEBOARD_HOME = RUN_HOME;
     expect(await exited).toBe(0);
     expect(out).toContain("last words");
     expect(out).toContain(`Task ${id} is failed.`);
@@ -3078,7 +3078,7 @@ describe("usage", () => {
     expect(run("usage")).toEqual({
       code: 0,
       err: "",
-      out: "No agent has reported your Claude usage yet.\nattn reads it from its agents' output: it shows once one has run.\n",
+      out: "No agent has reported your Claude usage yet.\nsameboard reads it from its agents' output: it shows once one has run.\n",
     });
   });
 
@@ -3097,12 +3097,12 @@ describe("usage", () => {
     expect(lines[3]).toMatch(/^5-hour\s+36%\s+in 2 h [3-5] min(?: \d+ s)?\s+3 min(?: \d+ s)? ago$/);
     expect(lines[4]).toMatch(/^Weekly {8}0% {12}reset since last seen {2}2 d 1 h ago$/);
     expect(lines[5]).toBe("Fable weekly  not seen yet");
-    expect(lines[7]).toBe("attn reads these from its agents' output: they move only while an agent works.");
+    expect(lines[7]).toBe("sameboard reads these from its agents' output: they move only while an agent works.");
   });
 
-  it("says the hold on a limit above the limits, and in attn status, and --lift ends it (task 277)", () => {
+  it("says the hold on a limit above the limits, and in sameboard status, and --lift ends it (task 277)", () => {
     sql(`INSERT INTO holds (limit_key, since, until) VALUES ('five_hour', ${t(-5)}, ${t(90)})`);
-    const held = /^Held: 5-hour limit reached, resumes after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no task starts until then\. To lift it: attn usage --lift$/;
+    const held = /^Held: 5-hour limit reached, resumes after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no task starts until then\. To lift it: sameboard usage --lift$/;
     const usage = run("usage");
     expect(usage).toMatchObject({ code: 0, err: "" });
     expect(usage.out.split("\n")[0]).toMatch(held);
@@ -3114,10 +3114,10 @@ describe("usage", () => {
     expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "No hold to lift.\n" });
   });
 
-  it("says a threshold's hold above the limits and in attn status, and --lift ends it (task 278)", () => {
+  it("says a threshold's hold above the limits and in sameboard status, and --lift ends it (task 278)", () => {
     sql(`INSERT INTO claude_usage (key, used, resets_at, status, seen_at) VALUES ('five_hour', 0.92, ${t(90)}, 'allowed', ${t(-1)})`);
     sql(`INSERT INTO holds (kind, limit_key, since, until) VALUES ('threshold', 'five_hour', ${t(-5)}, ${t(90)})`);
-    const held = /^Held: 5-hour at 92%, starts after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no new task starts until then; answers and retries go on\. To lift it: attn usage --lift$/;
+    const held = /^Held: 5-hour at 92%, starts after (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d) \(since (\d\d:\d\d|\w{3} \d+ \w{3} \d\d:\d\d)\): no new task starts until then; answers and retries go on\. To lift it: sameboard usage --lift$/;
     expect(run("usage").out.split("\n")[0]).toMatch(held);
     expect(run("status").out.split("\n").filter((l) => l.startsWith("Held: "))).toEqual([expect.stringMatching(held)]);
     expect(run("usage", "--lift")).toEqual({ code: 0, err: "", out: "Lifted the hold on the 5-hour window: tasks start again at the daemon's next poll.\n" });
@@ -3156,7 +3156,7 @@ describe("usage", () => {
   });
 
   it("takes no argument", () => {
-    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: attn usage [--lift | --from-logs]\n" });
+    expect(run("usage", "now")).toEqual({ code: 1, out: "", err: "Usage: sameboard usage [--lift | --from-logs]\n" });
   });
 });
 
@@ -3183,7 +3183,7 @@ describe("stats", () => {
 
   // default#1: lead 100 min, 20 not started, a plan ask of 30 min and a hand-back
   // left open 20 min before the close. demo#2: lead 1 day, one ask from before kinds
-  // answered after 2 h and one answered by attn. default#3 was dropped.
+  // answered after 2 h and one answered by sameboard. default#3 was dropped.
   function prepare(): void {
     run("project", "add", "demo");
     run("task", "create", "--type", "investigator", "first task");
@@ -3219,17 +3219,17 @@ plan approval           1     30 min  2%     30 min
 hand-back               1     20 min  1%     20 min
 before kinds            1     2 h     8%     2 h
 
-Median wait per ask: 30 min. Asks per task: 1.5. Answered by attn, not counted: 1.
+Median wait per ask: 30 min. Asks per task: 1.5. Answered by sameboard, not counted: 1.
 Agent time includes queueing between runs and waiting for CI.
 Waiting on you includes time paused and time Failed before a retry.
 ${NO_USAGE}`,
     });
   });
 
-  it("counts an answer stored before the rename, with the old start, as answered by attn", () => {
+  it("counts an answer stored before the rename, with the old start, as answered by sameboard", () => {
     prepare();
     sql(`UPDATE messages SET body = '${OLD_AUTOMATIC_ANSWER_START} CI failed' WHERE body = '${AUTOMATIC_ANSWER_START} CI failed'`);
-    expect(run("stats").out).toContain("Answered by attn, not counted: 1.");
+    expect(run("stats").out).toContain("Answered by sameboard, not counted: 1.");
   });
 
   it("takes a period and a project", () => {
@@ -3299,13 +3299,13 @@ ${NO_USAGE}`,
 
   it("refuses an unknown project and an argument", () => {
     expect(run("stats", "--project", "nope")).toMatchObject({ code: 1, out: "", err: "There is no project named nope.\n" });
-    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: attn stats [--days <n>] [--project <name>]\n       attn stats --lead <task-id>\n" });
+    expect(run("stats", "extra")).toEqual({ code: 1, out: "", err: "Usage: sameboard stats [--days <n>] [--project <name>]\n       sameboard stats --lead <task-id>\n" });
   });
 
   it("only reads: the store is the same after it", () => {
     prepare();
     const dump = () => {
-      const db = new DatabaseSync(join(home, "attn.db"));
+      const db = new DatabaseSync(join(home, "sameboard.db"));
       const rows = JSON.stringify([db.prepare("SELECT * FROM tasks").all(), db.prepare("SELECT * FROM messages").all()]);
       db.close();
       return rows;
@@ -3348,7 +3348,7 @@ describe("the title of a task", () => {
       ok("Task 1 has no title now: it is named by the first line of its description.\n"),
     );
     expect(run("task", "list")).toMatchObject(ok("default#1  backlog  [🕵️ investigator] First line\n"));
-    expect(run("task", "edit", "1", "--title", "a", "--no-title").err).toMatch(/^Usage: attn task edit /);
+    expect(run("task", "edit", "1", "--title", "a", "--no-title").err).toMatch(/^Usage: sameboard task edit /);
   });
 });
 
@@ -3448,7 +3448,7 @@ describe("a reader that closes the pipe early", () => {
   function runClosed(...args: string[]): Promise<{ err: string; code: number | null }> {
     return new Promise((resolve) => {
       const child = spawn(process.execPath, [CLI, ...args], {
-        env: { ...process.env, ATTN_HOME: home },
+        env: { ...process.env, SAMEBOARD_HOME: home },
         stdio: ["ignore", "pipe", "pipe"],
       });
       child.stdout.destroy();
@@ -3468,7 +3468,7 @@ describe("a reader that closes the pipe early", () => {
 describe("a lead and its slices (ADR 0010, task 137)", () => {
   // A lead (task 1) at work with a slice (task 2) it created; the store is left closed.
   function led(use: (db: DatabaseSync, lead: number, slice: number) => void): void {
-    process.env.ATTN_HOME = home;
+    process.env.SAMEBOARD_HOME = home;
     const db = lead.openDatabase();
     try {
       const id = lead.createTask(db, "lead the tags", home, "lead").id;
@@ -3481,7 +3481,7 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
       use(db, id, slice);
     } finally {
       db.close();
-      process.env.ATTN_HOME = RUN_HOME;
+      process.env.SAMEBOARD_HOME = RUN_HOME;
     }
   }
   const woken = (db: DatabaseSync, id: number) => {
@@ -3503,29 +3503,29 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
     const leadShown = run("task", "show", "1").out;
     expect(leadShown).toContain("\nWaiting for its slices\n");
     expect(leadShown).toContain("Ask 1-1 · waiting (waiting for its slices)");
-    expect(run("ask", "show", "2-1").out).toContain("With its lead default#1, not in your queue; you can still answer it: attn task tell 2 <answer>.");
+    expect(run("ask", "show", "2-1").out).toContain("With its lead default#1, not in your queue; you can still answer it: sameboard task tell 2 <answer>.");
     expect(run("ask", "show", "1-1").out).toContain("Waiting for its slices, not for you.");
     expect(run("ask", "list", "--kind", "waiting").code).toBe(1);
   });
 
-  it("says Attn's automatic answer over an answer attn wrote itself, in task show and ask show", () => {
+  it("says Sameboard's automatic answer over an answer sameboard wrote itself, in task show and ask show", () => {
     led((db, _id, slice) => {
       lead.tellTask(db, slice, `${AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
     });
     const shown = run("task", "show", "2").out;
-    expect(shown).toContain("Attn's automatic answer");
+    expect(shown).toContain("Sameboard's automatic answer");
     expect(shown).not.toContain("Your answer");
-    expect(run("ask", "show", "2-1").out).toContain("Attn's automatic answer:\nAutomatic (attn)");
+    expect(run("ask", "show", "2-1").out).toContain("Sameboard's automatic answer:\nAutomatic (sameboard)");
   });
 
-  it("still says Attn's automatic answer over one stored before the rename, with the old start", () => {
+  it("still says Sameboard's automatic answer over one stored before the rename, with the old start", () => {
     led((db, _id, slice) => {
       lead.tellTask(db, slice, `${OLD_AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
     });
     const shown = run("task", "show", "2").out;
-    expect(shown).toContain("Attn's automatic answer");
+    expect(shown).toContain("Sameboard's automatic answer");
     expect(shown).not.toContain("Your answer");
-    expect(run("ask", "show", "2-1").out).toContain("Attn's automatic answer:\nAutomatic (Switch)");
+    expect(run("ask", "show", "2-1").out).toContain("Sameboard's automatic answer:\nAutomatic (Switch)");
   });
 
   it("says Answered by lead over a lead's answer, in task show and ask show", () => {
@@ -3579,7 +3579,7 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
       lead.closeTask(db, slice, "done");
       lead.closeTask(db, id, "done");
     });
-    expect(run("stats").out).toContain("Answered by attn, not counted: 0. Answered by a lead, not counted: 1.\n");
+    expect(run("stats").out).toContain("Answered by sameboard, not counted: 0. Answered by a lead, not counted: 1.\n");
   });
 });
 
@@ -3640,7 +3640,7 @@ describe("config", () => {
     );
     expect(run("config", "set", "model", " ")).toEqual(refused("model needs a value: give one, or unset it.\n"));
     expect(run("config", "get", "model.feature").code).toBe(1);
-    expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("attn config set <key> <value>") });
+    expect(run("config", "set", "model")).toMatchObject({ code: 1, err: expect.stringContaining("sameboard config set <key> <value>") });
     expect(run("config", "list")).toMatchObject({ out: expect.stringMatching(/^model +Claude Code's default +default\n/) });
   });
 
@@ -3688,7 +3688,7 @@ describe("config", () => {
     for (let i = 1; i <= 4; i++) run("task", "create", "--type", "investigator", "--project", i === 1 ? "default" : "demo", `t${i}`);
     run("config", "set", "permissions", "full", "--project", "demo", "--yes");
     const sqlite = (statement: string) => {
-      const db = new DatabaseSync(join(home, "attn.db"));
+      const db = new DatabaseSync(join(home, "sameboard.db"));
       db.exec(statement);
       db.close();
     };
@@ -3808,10 +3808,10 @@ describe("config", () => {
   });
 
   it("sets a repository's worktree set-up command, saying it runs unconfined, and only for a repository", () => {
-    expect(run("config", "set", "worktree.setup", "cp \"$ATTN_CHECKOUT/.env\" . && npm ci", "--repo", "acme/demo")).toEqual(
-      ok('Set worktree.setup to cp "$ATTN_CHECKOUT/.env" . && npm ci for repository acme/demo.\nThe command runs in each new worktree of the repository, unconfined, with your own permissions.\n'),
+    expect(run("config", "set", "worktree.setup", "cp \"$SAMEBOARD_CHECKOUT/.env\" . && npm ci", "--repo", "acme/demo")).toEqual(
+      ok('Set worktree.setup to cp "$SAMEBOARD_CHECKOUT/.env" . && npm ci for repository acme/demo.\nThe command runs in each new worktree of the repository, unconfined, with your own permissions.\n'),
     );
-    expect(run("config", "get", "worktree.setup", "--repo", "acme/demo")).toEqual(ok('cp "$ATTN_CHECKOUT/.env" . && npm ci (repository acme/demo)\n'));
+    expect(run("config", "get", "worktree.setup", "--repo", "acme/demo")).toEqual(ok('cp "$SAMEBOARD_CHECKOUT/.env" . && npm ci (repository acme/demo)\n'));
     expect(run("config", "set", "worktree.setup", "npm ci")).toEqual(refused("worktree.setup cannot be set for a user: only for a repository.\n"));
   });
 

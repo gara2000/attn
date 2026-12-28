@@ -39,7 +39,7 @@ import { RUN_HOME } from "./run-home.js";
 // An answer from the phone, as the core decides it (ADR 0017, task 322): no network.
 const PHONE = 111;
 const STRANGER = 999;
-const BOT = "attn_test_bot";
+const BOT = "sameboard_test_bot";
 let home: string;
 let work: string;
 let db: DatabaseSync;
@@ -47,8 +47,8 @@ let nextUpdate = 1;
 let nextTelegramId = 100;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-phone-answers-")));
-  process.env.ATTN_HOME = home;
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-phone-answers-")));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
@@ -57,7 +57,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -200,7 +200,7 @@ describe("bot commands", () => {
   it("takes a reply that is one command (with digits, with @bot) as the command, and answers with any other reply", () => {
     const id = working();
     sentAsk(id, "Q?", "question", [570]);
-    for (const body of ["/asks", "/help@attn_test_bot", "/help2", "/start"]) {
+    for (const body of ["/asks", "/help@sameboard_test_bot", "/help2", "/start"]) {
       expect(handleUpdate(db, reply(PHONE, body, 570)).log.join()).not.toContain("answer to");
     }
     expect(handleUpdate(db, reply(PHONE, "/help2", 570)).replies).toEqual([{ chatId: PHONE, text: HELP_TEXT }]);

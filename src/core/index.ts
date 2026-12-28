@@ -243,7 +243,7 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE pull_requests ADD COLUMN nudged_head TEXT;
    ALTER TABLE pull_requests ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0`,
   // A task's conversation (ADR 0006): one ordered list of messages, in id order.
-  // Kinds: the agent's questions (ask) and notes, the developer's messages, attn's
+  // Kinds: the agent's questions (ask) and notes, the developer's messages, sameboard's
   // own lines. A developer message records the question it answers (NULL: context)
   // and when it was handed to the agent. A question is open while no message answers
   // it; the first trigger keeps one open question per task, as the unique index on
@@ -331,7 +331,7 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
-  // The type of a task (ADR 0008): the name of one of the types built into attn, or
+  // The type of a task (ADR 0008): the name of one of the types built into sameboard, or
   // NULL for none. The store does not list the types, so it does not check the name.
   `ALTER TABLE tasks ADD COLUMN type TEXT`,
   // A sighting: the agent of another task saw a triage task's problem again and said
@@ -405,9 +405,9 @@ const MIGRATIONS: string[] = [
   // kept, and ids are never reused. Three columns come with it. On a question: when its
   // task's lead passed it on to the developer and the lead's recommendation, written
   // together, once. On an answer: the lead's task that wrote it (NULL: the developer, or
-  // Attn itself). "With its lead" is not stored: it is worked out (WAITS_FOR_LEAD).
+  // Sameboard itself). "With its lead" is not stored: it is worked out (WAITS_FOR_LEAD).
   // lead_events is what a lead is told at its next wake: one row per thing that happened
-  // to a task it created, written by the core where it happens, stamped told when attn
+  // to a task it created, written by the core where it happens, stamped told when sameboard
   // answers the lead's waiting ask with it. Its kinds are the core's, not checked here.
   `PRAGMA defer_foreign_keys = ON;
    CREATE TEMP TABLE messages_copy AS SELECT * FROM messages;
@@ -531,11 +531,11 @@ const MIGRATIONS: string[] = [
   // one row each as the daemon read it from GitHub's review threads, comments of a review
   // not yet submitted never recorded: its GitHub id (`databaseId`, what a reply names), its
   // thread, file, line (null for a comment on the whole file; an outdated one's original
-  // line), author and text as last read, when GitHub says it was written and when attn
+  // line), author and text as last read, when GitHub says it was written and when sameboard
   // first saw it (the quiet moment is measured on that), when it was told to the task's
-  // agent, or why it never will be (there at attn's first read; its thread resolved, or the
-  // comment gone, before it was told), and whether attn posted it (slice 3).
-  // `comments_read_at` on the pull request says when attn first read its comments: null
+  // agent, or why it never will be (there at sameboard's first read; its thread resolved, or the
+  // comment gone, before it was told), and whether sameboard posted it (slice 3).
+  // `comments_read_at` on the pull request says when sameboard first read its comments: null
   // means the next read is a first one, whose comments are recorded and not told.
   `CREATE TABLE review_comments (
      id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -559,7 +559,7 @@ const MIGRATIONS: string[] = [
   // When `reply_comment` began posting a reply to this comment and its outcome is not yet
   // recorded (task 266): set just before the post, cleared once the reply is recorded or GitHub
   // refuses it. Left set when the post's time limit ran out, or the daemon stopped mid-post: a
-  // comment ending with REPLY_FOOTER read later in its thread is then attn's own reply.
+  // comment ending with REPLY_FOOTER read later in its thread is then sameboard's own reply.
   `ALTER TABLE review_comments ADD COLUMN reply_tried_at TEXT`,
   // What each turn of a task's agent consumed (decision 1 and m1 of the Brief of
   // cost-tracking#119, task 272): one row per result line and per model that grew, its
@@ -729,31 +729,31 @@ const MIGRATIONS: string[] = [
 ];
 
 /**
- * The data directory: ATTN_HOME, else ~/.attn, or an existing ~/.switch used in place
- * when there is no ~/.attn, until `attn move-store` moves it (src/core/old-store.ts).
+ * The data directory: SAMEBOARD_HOME, else ~/.sameboard, or an existing ~/.sameboard used in place
+ * when there is no ~/.sameboard, until `sameboard move-store` moves it (src/core/old-store.ts).
  */
-export function attnHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  return env("HOME", vars) || newOrOld(home, ".attn", ".switch");
+export function sameboardHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {
+  return env("HOME", vars) || newOrOld(home, ".sameboard", ".attn");
 }
 
 /**
  * The file that makes a directory an agent's home: the daemon gives each agent a
- * directory holding it as its ATTN_HOME, and the CLI refuses to work in one, so an
+ * directory holding it as its SAMEBOARD_HOME, and the CLI refuses to work in one, so an
  * agent cannot change the live data (agents use the MCP tools).
  */
-export const AGENT_HOME_MARKER = ".attn-agent-home";
+export const AGENT_HOME_MARKER = ".sameboard-agent-home";
 
 export function isAgentHome(home: string): boolean {
   return existsSync(join(home, AGENT_HOME_MARKER));
 }
 
-/** The database file in `home`: attn.db, or an existing switch.db used in place when there is no attn.db, until `attn move-store`. */
+/** The database file in `home`: sameboard.db, or an existing sameboard.db used in place when there is no sameboard.db, until `sameboard move-store`. */
 export function databasePath(home: string): string {
-  return newOrOld(home, "attn.db", "switch.db");
+  return newOrOld(home, "sameboard.db", "attn.db");
 }
 
 export function openDatabase(): DatabaseSync {
-  const home = attnHome();
+  const home = sameboardHome();
   mkdirSync(home, { recursive: true });
   const db = new DatabaseSync(databasePath(home), { timeout: 5000 });
   try {
@@ -772,8 +772,8 @@ export function openDatabase(): DatabaseSync {
 
 /** How many copies of the database, taken before schema changes, are kept. */
 const KEPT_BACKUPS = 5;
-// New copies are named attn-v…; those named switch-v… before the rename are kept, and counted.
-const BACKUP_NAME = /^(?:attn|switch)-v\d+-(\d{8}T\d{9}Z)\.db$/;
+// New copies are named sameboard-v…; those named sameboard-v… before the rename are kept, and counted.
+const BACKUP_NAME = /^(?:sameboard|attn)-v\d+-(\d{8}T\d{9}Z)\.db$/;
 
 function migrate(db: DatabaseSync, home: string): void {
   const row = db.prepare("PRAGMA user_version").get() as { user_version: number };
@@ -844,7 +844,7 @@ export function runningDaemon(home: string): { pid: number; version: string } | 
 export class SchemaStepRefusedError extends Error {
   constructor(running: { pid: number; version: string }, installed: string) {
     super(
-      `The running daemon (pid ${running.pid}) is ${running.version}; ${installed} is installed and must upgrade the store first. Run: attn restart`,
+      `The running daemon (pid ${running.pid}) is ${running.version}; ${installed} is installed and must upgrade the store first. Run: sameboard restart`,
     );
     this.name = "SchemaStepRefusedError";
   }
@@ -854,7 +854,7 @@ export class SchemaStepRefusedError extends Error {
 export class NewerStoreError extends Error {
   constructor(store: number, known: number) {
     super(
-      `This store was written by a newer attn (schema ${store}; this build knows ${known}). Upgrade: npm i -g attn@latest`,
+      `This store was written by a newer sameboard (schema ${store}; this build knows ${known}). Upgrade: npm i -g sameboard@latest`,
     );
     this.name = "NewerStoreError";
   }
@@ -865,7 +865,7 @@ function backUp(db: DatabaseSync, home: string, version: number): string {
   const dir = join(home, "backups");
   // 2026-11-25T19:30:05.123Z -> 20261125T193005123Z
   const stamp = new Date().toISOString().replace(/[-:.]/g, "");
-  const path = join(dir, `attn-v${version}-${stamp}.db`);
+  const path = join(dir, `sameboard-v${version}-${stamp}.db`);
   try {
     mkdirSync(dir, { recursive: true });
     db.prepare("VACUUM INTO ?").run(path);
@@ -1117,7 +1117,7 @@ export class TaskDirFixedError extends Error {
 /** A closed task whose type no longer exists (a custom type removed since), refused a reopen. */
 export class TypeGoneError extends Error {
   constructor(taskId: number, type: string) {
-    super(`Task ${taskId} cannot be reopened: its type "${type}" no longer exists. Add it again with attn type add, then reopen the task.`);
+    super(`Task ${taskId} cannot be reopened: its type "${type}" no longer exists. Add it again with sameboard type add, then reopen the task.`);
     this.name = "TypeGoneError";
   }
 }
@@ -2089,7 +2089,7 @@ export class TaskNotInBacklogError extends Error {
 }
 
 // Release a Backlog task: set it Ready, so the daemon can claim it. Only Backlog tasks,
-// and a human task in Doing (m2 of ADR 0018), put back to Ready with attn's line
+// and a human task in Doing (m2 of ADR 0018), put back to Ready with sameboard's line
 // (PUT_BACK_LINE); a release from the Backlog writes no line, for any type.
 export function readyTask(db: DatabaseSync, id: number): Task {
   db.exec("BEGIN IMMEDIATE");
@@ -2128,7 +2128,7 @@ export type DeveloperAction = "start" | "link";
 export class NotHumanTaskError extends Error {
   constructor(task: { id: number; project: string; type: string }, action: DeveloperAction = "start") {
     const why = { start: "the daemon starts it when it is Ready", link: "its agent registers its own pull requests" }[action];
-    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: ${why}. attn task ${action} is for a task you work yourself.`);
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: ${why}. sameboard task ${action} is for a task you work yourself.`);
     this.name = "NotHumanTaskError";
   }
 }
@@ -2147,7 +2147,7 @@ export class TaskHeldError extends Error {
   }
 }
 
-// The developer starts a Ready human task (ADR 0018): Doing, with attn's line
+// The developer starts a Ready human task (ADR 0018): Doing, with sameboard's line
 // (STARTED_LINE). Refused for a task of another type (the daemon starts those), for a
 // task not Ready, and for a held one. No start time is stamped and no session made:
 // `started_at` says an agent ran, which every "never started" rule reads.
@@ -2175,7 +2175,7 @@ export interface Resume {
   label: string;
   question: string;
   answer: string;
-  /** The lead whose agent wrote the answer (answer_task); null for the developer's and attn's own. */
+  /** The lead whose agent wrote the answer (answer_task); null for the developer's and sameboard's own. */
   answeredBy: { id: number; project: string } | null;
 }
 
@@ -2327,7 +2327,7 @@ export class TaskNotFailedError extends Error {
   }
 }
 
-// Put a Failed task back to Ready and clear its failure reason, with attn's line in
+// Put a Failed task back to Ready and clear its failure reason, with sameboard's line in
 // its conversation (the end of the time it spent Failed, for `flowStats`). Its session id
 // stays, so the next run resumes that session; with `fresh` it is cleared, so the
 // next run starts a new session from the description, like a task never started.
@@ -2400,7 +2400,7 @@ export function reopenPreview(db: DatabaseSync, id: number): TaskRef[] {
 // resume, on its open ask when the close left one (else paused, the last ask only in the
 // conversation), or to the Backlog when it never started (no session). Its `reopened_at`
 // is set (the merge rule counts only pull requests registered from then on, its pull
-// requests still open re-dated to it so that they carry over), attn's line is
+// requests still open re-dated to it so that they carry over), sameboard's line is
 // written in its conversation, and, for a slice of an open lead, its open ask is passed
 // on to the developer and the lead told, without being woken (kind `reopened`). Returns
 // the task and the tasks that depend on it and are held again by it (`HELD`): Ready,
@@ -2481,10 +2481,10 @@ export function closedTasksWithWorktree(db: DatabaseSync): Task[] {
   return rows.map(toTask);
 }
 
-/** How the line attn writes in a task's conversation when it fails starts; the reason follows. */
+/** How the line sameboard writes in a task's conversation when it fails starts; the reason follows. */
 export const FAILED_LINE_START = "Failed: ";
 
-/** The line attn writes in a task's conversation when the developer retries it. */
+/** The line sameboard writes in a task's conversation when the developer retries it. */
 // The system line a close writes: who closed it is "you" (the developer), "merge" (the
 // daemon, for a merged pull request) or an agent's name, `<project>#<n>`, as the caller says.
 export type CloseActor = string;
@@ -2493,21 +2493,21 @@ export const CLOSED_LINE_START = "Closed as ";
 export const closedLine = (outcome: CloseOutcome, by: CloseActor): string =>
   by === "merge" ? `${CLOSED_LINE_START}${outcome === "done" ? "Done" : "Dropped"}: pull request merged` : `${CLOSED_LINE_START}${outcome === "done" ? "Done" : "Dropped"} by ${by}`;
 export const retriedLine = (fresh: boolean): string => (fresh ? "Retried by you, fresh" : "Retried by you");
-/** The line attn writes in a task's conversation when the developer reopens it. */
+/** The line sameboard writes in a task's conversation when the developer reopens it. */
 export const REOPENED_LINE = "Reopened by you";
-/** The line attn writes in a human task's conversation when the developer starts it (Ready to Doing, `startTask`). */
+/** The line sameboard writes in a human task's conversation when the developer starts it (Ready to Doing, `startTask`). */
 export const STARTED_LINE = "Started by you";
-/** The line attn writes in a human task's conversation when the developer puts it back from Doing to Ready (`readyTask`). */
+/** The line sameboard writes in a human task's conversation when the developer puts it back from Doing to Ready (`readyTask`). */
 export const PUT_BACK_LINE = "Put back to Ready by you";
 /** What the line of a hand-over begins with: a human task given to an agent (`changeTask`, decision 6 of ADR 0018). */
 export const HANDED_OVER_LINE_START = "Handed by you to ";
-/** The line attn writes when the developer hands a human task to an agent of `type`, on its own `model` or the default. */
+/** The line sameboard writes when the developer hands a human task to an agent of `type`, on its own `model` or the default. */
 export const handedOverLine = (type: string, model: string | null): string =>
   `${HANDED_OVER_LINE_START}${article(type)} ${type} agent, on ${model === null ? "the default model" : `model ${model}`}`;
-/** The line attn writes when the developer makes an agent's task never started their own (decision 7 of ADR 0018). */
+/** The line sameboard writes when the developer makes an agent's task never started their own (decision 7 of ADR 0018). */
 export const madeYoursLine = (was: string): string => `Made your own task by you (was ${was})`;
 
-// Fail a task only if it is Doing, with attn's line in its conversation (from which
+// Fail a task only if it is Doing, with sameboard's line in its conversation (from which
 // `flowStats` measures the time it spent Failed). Returns whether anything changed.
 export function failTask(db: DatabaseSync, id: number, reason: string, options: { forgetSession?: boolean } = {}): boolean {
   // With `forgetSession` the session id is cleared, for a first start whose agent never
@@ -2524,12 +2524,12 @@ export function failTask(db: DatabaseSync, id: number, reason: string, options: 
   });
 }
 
-/** The line attn writes in a task's conversation when it resumes an agent that stopped without asking. */
+/** The line sameboard writes in a task's conversation when it resumes an agent that stopped without asking. */
 export const resumedWithoutAskLine = (retry: number, max: number): string =>
-  `The agent stopped without asking; attn resumed it (${retry} of ${max}).`;
+  `The agent stopped without asking; sameboard resumed it (${retry} of ${max}).`;
 
 // Record that a Doing task's agent ended its turn without asking and is being resumed
-// by attn itself: a line in its conversation, the task staying Doing. Returns whether
+// by sameboard itself: a line in its conversation, the task staying Doing. Returns whether
 // anything was recorded: a task no longer Doing is not resumed.
 export function recordAutomaticRetry(db: DatabaseSync, id: number, retry: number, max: number): boolean {
   return inTransaction(db, () => {
@@ -2586,7 +2586,7 @@ export function interruptDoingTasks(db: DatabaseSync): number {
   });
 }
 
-/** The line attn writes in a task's conversation when the developer pauses it. */
+/** The line sameboard writes in a task's conversation when the developer pauses it. */
 export const PAUSED_LINE = "Paused by you";
 
 // How a task's state reads in a sentence: "is in attention", "is failed".
@@ -2633,7 +2633,7 @@ export function pauseRequested(db: DatabaseSync, id: number): boolean {
 }
 
 // Pause a Doing task the developer asked to pause, its agent being gone: Attention,
-// with attn's line in its conversation, together or not at all. Its session stays,
+// with sameboard's line in its conversation, together or not at all. Its session stays,
 // to be resumed by the next message; with `forgetSession` it is cleared, for a first
 // run whose agent never took its prompt. Returns whether anything changed: a task that
 // asked its question first is in Attention already and is not paused.
@@ -2671,7 +2671,7 @@ export interface PausedTask {
 }
 
 /**
- * The order of what waits for the developer, for the page and `attn ask list` alike:
+ * The order of what waits for the developer, for the page and `sameboard ask list` alike:
  * the task's priority, highest first, then the oldest ask (or the oldest pause) first.
  */
 export function compareWaiting(a: { priority: Priority; createdAt: string }, b: { priority: Priority; createdAt: string }): number {
@@ -2751,7 +2751,7 @@ export function markHandedOver(db: DatabaseSync, ids: readonly number[]): void {
  * What an ask wants from the developer: a decision or information (`question`), a
  * plan approved (`plan`), finished work checked (`handback`). The fourth wants nothing
  * from them: `waiting` is the ask a lead ends its turn on while it waits for its slices
- * (ADR 0010), which attn answers itself and no list of what waits for the developer holds.
+ * (ADR 0010), which sameboard answers itself and no list of what waits for the developer holds.
  */
 export type AskKind = "question" | "plan" | "handback" | "waiting";
 
@@ -3213,7 +3213,7 @@ export interface AnsweredAsk extends Ask {
 export interface TaskAsk extends Ask {
   answer: string | null;
   answeredAt: string | null;
-  /** The lead whose agent wrote the answer (answer_task); null for the developer's and attn's own, and while it is open. */
+  /** The lead whose agent wrote the answer (answer_task); null for the developer's and sameboard's own, and while it is open. */
   answeredBy: { id: number; project: string } | null;
 }
 
@@ -3239,7 +3239,7 @@ export function listAsksForTask(db: DatabaseSync, taskId: number): TaskAsk[] {
 
 /**
  * Who wrote a message of a task's conversation: the agent (`question` through ask,
- * `note`), the developer (`developer`), or attn itself (`system`).
+ * `note`), the developer (`developer`), or sameboard itself (`system`).
  */
 export type MessageKind = "question" | "note" | "developer" | "system";
 
@@ -3268,7 +3268,7 @@ export interface Message {
   passedAt: string | null;
   /** The lead's recommendation on a question it passed on; null otherwise. */
   recommendation: string | null;
-  /** The lead whose agent wrote an answer (answer_task); null for the developer's and attn's own, and for every other message. */
+  /** The lead whose agent wrote an answer (answer_task); null for the developer's and sameboard's own, and for every other message. */
   answeredBy: { id: number; project: string } | null;
 }
 
@@ -3377,7 +3377,7 @@ export class EmptyMessageError extends Error {
 /** A message to a human task (ADR 0018), which no agent reads: the developer writes notes on it instead (decision 15). */
 export class HumanTaskTellError extends Error {
   constructor(task: { id: number; project: string; type: string }) {
-    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: no agent reads messages on it. Write a note with attn task note ${task.id}.`);
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: no agent reads messages on it. Write a note with sameboard task note ${task.id}.`);
     this.name = "HumanTaskTellError";
   }
 }
@@ -3385,7 +3385,7 @@ export class HumanTaskTellError extends Error {
 /** A note asked of an agent's task: notes are on human tasks only, and what the developer writes to an agent is a message (decision 10). */
 export class NotHumanNoteError extends Error {
   constructor(task: { id: number; project: string; type: string }) {
-    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: notes are for a task you work yourself. Write to its agent with attn task tell ${task.id}.`);
+    super(`${task.project}#${task.id} is ${article(task.type)} ${task.type} task: notes are for a task you work yourself. Write to its agent with sameboard task tell ${task.id}.`);
     this.name = "NotHumanNoteError";
   }
 }
@@ -4175,7 +4175,7 @@ export interface LeadEvent {
   ask: { label: string; kind: AskKind; question: string; passedAt: string | null; attachments: Attachment[] } | null;
   /**
    * The ask's answer: for `answered`, the developer's; for `asked`, the one it got
-   * before the lead was told (the developer's, or attn's own), null while it is open.
+   * before the lead was told (the developer's, or sameboard's own), null while it is open.
    */
   answer: string | null;
   /** The answer's attachments; empty when it has none or there is no answer. */
@@ -4317,7 +4317,7 @@ export function recordConversationSize(db: DatabaseSync, taskId: number, tokens:
  * conversation (D1 of lead-optimization#195): the task is a lead, the ask is of kind
  * `waiting`, and the lead was told its conversation is over its limit (`limit_told_at`)
  * before it made that ask, so in the run that was told or later. Whether the answer is
- * attn's own wake, and not the developer's, is for the caller to judge. When it renews,
+ * sameboard's own wake, and not the developer's, is for the caller to judge. When it renews,
  * the number of the lead's task doc `Brief`, or null when it has none.
  */
 export function leadRenewal(db: DatabaseSync, taskId: number, askId: number): { brief: number | null } | undefined {
@@ -4391,7 +4391,7 @@ export class NoSliceAskError extends Error {
       `Refused: ${task.project}#${task.id} is ${inState(task.state)} and has no ask waiting` +
         (last === undefined
           ? "."
-          : `: its ask ${last} was answered meanwhile, by the developer or by attn itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
+          : `: its ask ${last} was answered meanwhile, by the developer or by sameboard itself. Read the answer with task_read and take it into account; there is nothing left to answer.`) +
         " Nothing was changed.",
     );
     this.name = "NoSliceAskError";
@@ -4472,7 +4472,7 @@ function sliceAskOf(db: DatabaseSync, leadId: number, taskId: number, tool: Lead
 // decision 11): the path of `tellTask`, the answer stored with the lead's task as its
 // author, the task back in Ready and resumed first, its approvals withdrawn, together
 // or not at all. Refused for a caller that is not a lead at work, a task it did not
-// create, a task with no ask waiting (the developer or attn answered meanwhile) and
+// create, a task with no ask waiting (the developer or sameboard answered meanwhile) and
 // an ask it already passed on. A plan or a hand-back takes the lead's verdict, approved or
 // sent back, recorded with the answer (task 430); a question takes none.
 export function answerTaskForLead(
@@ -4526,7 +4526,7 @@ export function passToDeveloper(db: DatabaseSync, leadId: number, taskId: number
   });
 }
 
-// The lines attn writes in a task's conversation about an approval: together they
+// The lines sameboard writes in a task's conversation about an approval: together they
 // are its history, and the last of them says where it stands.
 const approvedLine = (name: string, head: string): string => `Approved ${name} at ${shortHash(head)}`;
 const withdrawnLine = (name: string, why: string): string => `Approval of ${name} withdrawn${why}`;
@@ -4698,7 +4698,7 @@ export function mergeQueues(db: DatabaseSync): PullRequest[][] {
   return [...queues.values()];
 }
 
-/** The line attn writes in a task's conversation when it has merged its pull request. */
+/** The line sameboard writes in a task's conversation when it has merged its pull request. */
 const mergedLine = (name: string, head: string, method: MergeMethod): string =>
   `Merged ${name} ${method === "merge" ? "" : `by ${method} `}at ${shortHash(head)}, the commit approved`;
 
@@ -4793,7 +4793,7 @@ export function askResolution(
   });
 }
 
-/** The line attn writes in a task's conversation when it accepts a resolution and carries the approval to it. */
+/** The line sameboard writes in a task's conversation when it accepts a resolution and carries the approval to it. */
 const carriedLine = (url: string, from: string, to: string, base: string, conflicted: string[]): string =>
   `Resolution of ${pullRequestName(url)} accepted: merge commit ${shortHash(to)} of ${base} on ${shortHash(from)}, the commit approved; the approval is carried to it. ` +
   (conflicted.length === 0
@@ -5066,7 +5066,7 @@ export function trustedAuthor(association: string | null): boolean {
 const HELD_BACK_NAMED = 10;
 
 /**
- * The line attn writes in a task's conversation when comments on `name` were held back from its
+ * The line sameboard writes in a task's conversation when comments on `name` were held back from its
  * agent (task 371): each comment's number, author, association and place, never its text, which
  * the agent could read there with `task_read`.
  */
@@ -5121,7 +5121,7 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
           continue;
         }
         if (c.body.trimEnd().endsWith(REPLY_FOOTER) && tried.get(pullRequestId, thread.id) !== undefined) {
-          // attn's own reply, posted but not recorded (a time-out, or the daemon stopped mid-post).
+          // sameboard's own reply, posted but not recorded (a time-out, or the daemon stopped mid-post).
           ownReply.run(pullRequestId, c.githubId, thread.id, thread.path, thread.line, thread.outdated ? 1 : 0, c.author, c.body, c.createdAt);
           db.prepare("UPDATE review_comments SET reply_tried_at = NULL WHERE pull_request_id = ? AND thread = ?").run(pullRequestId, thread.id);
           continue;
@@ -5138,7 +5138,7 @@ export function recordReviewComments(db: DatabaseSync, pullRequestId: number, th
         ).run(pullRequestId, thread.id);
       }
     }
-    // attn's own replies (`posted`, slice 3) are never to be told, nor marked.
+    // sameboard's own replies (`posted`, slice 3) are never to be told, nor marked.
     const untold = "pull_request_id = ? AND told_at IS NULL AND not_sent IS NULL AND posted = 0";
     if (first) {
       db.prepare(`UPDATE review_comments SET not_sent = 'existing' WHERE ${untold}`).run(pullRequestId);
@@ -5169,7 +5169,7 @@ export interface ToldThread {
   line: number | null;
   outdated: boolean;
   /**
-   * `githubId` is what `reply_comment` takes; `posted` marks a reply attn posted (slice 3). A comment
+   * `githubId` is what `reply_comment` takes; `posted` marks a reply sameboard posted (slice 3). A comment
    * of an author who may not write to the repository is `{ heldBack: true }`, with neither its
    * author, its text nor its number (task 371).
    */
@@ -5262,7 +5262,7 @@ export function sendReviewComments(
 
 /** The longest reply `reply_comment` posts, the footer apart (decision 6 of main#248's Brief; a constant). */
 export const MAX_REPLY = 500;
-/** The line attn adds under every reply it posts, after a blank line (slice 3 of main#248; a constant). */
+/** The line sameboard adds under every reply it posts, after a blank line (slice 3 of main#248; a constant). */
 export const REPLY_FOOTER = "🤖 AI generated";
 
 /** A reply `reply_comment` refuses for its text: empty, or over MAX_REPLY characters. */
@@ -5277,19 +5277,19 @@ export class ReplyTextError extends Error {
   }
 }
 
-/** A comment `reply_comment` refuses: not one attn sent to the calling task, on one of its pull requests. */
+/** A comment `reply_comment` refuses: not one sameboard sent to the calling task, on one of its pull requests. */
 export class NotYourCommentError extends Error {
   constructor(comment: number) {
-    super(`Comment ${comment} was not sent to this task: reply only to a comment whose number an automatic answer of attn gave you.`);
+    super(`Comment ${comment} was not sent to this task: reply only to a comment whose number an automatic answer of sameboard gave you.`);
     this.name = "NotYourCommentError";
   }
 }
 
-/** A comment `reply_comment` refuses: attn's reply is already after it in its thread, and nobody wrote since (task 266). */
+/** A comment `reply_comment` refuses: sameboard's reply is already after it in its thread, and nobody wrote since (task 266). */
 export class AlreadyRepliedError extends Error {
   constructor(comment: number) {
     super(
-      `Comment ${comment} already has attn's reply after it, and nobody wrote in its thread since: nothing was posted. Do not reply to it again; a new comment in the thread will be sent to you.`,
+      `Comment ${comment} already has sameboard's reply after it, and nobody wrote in its thread since: nothing was posted. Do not reply to it again; a new comment in the thread will be sent to you.`,
     );
     this.name = "AlreadyRepliedError";
   }
@@ -5319,7 +5319,7 @@ export interface ReplyTarget {
 }
 
 /**
- * The comment of GitHub id `comment` that attn sent to task `taskId` (told to its agent, on a pull
+ * The comment of GitHub id `comment` that sameboard sent to task `taskId` (told to its agent, on a pull
  * request registered on it), else NotYourCommentError (m8 of main#248's Brief).
  */
 export function replyTarget(db: DatabaseSync, taskId: number, comment: number): ReplyTarget {
@@ -5334,7 +5334,7 @@ export function replyTarget(db: DatabaseSync, taskId: number, comment: number): 
     | { pull_request_id: number; url: string; github_id: number; thread: string; path: string; line: number | null; outdated: number }
     | undefined;
   if (row === undefined) throw new NotYourCommentError(comment);
-  // The last comment after it in its thread, deleted ones left out: attn's reply means already answered.
+  // The last comment after it in its thread, deleted ones left out: sameboard's reply means already answered.
   const last = db
     .prepare(
       `SELECT c.posted FROM review_comments c, review_comments t
@@ -5357,8 +5357,8 @@ export function replyTarget(db: DatabaseSync, taskId: number, comment: number): 
 }
 
 /**
- * Record a reply attn posted in the thread of `target` as attn's own (`posted`): it is never told
- * to an agent, and is shown as attn's in the thread of a later comment. When the pull request check
+ * Record a reply sameboard posted in the thread of `target` as sameboard's own (`posted`): it is never told
+ * to an agent, and is shown as sameboard's in the thread of a later comment. When the pull request check
  * read it from GitHub first, its row is marked instead.
  */
 export function recordPostedReply(
@@ -5431,7 +5431,7 @@ export interface TaskTimes {
   agentMs: number;
   /** The time the task waited on the developer: its asks counted, its pauses and its time Failed, each moment once. */
   waitingMs: number;
-  /** Asks left to the developer: those attn answered itself are not counted. */
+  /** Asks left to the developer: those sameboard answered itself are not counted. */
   asks: number;
 }
 
@@ -5456,7 +5456,7 @@ export interface FlowStats {
   byKind: KindWait[];
   /** The median wait of the asks counted; null when there is none. */
   medianWaitMs: number | null;
-  /** Asks attn answered itself (`isAutomatic`): in no count, their time left to the agent. */
+  /** Asks sameboard answered itself (`isAutomatic`): in no count, their time left to the agent. */
   automatic: number;
   /** Asks a lead answered (answer_task): in no count either, their time left to the agent. */
   byLead: number;
@@ -5506,11 +5506,11 @@ function median(values: number[]): number {
 // An ask's wait runs from its question to its answer, or to the task's close when
 // it was never answered, less the time the task stood approved while a hand-back
 // waited (ADR 0009: it waits to merge, not for the developer). A task's time paused
-// (from attn's `Paused by you` line to the developer's message that resumes it, or
-// to the close), less the time it stood approved, and its time Failed (from attn's
+// (from sameboard's `Paused by you` line to the developer's message that resumes it, or
+// to the close), less the time it stood approved, and its time Failed (from sameboard's
 // `Failed: …` line to its `Retried by you` line, or to the close) wait on the developer
 // too: a task's waiting is every moment of these, counted once. A failure from before
-// those lines were written is not seen, and stays the agent's. An ask whose answer `isAutomatic` says attn wrote (the
+// those lines were written is not seen, and stays the agent's. An ask whose answer `isAutomatic` says sameboard wrote (the
 // caller knows the text; the core does not) is not the developer's: it is left out
 // of the asks, the waits and the medians. So is an ask a lead answered, and a lead's own
 // `waiting` asks; an ask a lead passed on waits from when it was passed. Kinds are read as stored, so an ask from
@@ -5810,7 +5810,7 @@ export class UnknownProjectError extends Error {
 
 export class ProjectArchivedError extends Error {
   constructor(name: string) {
-    super(`Project ${name} is archived; restore it first (attn project restore ${name}).`);
+    super(`Project ${name} is archived; restore it first (sameboard project restore ${name}).`);
     this.name = "ProjectArchivedError";
   }
 }
@@ -5854,7 +5854,7 @@ export class ProjectHasTasksError extends Error {
 
 export class ProjectHasDocsError extends Error {
   constructor(name: string) {
-    super(`Project ${name} has docs, so it cannot be removed; remove them (attn doc remove) or archive it instead.`);
+    super(`Project ${name} has docs, so it cannot be removed; remove them (sameboard doc remove) or archive it instead.`);
     this.name = "ProjectHasDocsError";
   }
 }
@@ -6517,7 +6517,7 @@ export function removeDoc(db: DatabaseSync, id: number): Doc {
 }
 
 /**
- * The limits of the Claude subscription attn knows by name, in the order they are
+ * The limits of the Claude subscription sameboard knows by name, in the order they are
  * shown, by Claude Code's key for each. `seven_day_overage_included` is given by Fable
  * runs alone, which is why it is read as Fable's weekly limit (task 216): Claude Code
  * documents none of these keys. A limit with another key is shown under that key.
@@ -6728,7 +6728,7 @@ export function usageText(t: UsageTotals): string {
 /** The days `usageSummary` shows, today included (m5). */
 export const USAGE_DAYS = 14;
 
-/** What the recorded usage came to, as `GET /api/usage/totals` and `attn stats` show it; every sum of `runs` is made here. */
+/** What the recorded usage came to, as `GET /api/usage/totals` and `sameboard stats` show it; every sum of `runs` is made here. */
 export interface UsageSummary {
   /** Whether no row is recorded at all. */
   empty: boolean;
@@ -6848,7 +6848,7 @@ export interface HumanTaskTimes {
   doingMs: number;
 }
 
-/** What `attn stats --lead` shows: every figure is made by `leadStats`, and nowhere else. */
+/** What `sameboard stats --lead` shows: every figure is made by `leadStats`, and nowhere else. */
 export interface LeadStats {
   lead: { id: number; project: string; title: string };
   /**
@@ -6886,7 +6886,7 @@ export interface LeadStats {
     byDay: ({ day: string; heldMs: number } & WaitFigures)[];
     /** Asks still with the lead now: neither answered nor passed on. */
     open: number;
-    /** Asks the developer or attn answered before the lead acted. */
+    /** Asks the developer or sameboard answered before the lead acted. */
     answeredElsewhere: number;
   } | null;
   /** From the lead's passing an ask on to the developer's answer; null when it passed none. */
@@ -6895,7 +6895,7 @@ export interface LeadStats {
     /** The asks passed on that the developer answered; null when none yet. */
     answered: WaitFigures | null;
     open: number;
-    /** Passed on, then answered by attn itself (`isAutomatic`): not counted. */
+    /** Passed on, then answered by sameboard itself (`isAutomatic`): not counted. */
     automatic: number;
     /** Per kind of ask, the developer's answers and those that were `APPROVED` alone (task 430); kinds with none left out. */
     byKind: { kind: Exclude<AskKind, "waiting">; answered: number; approved: number }[];
@@ -6935,7 +6935,7 @@ export class NotALeadError extends Error {
  * their whole life. An ask is with the lead from its creation to the lead's answer (`answered_by`)
  * or its passing on (`passed_at`); the part of it inside a hold that stops runs (kinds `limit`,
  * `turns`, `stop`, to the earlier of `until` and `lifted_at`) is told apart. A passed ask is with the
- * developer from its passing to their answer; one attn answered (`isAutomatic`) is not counted. A
+ * developer from its passing to their answer; one sameboard answered (`isAutomatic`) is not counted. A
  * slice's round is one ask of a kind; the lead sent it back when it answered it and the slice asked
  * again in that phase; since task 430 the lead's answer records its verdict, read instead when it is
  * there. The developer corrected it when they answered with anything but `APPROVED`. It only reads.
@@ -7165,7 +7165,7 @@ export interface Hold {
 /** The key a hold is recorded under when no line of the run named its limit. */
 export const UNKNOWN_LIMIT = "unknown";
 
-/** How long a hold lasts when no reset time can be read, from attn's own records or the run's lines (m6). */
+/** How long a hold lasts when no reset time can be read, from sameboard's own records or the run's lines (m6). */
 export const HOLD_FALLBACK_MS = 60 * 60 * 1000;
 
 /** The name a limit is shown under: one of `CLAUDE_LIMITS`, `Claude usage` for an unknown one, else its key. */
@@ -7437,28 +7437,31 @@ export function liftHold(db: DatabaseSync, now: Date = new Date()): Hold[] {
 }
 
 /**
- * How the line attn writes in a task's conversation when its run ended on a limit begins;
+ * How the line sameboard writes in a task's conversation when its run ended on a limit begins;
  * the rest (the limit, the reset time) is `heldLine` in src/daemon/messages.ts. It is also
  * how such a line is recognised (`heldResumes`).
  */
 export const HELD_LINE_START = "Held: ";
 
 /**
- * How the line attn writes in the conversation of a task whose agent the `stop` level stopped
+ * How the line sameboard writes in the conversation of a task whose agent the `stop` level stopped
  * begins (`stoppedLine` in src/daemon/messages.ts); it begins with HELD_LINE_START too, and is
  * recognised first (`heldResumes`).
  */
 export const STOP_HELD_LINE_START = `${HELD_LINE_START}stopped at `;
 
-/** How the line attn writes when an agent stopped without asking while every start is held begins (`noAskHeldLine` in src/daemon/messages.ts). */
-export const NO_ASK_HELD_LINE_START = "The agent stopped without asking while attn holds every start";
+/** How the line sameboard writes when an agent stopped without asking while every start is held begins (`noAskHeldLine` in src/daemon/messages.ts). */
+export const NO_ASK_HELD_LINE_START = "The agent stopped without asking while sameboard holds every start";
+
+/** How that line began before the rename to sameboard: a task held then is still recognised (`heldResumes`). */
+export const OLD_NO_ASK_HELD_LINE_START = "The agent stopped without asking while attn holds every start";
 
 /** Why a task was put back to Ready by a hold, for its next run's prompt. */
 export type HeldResume = "limit" | "no-ask" | "stop";
 
 /**
  * Put a Doing task back to Ready on its session, its run having ended on a limit (`limit`)
- * or without asking while a hold acts (`no-ask`), with attn's line in its conversation
+ * or without asking while a hold acts (`no-ask`), with sameboard's line in its conversation
  * (`line`, starting with HELD_LINE_START or NO_ASK_HELD_LINE_START). Written after the state,
  * so that the line is not older than the task's `state_since`: that is how the next claim
  * knows it was held (`heldResumes`). Returns whether anything changed: a task that asked or
@@ -7487,10 +7490,10 @@ export function heldResumes(db: DatabaseSync): Map<number, HeldResume> {
     .prepare(
       `SELECT m.task_id, m.body FROM messages m JOIN tasks t ON t.id = m.task_id
        WHERE t.state = 'ready' AND m.kind = 'system' AND m.created_at >= t.state_since
-         AND (substr(m.body, 1, length(?)) = ? OR substr(m.body, 1, length(?)) = ?)
+         AND (substr(m.body, 1, length(?)) = ? OR substr(m.body, 1, length(?)) = ? OR substr(m.body, 1, length(?)) = ?)
        ORDER BY m.id ASC`,
     )
-    .all(HELD_LINE_START, HELD_LINE_START, NO_ASK_HELD_LINE_START, NO_ASK_HELD_LINE_START) as { task_id: number; body: string }[];
+    .all(HELD_LINE_START, HELD_LINE_START, NO_ASK_HELD_LINE_START, NO_ASK_HELD_LINE_START, OLD_NO_ASK_HELD_LINE_START, OLD_NO_ASK_HELD_LINE_START) as { task_id: number; body: string }[];
   return new Map(
     rows.map((r) => [r.task_id, r.body.startsWith(STOP_HELD_LINE_START) ? "stop" : r.body.startsWith(HELD_LINE_START) ? "limit" : "no-ask"]),
   );

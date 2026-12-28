@@ -16,9 +16,9 @@ export const MAX_CODE_ATTEMPTS = 5;
 
 // What the bot says, and what the commands print (ADR 0017, "How the developer sets it up").
 export const PAIRED_TEXT =
-  "Paired with attn on this Mac. Asks that wait for you will arrive here. Reply to an ask to answer it; /asks shows the open ones, /help says the rest.";
+  "Paired with sameboard on this Mac. Asks that wait for you will arrive here. Reply to an ask to answer it; /asks shows the open ones, /help says the rest.";
 export const HELP_TEXT = [
-  "attn sends here the asks that wait for you.",
+  "sameboard sends here the asks that wait for you.",
   "• Reply to an ask's message to answer it in words.",
   "• Tap ✅ Approve to approve a plan or a hand-back.",
   "• Tap options, then 📨 Send, to answer an ask's decisions.",
@@ -30,19 +30,19 @@ export const BOT_COMMANDS = [
   { command: "asks", description: "List the open asks" },
   { command: "help", description: "What the bot does" },
 ];
-export const UNPAIRED_TEXT = "This chat is no longer paired with attn.";
-export const REMOVED_TEXT = "attn is no longer connected to this chat.";
-export const WRONG_CODE_TEXT = "That is not the code attn printed; nothing was sent to any ask.";
-export const TEST_TEXT = "attn: test message. Asks that wait for you arrive in this chat.";
-export const NOTHING_SET_UP = "Nothing is set up: run attn phone pair.";
-export const NO_PHONE_PAIRED = "No phone is paired: run attn phone pair.";
-export const NO_DAEMON_FOR_PAIR = "No daemon runs: start it with attn start, then run attn phone pair again.";
+export const UNPAIRED_TEXT = "This chat is no longer paired with sameboard.";
+export const REMOVED_TEXT = "sameboard is no longer connected to this chat.";
+export const WRONG_CODE_TEXT = "That is not the code sameboard printed; nothing was sent to any ask.";
+export const TEST_TEXT = "sameboard: test message. Asks that wait for you arrive in this chat.";
+export const NOTHING_SET_UP = "Nothing is set up: run sameboard phone pair.";
+export const NO_PHONE_PAIRED = "No phone is paired: run sameboard phone pair.";
+export const NO_DAEMON_FOR_PAIR = "No daemon runs: start it with sameboard start, then run sameboard phone pair again.";
 export const TOKEN_PROMPT = "Paste your bot's token (from @BotFather): ";
 export const TOKEN_WRONG = "Telegram refused this token. Copy it again from @BotFather.";
-export const TOKEN_REFUSED_LOG = "Telegram refused the bot's token: run attn phone remove, then attn phone pair.";
+export const TOKEN_REFUSED_LOG = "Telegram refused the bot's token: run sameboard phone remove, then sameboard phone pair.";
 /** What the daemon's log says when a refused token is accepted again at a later check (task 355). */
 export const TOKEN_ACCEPTED_LOG = "Telegram accepts the bot's token again: the phone works again.";
-export const CODE_VOIDED = "Too many wrong codes: the code is void. Run attn phone pair again.";
+export const CODE_VOIDED = "Too many wrong codes: the code is void. Run sameboard phone pair again.";
 
 /** The pairing row, or undefined while nothing is set up. */
 export interface PhonePairing {
@@ -169,7 +169,7 @@ export function clearPhoneTrouble(db: DatabaseSync, trouble: PhoneTrouble): bool
 }
 
 /**
- * Forgets the pairing: the row goes (`attn phone remove`, after the token file). It always commits
+ * Forgets the pairing: the row goes (`sameboard phone remove`, after the token file). It always commits
  * a change, a row or none, so the daemon's watch of `PRAGMA data_version` sees it and reads the
  * token's file again, even when a `pair` killed early left a token with no row.
  */
@@ -376,13 +376,13 @@ export function phoneWarns(row: PhonePairing | undefined): boolean {
   return row.tokenRefusedAt !== null || row.conflictSince !== null || (row.sendsRefusedSince !== null && row.chatId !== null);
 }
 
-/** What `attn phone status` prints: one line per fact, never the token. */
+/** What `sameboard phone status` prints: one line per fact, never the token. */
 export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boolean, now: Date = new Date(), asksOn = true): string[] {
   if (!tokenKept || row === undefined) return [NOTHING_SET_UP];
   const bot = row.botUsername === null ? "the bot" : `@${row.botUsername}`;
   const lines = [
     row.chatId === null || row.pairedAt === null
-      ? `Bot ${bot}, no phone paired: run attn phone pair.`
+      ? `Bot ${bot}, no phone paired: run sameboard phone pair.`
       : `Paired with ${chatLabel(row)} (${bot}) since ${dateTime(row.pairedAt)}.`,
   ];
   const code = codeState(row, now);
@@ -393,19 +393,19 @@ export function phoneStatusLines(row: PhonePairing | undefined, tokenKept: boole
       lines.push(code.attempts === 1 ? `1 wrong code was sent; ${left} attempts left.` : `${code.attempts} wrong codes were sent; ${left} attempt${left === 1 ? "" : "s"} left.`);
     }
   } else if (code.kind === "voided") {
-    lines.push(`The last code was voided after ${MAX_CODE_ATTEMPTS} wrong codes: run attn phone pair again.`);
+    lines.push(`The last code was voided after ${MAX_CODE_ATTEMPTS} wrong codes: run sameboard phone pair again.`);
   } else if (code.kind === "expired") {
     lines.push(`The last code expired unused at ${clockTime(code.expiresAt)}.`);
   }
   if (row.tokenRefusedAt !== null) {
-    lines.push(`Telegram refused the token on ${dateTime(row.tokenRefusedAt)}: run attn phone remove, then attn phone pair with a new token.`);
+    lines.push(`Telegram refused the token on ${dateTime(row.tokenRefusedAt)}: run sameboard phone remove, then sameboard phone pair with a new token.`);
     lines.push("The daemon checks it again every 5 minutes: if Telegram accepts it, the phone works again by itself.");
   }
   if (row.conflictSince !== null) {
-    lines.push(`Another program reads this bot's updates (Telegram answers 409) since ${dateTime(row.conflictSince)}: the phone's answers may not reach attn. Stop the other attn daemon or client of this bot.`);
+    lines.push(`Another program reads this bot's updates (Telegram answers 409) since ${dateTime(row.conflictSince)}: the phone's answers may not reach sameboard. Stop the other sameboard daemon or client of this bot.`);
   }
   if (row.sendsRefusedSince !== null && row.chatId !== null) {
-    lines.push(`Telegram refuses the asks sent to ${chatLabel(row)} since ${dateTime(row.sendsRefusedSince)} (the chat may have blocked the bot): run attn phone pair again.`);
+    lines.push(`Telegram refuses the asks sent to ${chatLabel(row)} since ${dateTime(row.sendsRefusedSince)} (the chat may have blocked the bot): run sameboard phone pair again.`);
   }
   if (!asksOn) lines.push("phone.asks is off.");
   return lines;

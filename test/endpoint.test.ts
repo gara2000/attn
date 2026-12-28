@@ -113,8 +113,8 @@ let passed: OpenAsk[];
 let answered: { lead: number; task: number; label: string }[];
 
 beforeEach(async () => {
-  home = mkdtempSync(join(tmpdir(), "attn-endpoint-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-endpoint-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
   asked = [];
   registered = [];
@@ -131,7 +131,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await endpoint.close();
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -202,7 +202,7 @@ describe("tool endpoint", () => {
       "file_triage", "triage_list", "triage_read", "triage_seen", "task_list", "task_read", "edit_task",
       "ready_task", "close_task", "note", "answer_task", "pass_to_developer", "check_log", "doc_edit", "reply_comment",
     ]);
-    // reply_comment names a comment attn sent, never the calling task.
+    // reply_comment names a comment sameboard sent, never the calling task.
     expect(tools[20]!.description).toBe(REPLY_COMMENT_DESCRIPTION);
     expect(Object.keys(tools[20]!.inputSchema.properties ?? {})).toEqual(["comment", "text"]);
     expect(tools[20]!.inputSchema.required).toEqual(["comment", "text"]);
@@ -1635,7 +1635,7 @@ describe("tool endpoint", () => {
       tellTask(db, slice, "Tabs.");
       const late = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "Spaces." } });
       expect(late.isError).toBe(true);
-      expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by attn itself`);
+      expect(text(late)).toContain(`its ask ${slice}-1 was answered meanwhile, by the developer or by sameboard itself`);
       expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
     });
   });
@@ -1700,7 +1700,7 @@ describe("tool endpoint", () => {
       return { task, pr: pullRequest.id, client: await connect(endpoint.issueToken(task)) };
     }
 
-    it("posts the reply in the comment's thread with the footer, returns its link and records it as attn's", async () => {
+    it("posts the reply in the comment's thread with the footer, returns its link and records it as sameboard's", async () => {
       const { pr, client } = await sent();
       const result = await call(client, 1, "Done: a map now, in abc1234.");
       expect(result.isError).toBeFalsy();
@@ -1741,7 +1741,7 @@ describe("tool endpoint", () => {
       );
       const unknown = await call(client, 9, "Done.");
       expect(unknown.isError).toBe(true);
-      expect(text(unknown)).toBe("Comment 9 was not sent to this task: reply only to a comment whose number an automatic answer of attn gave you.");
+      expect(text(unknown)).toBe("Comment 9 was not sent to this task: reply only to a comment whose number an automatic answer of sameboard gave you.");
       // Another task's comment.
       const other = await connect(endpoint.issueToken(doingTask("y")));
       expect((await call(other, 1, "Done.")).isError).toBe(true);
@@ -1826,7 +1826,7 @@ describe("tool endpoint", () => {
       await client.close();
     });
 
-    it("refuses a second reply to a comment attn already replied to, until someone else writes after it", async () => {
+    it("refuses a second reply to a comment sameboard already replied to, until someone else writes after it", async () => {
       const { task, pr, client } = await sent();
       expect((await call(client, 1, "Done.")).isError).toBeFalsy();
       const again = await call(client, 1, "Done, again.");
@@ -1850,7 +1850,7 @@ describe("tool endpoint", () => {
       readBack(pr);
       expect(sendNext(task, pr)).toMatchObject({ sent: true, comments: 1 });
       expect((await call(client, 9, "Fixed now.")).isError).toBeFalsy();
-      // Answered again: the thread ends with attn's reply, whichever of its comments is named.
+      // Answered again: the thread ends with sameboard's reply, whichever of its comments is named.
       expect((await call(client, 1, "Fixed now, too.")).isError).toBe(true);
       expect(replyCalls()).toHaveLength(3);
       await client.close();
@@ -1869,7 +1869,7 @@ describe("tool endpoint", () => {
     const saved: Record<string, string | undefined> = {};
     let calls: string;
     beforeEach(() => {
-      for (const k of ["FAKE_GH_STATES", "FAKE_GH_LOGS", "FAKE_GH_RECORD", "FAKE_GH_LOGGED_OUT", "ATTN_GH_BIN"]) saved[k] = process.env[k];
+      for (const k of ["FAKE_GH_STATES", "FAKE_GH_LOGS", "FAKE_GH_RECORD", "FAKE_GH_LOGGED_OUT", "SAMEBOARD_GH_BIN"]) saved[k] = process.env[k];
       process.env.FAKE_GH_STATES = join(home, "states.json");
       process.env.FAKE_GH_LOGS = join(home, "logs.json");
       calls = join(home, "gh-calls");
@@ -1965,7 +1965,7 @@ describe("tool endpoint", () => {
           `3 checks failed on ${PR} at commit bbbbbbb.`,
           "--- ci: its log could not be fetched (failed to get run log: log not found); open https://github.com/acme/widgets/actions/runs/900/job/11?pr=7",
           "--- e2e: its log could not be fetched (failed to get run log: log not found); open https://github.com/acme/widgets/actions/runs/900/job/13?pr=7",
-          "--- deploy/preview: its log could not be fetched (it is not a GitHub Actions job, so it has no log attn can fetch); open https://vercel.example/deploy/1",
+          "--- deploy/preview: its log could not be fetched (it is not a GitHub Actions job, so it has no log sameboard can fetch); open https://vercel.example/deploy/1",
         ].join("\n\n"),
       );
       // gh logged out: the checks cannot be read at all, in one line.
@@ -1975,7 +1975,7 @@ describe("tool endpoint", () => {
         `Could not read the checks of ${PR}: fake gh: could not resolve to a PullRequest`,
       );
       // No gh at all.
-      process.env.ATTN_GH_BIN = join(home, "no-such-gh");
+      process.env.SAMEBOARD_GH_BIN = join(home, "no-such-gh");
       expect(text(await client.callTool({ name: "check_log", arguments: {} }))).toBe(
         `Could not read the checks of ${PR}: ${join(home, "no-such-gh")} was not found`,
       );

@@ -1,19 +1,19 @@
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // The hand-over (ADR 0018, slice G): a human task handed to an agent from its page, type and model in one form,
-// and an agent's task never started made the developer's. With ATTN_HANDOVER_SHOTS set to a directory, each step's
+// and an agent's task never started made the developer's. With SAMEBOARD_HANDOVER_SHOTS set to a directory, each step's
 // picture is taken there, in light and in dark.
 
-let daemon: Attn;
+let daemon: Sameboard;
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
 });
 test.afterAll(() => daemon.stop());
 
 async function shoot(page: Page, name: string): Promise<void> {
-  const shots = process.env.ATTN_HANDOVER_SHOTS;
+  const shots = process.env.SAMEBOARD_HANDOVER_SHOTS;
   if (!shots) return;
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });

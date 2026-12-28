@@ -173,7 +173,7 @@ export const ASK_RECORDED =
 
 /** The reply to a lead's ask of kind `waiting`. */
 export const WAITING_RECORDED =
-  "Recorded: you wait for your slices. The developer has not been asked. End your turn now: attn resumes you when a slice asks.";
+  "Recorded: you wait for your slices. The developer has not been asked. End your turn now: sameboard resumes you when a slice asks.";
 
 export const PULL_REQUEST_DESCRIPTION =
   "Register a pull request you opened for this task, by its full link (https://github.com/<owner>/<repo>/pull/<number>). Attn then watches it and closes the task once it is merged. Call it once for each pull request, right after opening it. It does not reach the developer: report with ask as usual.";
@@ -199,7 +199,7 @@ export function cutLog(log: string): string {
 }
 
 /** How a log cut by `cutLog` begins. */
-export const CUT_LOG_START = "[attn cut this log, keeping its end:";
+export const CUT_LOG_START = "[sameboard cut this log, keeping its end:";
 
 /** The reply of `check_log` when the task has no open pull request registered. */
 export const NO_PULL_REQUEST_FOR_LOG =
@@ -241,7 +241,7 @@ export function replyPostedText(link: string): string {
 
 /** The reply of `reply_comment` when its time limit ran out: GitHub may have taken the reply (task 266). */
 export function replyUnknownText(message: string): string {
-  return `It is not known whether GitHub took the reply: ${message}. Do not call reply_comment again for this comment: the next pull request check reads its thread, and a reply that was posted is kept as attn's. Name it in your report with ask.`;
+  return `It is not known whether GitHub took the reply: ${message}. Do not call reply_comment again for this comment: the next pull request check reads its thread, and a reply that was posted is kept as sameboard's. Name it in your report with ask.`;
 }
 
 /** The reply of `reply_comment` when GitHub refused the post: nothing was recorded. */
@@ -486,13 +486,13 @@ function entriesText(task: Task, conversation: ReturnType<typeof listConversatio
     } else if (m.answeredBy !== null) {
       heading = `Answered by lead ${label(m.answeredBy)}, ${m.createdAt}`;
     } else if (m.kind === "developer" && m.answers !== null && isAutomaticAnswer(m.body)) {
-      heading = `Attn's automatic answer, ${m.createdAt}`;
+      heading = `Sameboard's automatic answer, ${m.createdAt}`;
     } else if (m.kind === "developer") {
       heading = `${m.answers !== null ? "The developer's answer" : `The developer's ${m.urgent ? "urgent " : ""}message`}, ${m.createdAt}`;
     } else if (m.seenBy !== null) {
       heading = `Seen again by ${label(m.seenBy)}, ${m.createdAt}`;
     } else {
-      heading = `${m.kind === "note" ? "Note from the agent" : "Attn"}, ${m.createdAt}`;
+      heading = `${m.kind === "note" ? "Note from the agent" : "Sameboard"}, ${m.createdAt}`;
     }
     const decisions = m.decisions.flatMap((d, i) => [
       `${i + 1}. ${d.title}`,
@@ -575,7 +575,7 @@ function agentPlace(doc: Doc, taskId: number): string {
 /**
  * Where a run's agent works: the directory it starts in, from which a relative path is read,
  * and the directory no attached file may be outside of (the worktree's root, else the task's
- * directory). `store` is attn's home: no file inside it is attached unless `root` is inside it
+ * directory). `store` is sameboard's home: no file inside it is attached unless `root` is inside it
  * too (a worktree), so that the store stays hidden whole even from a task whose directory holds it.
  */
 export interface RunPlace {
@@ -597,9 +597,9 @@ const within = (dir: string, path: string) => path.startsWith(dir.endsWith(sep) 
 
 /**
  * Read the files an agent attaches, from inside its working directory. The daemon is not
- * confined, so this check is what stops an agent making attn copy a file it may not read
+ * confined, so this check is what stops an agent making sameboard copy a file it may not read
  * itself (decision 4 of the Brief of media-support#128): each path, followed through its
- * links, must be a regular file inside `place.root`, and outside attn's home unless the
+ * links, must be a regular file inside `place.root`, and outside sameboard's home unless the
  * root is in it. A path missing, outside, or in the store gets one answer, so that whether
  * a file exists outside is not told. The file is opened by the real path checked, without
  * blocking (a named pipe would wait for a writer), and the file held is then proved to be the

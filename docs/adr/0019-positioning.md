@@ -2,6 +2,7 @@
 
 Status: **accepted**, 26 Dec 2026 (Firas). Decided in task marketing#363, 25 and 26 Dec 2026, by the developer in four rounds.
 It replaces the positioning of section 4 of the findings of marketing#360, whose evidence on the field stands.
+Amended by ADR 0020: the name.
 
 ## Context
 

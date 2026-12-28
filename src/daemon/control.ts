@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AwakeState } from "./awake.js";
-import { attnHome, isAlive } from "../core/index.js";
+import { sameboardHome, isAlive } from "../core/index.js";
 import { isDaemonProcess } from "../core/processes.js";
 
 export { isAlive };
@@ -11,7 +11,7 @@ import { env } from "../core/env.js";
 /** What a running daemon says about itself in `daemon.json`, beside `daemon.pid`. */
 export interface DaemonInfo {
   pid: number;
-  /** The version line, e.g. "attn 0.1.0 (0d2c00e)". */
+  /** The version line, e.g. "sameboard 0.1.0 (0d2c00e)". */
   version: string;
   /** When it started, as an ISO timestamp (UTC). */
   startedAt: string;
@@ -39,7 +39,7 @@ export class MaxAgentsError extends Error {
 /**
  * The limit given with `--max-agents`, or undefined when none is (the variable, the stored
  * `agents.max` and the default then say, as `settingValue` works out). Throws MaxAgentsError
- * for that option, or for `ATTN_MAX_AGENTS`, when it is not a whole number of 1 or more.
+ * for that option, or for `SAMEBOARD_MAX_AGENTS`, when it is not a whole number of 1 or more.
  */
 export function maxAgentsFrom(option: string | undefined, fromEnv = env("MAX_AGENTS")): number | undefined {
   const check = (source: string, value: string): number => {
@@ -47,7 +47,7 @@ export function maxAgentsFrom(option: string | undefined, fromEnv = env("MAX_AGE
     return Number(value);
   };
   if (option !== undefined) return check("--max-agents", option);
-  if (fromEnv !== undefined) check("ATTN_MAX_AGENTS", fromEnv);
+  if (fromEnv !== undefined) check("SAMEBOARD_MAX_AGENTS", fromEnv);
   return undefined;
 }
 
@@ -56,13 +56,13 @@ export const DEFAULT_PAGE_PORT = 4747;
 
 export class PagePortError extends Error {
   constructor(value: string) {
-    super(`ATTN_PORT must be a port number from 0 to 65535 (0: any free port), not "${value}".`);
+    super(`SAMEBOARD_PORT must be a port number from 0 to 65535 (0: any free port), not "${value}".`);
     this.name = "PagePortError";
   }
 }
 
 /**
- * The web page's port: `ATTN_PORT`, else 4747. 0 takes any free port (the tests
+ * The web page's port: `SAMEBOARD_PORT`, else 4747. 0 takes any free port (the tests
  * use it so they never take the developer's). Throws PagePortError for anything else.
  */
 export function pagePortFrom(value = env("PORT")): number {
@@ -71,11 +71,11 @@ export function pagePortFrom(value = env("PORT")): number {
   return Number(value);
 }
 
-export function daemonInfoPath(home = attnHome()): string {
+export function daemonInfoPath(home = sameboardHome()): string {
   return join(home, "daemon.json");
 }
 
-export function daemonLogPath(home = attnHome()): string {
+export function daemonLogPath(home = sameboardHome()): string {
   return join(home, "daemon.log");
 }
 
@@ -83,14 +83,14 @@ export function daemonLogPath(home = attnHome()): string {
 export const PAGE_KEY_HEADER = "X-Attn-Key";
 
 /** The file of the page's key, in the home, where a confined agent reads nothing. */
-export function pageKeyPath(home = attnHome()): string {
+export function pageKeyPath(home = sameboardHome()): string {
   return join(home, "page.key");
 }
 
 const PAGE_KEY = /^[A-Za-z0-9_-]{32,}$/;
 
 /** The page's key as the home holds it; undefined when there is none yet (no daemon of this build started there), or it is not one. */
-export function readPageKey(home = attnHome()): string | undefined {
+export function readPageKey(home = sameboardHome()): string | undefined {
   let text: string;
   try {
     text = readFileSync(pageKeyPath(home), "utf8").trim();
@@ -104,7 +104,7 @@ export function readPageKey(home = attnHome()): string | undefined {
  * The page's key, made on first use and kept: one per home, so a browser is given it
  * once. Only its owner reads the file. Removing the file makes the next daemon write a new one.
  */
-export function ensurePageKey(home = attnHome()): string {
+export function ensurePageKey(home = sameboardHome()): string {
   const kept = readPageKey(home);
   if (kept !== undefined) {
     chmodSync(pageKeyPath(home), 0o600);
@@ -121,11 +121,11 @@ export function keyedAddress(url: string, key: string | undefined): string {
   return key === undefined ? url : `${url}#key=${key}`;
 }
 
-export function writeDaemonInfo(info: DaemonInfo, home = attnHome()): void {
+export function writeDaemonInfo(info: DaemonInfo, home = sameboardHome()): void {
   writeFileSync(daemonInfoPath(home), JSON.stringify(info) + "\n");
 }
 
-export function removeDaemonInfo(home = attnHome()): void {
+export function removeDaemonInfo(home = sameboardHome()): void {
   rmSync(daemonInfoPath(home), { force: true });
 }
 
@@ -134,7 +134,7 @@ export function removeDaemonInfo(home = attnHome()): void {
  * a file that cannot be read, or one whose process is gone or is not the one that
  * wrote it (`isDaemonProcess`). A file left behind stays: a daemon that starts replaces it.
  */
-export function readDaemonInfo(home = attnHome()): DaemonInfo | undefined {
+export function readDaemonInfo(home = sameboardHome()): DaemonInfo | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(daemonInfoPath(home), "utf8"));
@@ -169,6 +169,6 @@ function stringRecord(value: unknown): Record<string, string> | undefined {
 }
 
 /** The settings' variables of the daemon running on this store: none when no daemon runs (or an older one). */
-export function daemonVariables(home = attnHome()): Record<string, string> {
+export function daemonVariables(home = sameboardHome()): Record<string, string> {
   return readDaemonInfo(home)?.variables ?? {};
 }

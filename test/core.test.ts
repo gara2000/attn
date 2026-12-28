@@ -154,14 +154,14 @@ let home: string;
 /** The default of `agents.tasks-per-task`. */
 const DEFAULT_TASKS_PER_TASK = 20;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-test-"));
+  home = mkdtempSync(join(tmpdir(), "sameboard-test-"));
   // Marked as a git repository (a look at the file system is all the core makes), so
   // its tasks can be features, which open pull requests.
   mkdirSync(join(home, ".git"));
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
 });
 afterEach(() => {
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -245,7 +245,7 @@ describe("core", () => {
   });
 
   it("applies step 8 to a step-7 database: old tasks have no model", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL,
@@ -302,7 +302,7 @@ describe("core", () => {
   });
 
   it("applies step 6 to a step-5 database: old tasks have no directory", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL,
@@ -366,7 +366,7 @@ describe("core", () => {
   });
 
   it("applies step 2 to a step-1 database and keeps its rows", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -457,7 +457,7 @@ describe("asks", () => {
   };
 
   it("applies step 3 to a step-2 database and keeps its rows", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -579,7 +579,7 @@ describe("answers", () => {
   };
 
   it("applies step 4 to a step-3 database and keeps its rows", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -783,7 +783,7 @@ describe("answers", () => {
       db.close();
     });
 
-    it("puts the task in Attention with attn's line, its session kept, and lists it as waiting", () => {
+    it("puts the task in Attention with sameboard's line, its session kept, and lists it as waiting", () => {
       const db = openDatabase();
       const id = working(db);
       const session = stateOf(db, id).sessionId;
@@ -1137,7 +1137,7 @@ describe("closing", () => {
   };
 
   it("applies step 5 to a step-4 database: every row and id kept, foreign keys intact", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -1468,7 +1468,7 @@ describe("retrying", () => {
 describe("backup before a schema change", () => {
   // A database as the first version of Switch (before the rename to attn) made it, with one task in it.
   function makeV1Database(): void {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -1492,7 +1492,7 @@ describe("backup before a schema change", () => {
     db.close();
     const files = backups();
     expect(files).toHaveLength(1);
-    expect(files[0]).toMatch(/^attn-v1-\d{8}T\d{9}Z\.db$/);
+    expect(files[0]).toMatch(/^sameboard-v1-\d{8}T\d{9}Z\.db$/);
     const copy = new DatabaseSync(join(home, "backups", files[0]!), { readOnly: true });
     expect(version(copy)).toBe(1);
     expect(copy.prepare("SELECT description FROM tasks").all()).toEqual([
@@ -1522,23 +1522,23 @@ describe("backup before a schema change", () => {
     } finally {
       chmodSync(join(home, "backups"), 0o700);
     }
-    const db = new DatabaseSync(join(home, "attn.db"), { readOnly: true });
+    const db = new DatabaseSync(join(home, "sameboard.db"), { readOnly: true });
     expect(version(db)).toBe(1);
     db.close();
     expect(backups()).toEqual([]);
   });
 
-  it("keeps only the five newest backups, counting those named before the rename to attn", () => {
+  it("keeps only the five newest backups, counting those named before the rename to sameboard", () => {
     makeV1Database();
     mkdirSync(join(home, "backups"));
     // Older backups, some from a higher version, so name order is not age order.
     const old = [
-      "switch-v4-20250101T000000000Z.db",
-      "switch-v3-20250102T000000000Z.db",
-      "switch-v2-20250103T000000000Z.db",
-      "switch-v1-20250104T000000000Z.db",
-      "switch-v1-20250105T000000000Z.db",
-      "attn-v1-20250106T000000000Z.db",
+      "attn-v4-20250101T000000000Z.db",
+      "attn-v3-20250102T000000000Z.db",
+      "attn-v2-20250103T000000000Z.db",
+      "attn-v1-20250104T000000000Z.db",
+      "attn-v1-20250105T000000000Z.db",
+      "sameboard-v1-20250106T000000000Z.db",
     ];
     for (const f of old) writeFileSync(join(home, "backups", f), "");
     writeFileSync(join(home, "backups", "notes.txt"), "not a backup");
@@ -1548,14 +1548,14 @@ describe("backup before a schema change", () => {
     expect(files).toContain("notes.txt");
     expect(files).toEqual(
       expect.arrayContaining([
-        "switch-v1-20250105T000000000Z.db",
-        "attn-v1-20250106T000000000Z.db",
-        "switch-v2-20250103T000000000Z.db",
-        "switch-v1-20250104T000000000Z.db",
+        "attn-v1-20250105T000000000Z.db",
+        "sameboard-v1-20250106T000000000Z.db",
+        "attn-v2-20250103T000000000Z.db",
+        "attn-v1-20250104T000000000Z.db",
       ]),
     );
-    expect(files).not.toContain("switch-v4-20250101T000000000Z.db");
-    expect(files).not.toContain("switch-v3-20250102T000000000Z.db");
+    expect(files).not.toContain("attn-v4-20250101T000000000Z.db");
+    expect(files).not.toContain("attn-v3-20250102T000000000Z.db");
   });
 });
 
@@ -1682,7 +1682,7 @@ describe("backlog", () => {
   }
 
   it("applies step 9 to a step-8 database: every row, column and id kept", () => {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec("PRAGMA foreign_keys = ON");
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1743,7 +1743,7 @@ describe("pull requests", () => {
   const TWO = "https://github.com/acme/widgets/pull/2";
 
   it("adds the table to an existing database, leaving tasks alone", () => {
-    const first = new DatabaseSync(join(home, "attn.db"));
+    const first = new DatabaseSync(join(home, "sameboard.db"));
     first.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL,
@@ -1870,7 +1870,7 @@ describe("pull requests", () => {
     createTask(made, "a", home, "builder");
     registerPullRequest(made, 1, ONE);
     made.close();
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(BACK_TO_ASKS);
     old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec("ALTER TABLE pull_requests DROP COLUMN nudged_head; ALTER TABLE pull_requests DROP COLUMN nudges; PRAGMA user_version = 16");
@@ -2149,7 +2149,7 @@ describe("projects", () => {
   // A database as step 10 left it: tasks in every state, asks, pull requests, and a
   // gap in the ids (task 8 was deleted), so the sequence must be carried over.
   function makeV10Database(): void {
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(`CREATE TABLE tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       description TEXT NOT NULL CHECK (length(trim(description)) > 0),
@@ -2193,7 +2193,7 @@ describe("projects", () => {
 
   it("upgrades a step-10 database: every task lands in default, nothing lost, a backup taken", () => {
     makeV10Database();
-    const old = new DatabaseSync(join(home, "attn.db"), { readOnly: true });
+    const old = new DatabaseSync(join(home, "sameboard.db"), { readOnly: true });
     const before = {
       tasks: old.prepare("SELECT * FROM tasks ORDER BY id").all(),
       asks: old.prepare("SELECT * FROM asks ORDER BY id").all(),
@@ -2212,7 +2212,7 @@ describe("projects", () => {
     expect(listProjects(db)).toMatchObject([{ name: "default", isDefault: true, archivedAt: null, openTasks: 4 }]);
     expect(createTask(db, "next", home, "builder").id).toBe(9);
     db.close();
-    expect(readdirSync(join(home, "backups"))).toEqual([expect.stringMatching(/^attn-v10-.*\.db$/)]);
+    expect(readdirSync(join(home, "backups"))).toEqual([expect.stringMatching(/^sameboard-v10-.*\.db$/)]);
   });
 
   it("makes a new database with one project, default, marked as the default", () => {
@@ -2485,7 +2485,7 @@ describe("projects", () => {
 
   it("writes a system line in the conversation for each close, saying by whom", () => {
     const db = openDatabase();
-    const dir = mkdtempSync(join(tmpdir(), "attn-lead-"));
+    const dir = mkdtempSync(join(tmpdir(), "sameboard-lead-"));
     const lead = createTask(db, "lead it", dir, "lead", undefined, "ready").id;
     claimNextReadyTask(db);
     const slice = createTaskForAgent(db, lead, { title: "slice", description: "s", type: "investigator" }).id;
@@ -2706,7 +2706,7 @@ describe("docs", () => {
     addDoc(made, { project: "demo" }, "Rules", "r");
     addDoc(made, { task: 1 }, "Plan", "p");
     made.close();
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(BACK_TO_ASKS);
     old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec(
@@ -3164,7 +3164,7 @@ describe("tasks created by agents", () => {
     const made = setUp();
     createTaskForAgent(made, 1, { type: "builder", description: "follow-up" });
     made.close();
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(BACK_TO_ASKS);
     old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec(
@@ -3402,7 +3402,7 @@ describe("the conversation", () => {
       createTask(made, d, home, "builder");
     }
     made.close();
-    const old = new DatabaseSync(join(home, "attn.db"));
+    const old = new DatabaseSync(join(home, "sameboard.db"));
     old.exec(BACK_TO_ASKS);
     old.exec("ALTER TABLE tasks DROP COLUMN started_at"); // step 20
     old.exec(`UPDATE tasks SET state = 'done' WHERE id IN (1, 4);
@@ -3423,7 +3423,7 @@ describe("the conversation", () => {
 
   it("upgrades a step-17 database: every question, answer, time and delivery kept in order, labels unchanged, a backup taken", () => {
     makeV17Database();
-    const old = new DatabaseSync(join(home, "attn.db"), { readOnly: true });
+    const old = new DatabaseSync(join(home, "sameboard.db"), { readOnly: true });
     const before = old.prepare("SELECT * FROM asks ORDER BY id").all() as Record<string, unknown>[];
     old.close();
     const db = openDatabase();
@@ -3474,7 +3474,7 @@ describe("the conversation", () => {
     db.close();
     const files = readdirSync(join(home, "backups"));
     expect(files).toHaveLength(1);
-    expect(files[0]).toMatch(/^attn-v17-\d{8}T\d{9}Z\.db$/);
+    expect(files[0]).toMatch(/^sameboard-v17-\d{8}T\d{9}Z\.db$/);
     const copy = new DatabaseSync(join(home, "backups", files[0]!), { readOnly: true });
     expect(copy.prepare("SELECT * FROM asks ORDER BY id").all()).toEqual(before);
     copy.close();
@@ -3913,7 +3913,7 @@ describe("notes", () => {
 
   it(`lets a lead write ${MAX_NOTES_PER_LEAD} notes, not one more, while another type still stops at ${MAX_NOTES_PER_TASK}`, () => {
     const db = openDatabase();
-    const dir = mkdtempSync(join(tmpdir(), "attn-lead-"));
+    const dir = mkdtempSync(join(tmpdir(), "sameboard-lead-"));
     const lead = createTask(db, "lead it", dir, "lead", undefined, "ready").id;
     expect(claimNextReadyTask(db)?.id).toBe(lead);
     for (let i = 0; i < MAX_NOTES_PER_TASK; i++) addNote(db, lead, `n${i}`);

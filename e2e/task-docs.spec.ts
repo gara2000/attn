@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Docs on any task from the page (task 374): New doc on a task's page, New doc on the Docs screen with a choice of
 // place, and Move on a doc's page.
 
-let daemon: Attn;
+let daemon: Sameboard;
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
 });
 test.afterAll(() => daemon.stop());
 
@@ -21,7 +21,7 @@ function task(project: string, title: string, type = "investigator"): number {
 
 /** A doc added from the CLI, its number. */
 function doc(title: string, place: string[]): number {
-  const dir = mkdtempSync(join(tmpdir(), "attn-e2e-task-doc-"));
+  const dir = mkdtempSync(join(tmpdir(), "sameboard-e2e-task-doc-"));
   try {
     writeFileSync(join(dir, "d.md"), `# ${title}\n\nSome text.`);
     const out = daemon.sw("doc", "add", ...place, "--title", title, "--file", join(dir, "d.md"));

@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // What a task consumed (task 274): its page shows it, and it grows when an answer starts the next turn.
-let daemon: Attn;
+let daemon: Sameboard;
 let id: number;
 
 test.beforeAll(async () => {
-  daemon = await startAttn({
+  daemon = await startSameboard({
     FAKE_AGENT_ASK: "Done?",
     FAKE_AGENT_USAGE: JSON.stringify({
       "claude-haiku-4-5": { inputTokens: 12, outputTokens: 800, cacheReadInputTokens: 40000, cacheCreationInputTokens: 9000, costUSD: 0.02 },

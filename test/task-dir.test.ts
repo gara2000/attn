@@ -27,8 +27,8 @@ let other: string;
 let plain: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-dir-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-dir-"));
+  process.env.SAMEBOARD_HOME = home;
   repo = join(home, "repo");
   other = join(home, "other");
   plain = join(home, "plain");
@@ -41,7 +41,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

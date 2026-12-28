@@ -10,6 +10,8 @@ import {
   createTask,
   getTask,
   heldResumes,
+  NO_ASK_HELD_LINE_START,
+  OLD_NO_ASK_HELD_LINE_START,
   HOLD_FALLBACK_MS,
   holdTask,
   interruptTask,
@@ -39,13 +41,13 @@ let home: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-holds-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-holds-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -159,7 +161,7 @@ describe("holding a task", () => {
     return claimed;
   };
 
-  it("puts a Doing task back to Ready on its session, with attn's line, not Failed", () => {
+  it("puts a Doing task back to Ready on its session, with sameboard's line, not Failed", () => {
     const t = start();
     expect(holdTask(db, t.id, heldLine(hold, NOW))).toBe(true);
     const after = getTask(db, t.id);
@@ -192,7 +194,15 @@ describe("holding a task", () => {
     expect(claimNextReadyTask(db)).toMatchObject({ id: b.id, retry: true, held: "no-ask" });
   });
 
-  it("still marks it after another line of attn's or a message written meanwhile", () => {
+  it("marks as held for a stopped agent a task held with the line of before the rename to sameboard", () => {
+    const t = start();
+    holdTask(db, t.id, noAskHeldLine(hold, NOW).replace(NO_ASK_HELD_LINE_START, OLD_NO_ASK_HELD_LINE_START));
+    expect(OLD_NO_ASK_HELD_LINE_START).toBe("The agent stopped without asking while attn holds every start");
+    expect(heldResumes(db)).toEqual(new Map([[t.id, "no-ask"]]));
+    expect(claimNextReadyTask(db)).toMatchObject({ id: t.id, retry: true, held: "no-ask" });
+  });
+
+  it("still marks it after another line of sameboard's or a message written meanwhile", () => {
     const t = start();
     holdTask(db, t.id, heldLine(hold, NOW));
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', 'Approval dismissed: moved')").run(t.id);
@@ -391,7 +401,7 @@ describe("a threshold hold", () => {
     expect(holdText({ kind: "threshold", name: "5-hour", until }, 92, now)).toBe("Held: 5-hour at 92%, starts after 14:02");
     expect(holdText({ kind: "limit", name: "5-hour", until }, 92, now)).toBe(heldLine({ name: "5-hour", until }, now));
     expect(thresholdNotification({ name: "5-hour", until }, 92, now)).toEqual({
-      title: "attn — 5-hour window at 92%",
+      title: "sameboard — 5-hour window at 92%",
       message: "No new task starts until 14:02; answers and retries go on.",
     });
     usage("five_hour", 0.929, HOUR);
@@ -517,14 +527,14 @@ describe("the levels 2 and 3 of a window's thresholds", () => {
     expect(stoppedLine({ name: "5-hour", until }, 96, now)).toBe("Held: stopped at 96% of the 5-hour window, resumes after 14:02");
     expect(stoppedLine({ name: "Weekly", until }, undefined, now)).toBe("Held: stopped at the threshold of the Weekly window, resumes after 14:02");
     expect(noAskHeldLine({ kind: "turns", name: "5-hour", until }, now)).toBe(
-      "The agent stopped without asking while attn holds every start (5-hour window at its threshold); attn resumes it after 14:02.",
+      "The agent stopped without asking while sameboard holds every start (5-hour window at its threshold); sameboard resumes it after 14:02.",
     );
     expect(levelNotification({ kind: "turns", name: "5-hour", until }, 92, now)).toEqual({
-      title: "attn — 5-hour window at 92%",
+      title: "sameboard — 5-hour window at 92%",
       message: "No task starts or resumes until 14:02; agents at work finish their turn, and held tasks resume by themselves then.",
     });
     expect(levelNotification({ kind: "stop", name: "5-hour", until }, 96, now)).toEqual({
-      title: "attn — 5-hour window at 96%",
+      title: "sameboard — 5-hour window at 96%",
       message: "Every agent at work is stopped, and no task starts or resumes until 14:02; stopped and held tasks resume by themselves then.",
     });
   });

@@ -2,16 +2,16 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // A human task's card menu on the board (ADR 0018): the page's actions, not an agent's.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
+  daemon = await startSameboard();
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-e2e-dir-")));
 });
 test.afterAll(async () => {
   await daemon.stop();
@@ -23,7 +23,7 @@ test("a human card's menu starts the task and puts it back to Ready", async ({ p
   await page.goto(daemon.url);
   const card = page.locator("li[data-task='1']");
   const menu = card.locator("[data-menu]");
-  const shots = process.env.ATTN_MENU_SHOTS;
+  const shots = process.env.SAMEBOARD_MENU_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
 
   await card.getByRole("button", { name: "Menu of default#1" }).click();
@@ -48,7 +48,7 @@ test("a Backlog human card's menu hands the task to an agent with the hand-over 
   await page.goto(daemon.url);
   const card = page.locator(`li[data-task='${id}']`);
   const menu = card.locator("[data-menu]");
-  const shots = process.env.ATTN_MENU_SHOTS;
+  const shots = process.env.SAMEBOARD_MENU_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
 
   await card.getByRole("button", { name: `Menu of default#${id}` }).click();

@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Answering from the page, in a real browser: only there does the browser itself say where a
 // request comes from (Sec-Fetch-Site), which is the proof the daemon asks of every write.
 // The fake agent asks the same question on every run, so each answer brings the task's next ask.
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startAttn({ FAKE_AGENT_ASK: "Tea or **coffee**?" });
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "Tea or **coffee**?" });
 });
 test.afterAll(() => daemon.stop());
 

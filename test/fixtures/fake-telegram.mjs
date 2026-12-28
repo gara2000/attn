@@ -1,11 +1,11 @@
 // A stand-in for Telegram's Bot API in tests (ADR 0017), as fake-gh.mjs is for `gh`: a local HTTP
-// server, reached through ATTN_TELEGRAM_API, answering under /bot<token>/ the methods attn calls
+// server, reached through SAMEBOARD_TELEGRAM_API, answering under /bot<token>/ the methods sameboard calls
 // (getMe, getUpdates, sendMessage, editMessageText, editMessageReplyMarkup, answerCallbackQuery, setMyCommands,
 // deleteMyCommands; later slices add theirs). It follows the design
 // where Telegram's behaviour is not verified (doc 308, F12): an unknown or revoked token gets 401.
 //
-//   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
-//   fake.url                     the address to give ATTN_TELEGRAM_API
+//   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "sameboard_test_bot" } });
+//   fake.url                     the address to give SAMEBOARD_TELEGRAM_API
 //   fake.push(message)           queues an update (its update_id is given), as a phone sending it
 //   fake.sent                    every sendMessage accepted: { token, chat_id, text }
 //   fake.messages                the same with each one's message_id, parse_mode and reply_markup
@@ -19,6 +19,7 @@
 //   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
 //                                the window between Telegram's answer and the daemon's record
 //   fake.delayNextAnswer(ms)     the next sendMessage is accepted and recorded at once but answered after `ms`
+//   fake.delayNextEdit(ms)       the next editMessageText / editMessageReplyMarkup is accepted and recorded at once but answered after `ms`
 //   fake.holdSend(n)             the n-th sendMessage accepted (counting from 1) is recorded but answered only when fake.release() is called
 //   fake.refuseMethod(name, status?, retryAfter?)  that method alone answers 400 (or `status`, with `retry_after` when given) from now on; fake.allowMethod(name) undoes it
 //   fake.maxButtons = n          a keyboard of more than n buttons is refused, 400 (a stand-in for a limit on a large keyboard, unverified; undefined: none)
@@ -103,6 +104,10 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     delayNextAnswer(ms) {
       fake.delays.push(ms);
     },
+    editDelays: [],
+    delayNextEdit(ms) {
+      fake.editDelays.push(ms);
+    },
     refuseMethod(name, status = 400, retryAfter = undefined) {
       fake.refused.set(name, status);
       fake.refusedRetry.set(name, retryAfter);
@@ -173,7 +178,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     }
     const username = bots.get(token);
     if (username === undefined) return answer(401, { ok: false, error_code: 401, description: "Unauthorized" });
-    if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "attn", username } });
+    if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "sameboard", username } });
     if (method === "sendMessage") {
       const text = String(params.text ?? "");
       const visible = visibleLength(text, params.parse_mode);
@@ -213,6 +218,8 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       }
       fake.shown.set(params.message_id, next);
       fake.edits.push({ token, chat_id: params.chat_id, message_id: params.message_id, text: params.text, markup: params.reply_markup });
+      const editDelay = fake.editDelays.shift();
+      if (editDelay) await new Promise((r) => setTimeout(r, editDelay));
       return answer(200, { ok: true, result: true });
     }
     if (method === "answerCallbackQuery") {
