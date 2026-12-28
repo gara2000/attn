@@ -1,8 +1,11 @@
 name: ci
 
-# Runs by hand only (`gh workflow run ci`) while the repository is private: GitHub refuses to start the jobs (billing), and a refused check reads as a failure.
-# Put the `pull_request` and `push` (branches: [main]) triggers back when the repository is public. Until then `npm run verify` is the check.
+# Runs on every pull request and push to main, and by hand (`gh workflow run ci`).
+# Read-only token and no secret, so a fork's pull request gets neither; never `pull_request_target`.
 on:
+  pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
@@ -27,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
