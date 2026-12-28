@@ -116,7 +116,7 @@ describe("Board", () => {
     expect(document.querySelector("[data-task='6']")!.textContent).toContain("Failed for 3 h");
   });
 
-  it("says when nothing waits for the developer, and No tasks in an empty lane or region", () => {
+  it("says when nothing waits for the developer, and No tasks in an empty lane, Failed shown only with a card", () => {
     renderBoard([card(1, "backlog")], false);
     expect(within(screen.getByRole("region", { name: "Needs you" })).getByText("Nothing waits for you.")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Attention" })).toBeNull();
@@ -124,7 +124,7 @@ describe("Board", () => {
     expect(within(screen.getByRole("region", { name: "Backlog" })).queryByText("No tasks")).toBeNull();
     cleanup();
     renderBoard([card(4, "attention")], false);
-    expect(within(screen.getByRole("region", { name: "Failed" })).getByText("No tasks")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Failed" })).toBeNull();
     expect(screen.queryByText("Nothing waits for you.")).toBeNull();
   });
 
@@ -178,7 +178,7 @@ describe("Board", () => {
   it("draws a task whose ask is with its lead in the With lead lane, between Doing and Merging, its card naming the lead (task 139)", () => {
     const lead = { id: 9, project: "demo" };
     renderBoard([card(3, "doing"), card(4, "attention", { withLead: lead, lead }), card(5, "attention")], false);
-    expect(Object.keys(columns())).toEqual(["Attention", "Failed", "Backlog", "Ready", "Doing", "With lead", "Merging"]);
+    expect(Object.keys(columns())).toEqual(["Attention", "Backlog", "Ready", "Doing", "With lead", "Merging"]);
     expect(columns()).toMatchObject({ Doing: [3], "With lead": [4], Attention: [5] });
     const withLead = screen.getByRole("region", { name: "With lead" });
     expect(within(withLead).getByRole("heading").textContent).toContain("1");
@@ -644,7 +644,7 @@ describe("BoardView", () => {
     await screen.findByText("Waiting in the backlog");
     await waitFor(() => expect(sidebar().getByRole("link", { name: /^demo/ })).toBeTruthy());
     fireEvent.click(sidebar().getByRole("link", { name: /^demo/ }));
-    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Merging: [], Failed: [] }));
+    await waitFor(() => expect(columns()).toEqual({ Backlog: [1], Ready: [], Doing: [], Attention: [4], Merging: [] }));
     expect(view.address()).toBe("/?project=demo");
     expect(view.requests()).toContain("/api/tasks?project=demo");
     expect(picked()).toEqual(["Ddemo"]);
