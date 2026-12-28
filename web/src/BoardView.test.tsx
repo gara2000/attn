@@ -464,35 +464,65 @@ describe("BoardView priority toggles", () => {
     card(2, "ready", { priority: "medium" }),
     card(3, "ready", { priority: "highest" }),
   ];
-  const toggle = (name: string) => screen.getByRole("button", { name });
+  const name = (level: string) => within(screen.getByRole("group", { name: "Priority" })).getByRole("button", { name: level });
+  const check = (level: string) => screen.getByRole("checkbox", { name: `Show ${level}` });
 
-  it("presses all five at first and shows every card in priority order", async () => {
+  it("presses All at first, no level chosen, and shows every card in priority order", async () => {
     renderView("/", () => mixed);
     await screen.findByText("Task 3");
     const group = screen.getByRole("group", { name: "Priority" });
     const buttons = within(group).getAllByRole("button");
-    expect(buttons.map((b) => b.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
-    expect(buttons.every((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+    expect(buttons.map((b) => b.textContent)).toEqual(["All", "Highest", "High", "Medium", "Low", "Lowest"]);
+    expect(name("All").getAttribute("aria-pressed")).toBe("true");
+    expect(buttons.slice(1).every((b) => b.getAttribute("aria-pressed") === "false")).toBe(true);
+    expect(within(group).getAllByRole("checkbox").every((c) => c.getAttribute("aria-checked") === "false")).toBe(true);
     expect(columns().Ready).toEqual([3, 2, 1]);
   });
 
-  it("hides the levels left unpressed, keeps them in the address and reads them from it", async () => {
+  it("keeps a level alone with one click on its name, and a second click shows all again", async () => {
     const view = renderView("/?type=builder", () => mixed);
     await screen.findByText("Task 3");
-    fireEvent.click(toggle("Medium"));
-    fireEvent.click(toggle("Low"));
-    await waitFor(() => expect(columns().Ready).toEqual([3]));
-    expect(view.address()).toBe("/?type=builder&priority=highest%2Chigh%2Clowest");
-    fireEvent.click(toggle("Low"));
-    fireEvent.click(toggle("Medium"));
+    fireEvent.click(name("Medium"));
+    await waitFor(() => expect(columns().Ready).toEqual([2]));
+    expect(view.address()).toBe("/?type=builder&priority=medium");
+    expect(name("Medium").getAttribute("aria-pressed")).toBe("true");
+    expect(check("Medium").getAttribute("aria-checked")).toBe("true");
+    expect(name("All").getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(name("Low"));
+    await waitFor(() => expect(columns().Ready).toEqual([1]));
+    expect(view.address()).toBe("/?type=builder&priority=low");
+    expect(name("Medium").getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(name("Low"));
     await waitFor(() => expect(columns().Ready).toEqual([3, 2, 1]));
     expect(view.address()).toBe("/?type=builder");
-    cleanup();
-    renderView("/?priority=low,medium", () => mixed);
+  });
+
+  it("adds a level with its check and takes it out again, leaving the others as they are", async () => {
+    const view = renderView("/", () => mixed);
+    await screen.findByText("Task 3");
+    fireEvent.click(check("Low"));
+    await waitFor(() => expect(columns().Ready).toEqual([1]));
+    expect(view.address()).toBe("/?priority=low");
+    fireEvent.click(check("Highest"));
+    await waitFor(() => expect(columns().Ready).toEqual([3, 1]));
+    expect(view.address()).toBe("/?priority=highest%2Clow");
+    fireEvent.click(check("Low"));
+    await waitFor(() => expect(columns().Ready).toEqual([3]));
+    expect(view.address()).toBe("/?priority=highest");
+    fireEvent.click(check("Highest"));
+    await waitFor(() => expect(columns().Ready).toEqual([3, 2, 1]));
+    expect(view.address()).toBe("/");
+  });
+
+  it("shows all again with All, and reads the chosen levels from the address", async () => {
+    const view = renderView("/?priority=low,medium", () => mixed);
     await screen.findByText("Task 1");
     expect(columns().Ready).toEqual([2, 1]);
-    expect(toggle("Highest").getAttribute("aria-pressed")).toBe("false");
-    expect(toggle("Low").getAttribute("aria-pressed")).toBe("true");
+    expect(check("Highest").getAttribute("aria-checked")).toBe("false");
+    expect(check("Low").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(name("All"));
+    await waitFor(() => expect(columns().Ready).toEqual([3, 2, 1]));
+    expect(view.address()).toBe("/");
   });
 
   it("combines with the type, the project and Show closed", async () => {
@@ -533,10 +563,10 @@ describe("BoardView priority toggles", () => {
     expect(columns().Ready).toEqual([5, 6, 4]);
   });
 
-  it("shows no card when no toggle is pressed", async () => {
+  it("shows every card when the address names no level it knows", async () => {
     renderView("/?priority=", () => mixed);
-    await waitFor(() => expect(screen.getAllByRole("region").length).toBeGreaterThan(0));
-    expect(columns().Ready).toEqual([]);
+    await screen.findByText("Task 3");
+    expect(columns().Ready).toEqual([3, 2, 1]);
   });
 });
 
@@ -583,7 +613,7 @@ describe("BoardView", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("demo");
     expect(document.querySelector("[data-field=board-count]")?.textContent).toBe("Board, 2 tasks");
     cleanup();
-    renderView("/?priority=", api);
+    renderView("/?priority=highest", api);
     await waitFor(() => expect(document.querySelector("[data-field=board-count]")?.textContent).toBe("Board, 0 open tasks"));
     cleanup();
     renderView("/?project=demo&type=builder&priority=medium", (url) => (url.pathname === "/api/tasks" ? [card(1, "backlog", { project: "demo" }), card(4, "attention", { project: "demo", priority: "high" })] : api(url)));
@@ -945,12 +975,12 @@ describe("human tasks on the board (ADR 0018, slice D)", () => {
     await waitFor(() => expect(columns().Done).toEqual([7]));
     fireEvent.click(within(group).getByRole("button", { name: "Mine" }));
     await waitFor(() => expect(columns().Done).toEqual([6]));
-    fireEvent.click(screen.getByRole("button", { name: "Medium" }));
+    fireEvent.click(screen.getByRole("button", { name: "Highest" }));
     await waitFor(() => expect(columns()).toMatchObject({ Ready: [], Doing: [], Done: [] }));
-    expect(decodeURIComponent(view.address())).toBe("/?who=mine&closed=1&priority=highest,high,low,lowest");
+    expect(decodeURIComponent(view.address())).toBe("/?who=mine&closed=1&priority=highest");
 
     fireEvent.click(within(group).getByRole("button", { name: "All" }));
-    await waitFor(() => expect(decodeURIComponent(view.address())).toBe("/?closed=1&priority=highest,high,low,lowest"));
+    await waitFor(() => expect(decodeURIComponent(view.address())).toBe("/?closed=1&priority=highest"));
   });
 
   it("combines with the type filter: Agents and human leaves nothing, said in the empty state", async () => {

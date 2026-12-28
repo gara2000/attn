@@ -485,7 +485,7 @@
   border-left-color: var(--color-lead);
 }
 
-/* The Board's pinned bar and its controls (BoardView.tsx): the type filter, the priority segments, and a checkbox drawn as a switch. */
+/* The Board's pinned bar and its controls (BoardView.tsx): the type filter, the priority chips (below), and a checkbox drawn as a switch. */
 @utility filter {
   height: 2rem;
   border: 1px solid var(--color-line-strong);
@@ -525,6 +525,114 @@
 /* A count inside a pressed segment keeps its own ground: on `sunken` it would vanish into the pressed segment's (Attention's kinds). */
 .segment[aria-pressed="true"] .count-pill {
   background: var(--color-surface);
+}
+/* The Board's priority filter (PriorityChips in BoardView.tsx): All, then a round chip per level, its check adding or removing
+   the level and its name keeping it alone; a chosen chip takes its level's soft colour. `data-tip` is drawn as a tooltip under
+   the control on hover and keyboard focus. */
+@utility level-all {
+  display: inline-flex;
+  align-items: center;
+  height: 2rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: var(--color-surface);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+  &:hover {
+    color: var(--color-ink-strong);
+  }
+  &[aria-pressed="true"] {
+    border-color: var(--color-ink-strong);
+    background: var(--color-ink-strong);
+    color: var(--color-surface);
+  }
+}
+@utility level-chip {
+  display: inline-flex;
+  align-items: stretch;
+  height: 2rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: var(--color-surface);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-ink-muted);
+  &.is-chosen {
+    color: var(--color-ink-strong);
+    background: var(--color-sunken);
+  }
+  &.is-chosen[data-priority="highest"] {
+    border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+    background: var(--color-danger-soft);
+  }
+  &.is-chosen[data-priority="high"] {
+    border-color: color-mix(in srgb, var(--color-caution) 45%, transparent);
+    background: var(--color-caution-soft);
+  }
+  &.is-chosen[data-priority="low"] {
+    border-color: color-mix(in srgb, var(--color-info) 45%, transparent);
+    background: var(--color-info-soft);
+  }
+}
+@utility level-check {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 1.625rem;
+  padding-left: 0.1875rem;
+  border-radius: 999px 0 0 999px;
+  &:hover {
+    background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+  }
+}
+@utility level-check-dot {
+  display: grid;
+  place-items: center;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: 999px;
+  [aria-checked="true"] > & {
+    border-color: transparent;
+    background: currentColor;
+  }
+  & svg {
+    color: var(--color-surface);
+  }
+}
+@utility level-name {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0 0.625rem 0 0.1875rem;
+  border-radius: 0 999px 999px 0;
+  &:hover {
+    color: var(--color-ink-strong);
+    background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+  }
+}
+.level-check[data-tip]:hover::after,
+.level-check[data-tip]:focus-visible::after,
+.level-name[data-tip]:hover::after,
+.level-name[data-tip]:focus-visible::after {
+  content: attr(data-tip);
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  left: 50%;
+  z-index: 30;
+  transform: translateX(-50%);
+  padding: 0.3125rem 0.5625rem;
+  border-radius: var(--radius-control);
+  background: var(--color-ink-strong);
+  box-shadow: var(--shadow-raised);
+  color: var(--color-surface);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
 }
 /* On an `<input type="checkbox">`: it keeps its role and its keyboard, only its look is a switch. */
 @utility switch {
