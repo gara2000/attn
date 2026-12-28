@@ -443,7 +443,7 @@ export function Board({
   const of = (columns: Column[]) =>
     columns
       .map((column) => ({ column, cards: cardsOf(tasks, column.state) }))
-      .filter(({ column, cards }) => (column.state !== "withLead" && column.state !== "waited") || cards.length > 0);
+      .filter(({ column, cards }) => (column.state !== "withLead" && column.state !== "waited" && column.state !== "failed") || cards.length > 0);
   const need = of(NEED_COLUMNS);
   const needCount = need.reduce((n, { cards }) => n + cards.length, 0);
   const closed = of(CLOSED_COLUMNS);
