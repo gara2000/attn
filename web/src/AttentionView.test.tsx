@@ -792,7 +792,7 @@ describe("the Attention screen's choice of kind", () => {
     asks = mixed();
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1", "4-1", "5-1", "6-1"]));
-    expect(names()).toEqual(["All (4)", "Question (1)", "Plan (2)", "Handback (1)"]);
+    expect(names()).toEqual(["All (4)", "Question (1)", "Plan (2)", "Pull request (0)", "Handback (1)"]);
     expect(pressed()).toEqual(["All (4)"]);
     await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
 
@@ -826,7 +826,7 @@ describe("the Attention screen's choice of kind", () => {
     open("/attention?kind=plan");
     expect(await screen.findByText("No plan is waiting for you.")).toBeTruthy();
     expect(shown()).toEqual([]);
-    expect(names()).toEqual(["All (2)", "Question (1)", "Plan (0)", "Handback (1)"]);
+    expect(names()).toEqual(["All (2)", "Question (1)", "Plan (0)", "Pull request (0)", "Handback (1)"]);
     choose("All (2)");
     expect(shown()).toEqual(["3-1", "5-1"]);
   });
@@ -837,7 +837,7 @@ describe("the Attention screen's choice of kind", () => {
     await waitFor(() => expect(shown()).toEqual(["4-1", "6-1"]));
     press("4-1", "Approve");
     await waitFor(() => expect(shown()).toEqual(["6-1"]));
-    expect(names()).toEqual(["All (3)", "Question (1)", "Plan (1)", "Handback (1)"]);
+    expect(names()).toEqual(["All (3)", "Question (1)", "Plan (1)", "Pull request (0)", "Handback (1)"]);
     expect(pressed()).toEqual(["Plan (1)"]);
     await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=6-1"));
     expect(screen.getByRole("link", { name: /^Attention/ }).querySelector("[data-field=waiting]")?.textContent).toBe("3");
@@ -845,13 +845,53 @@ describe("the Attention screen's choice of kind", () => {
     // The last plan answered: the kind is empty, the rest still waits.
     press("6-1", "Approve");
     expect(await screen.findByText("No plan is waiting for you.")).toBeTruthy();
-    expect(names()).toEqual(["All (2)", "Question (1)", "Plan (0)", "Handback (1)"]);
+    expect(names()).toEqual(["All (2)", "Question (1)", "Plan (0)", "Pull request (0)", "Handback (1)"]);
     // Nothing left to pick: the address names none.
     await waitFor(() => expect(address).toBe("/attention?kind=plan"));
     // A new plan arrives by itself.
     asks = [...asks, ask(9, { kind: "plan" })];
     changed();
     await waitFor(() => expect(shown()).toEqual(["9-1"]));
+  });
+
+  it("keeps a hand-back with an open pull request apart, as a pull request, from the other hand-backs", async () => {
+    const pr = (number: number, state: "open" | "merged" | "closed"): OpenAskSummary["pullRequests"][number] => ({
+      url: `https://github.com/acme/fruit/pull/${number}`,
+      number,
+      state,
+      head: "abc1234",
+      approvedHead: null,
+      approvedAt: null,
+      queue: null,
+    });
+    asks = [
+      ask(3),
+      ask(4, { kind: "handback", pullRequests: [pr(8, "open")] }),
+      ask(5, { kind: "handback" }),
+      ask(6, { kind: "handback", pullRequests: [pr(9, "merged"), pr(10, "closed")] }),
+      ask(7, { kind: "handback", pullRequests: [pr(11, "merged"), pr(12, "open")] }),
+    ];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1", "4-1", "5-1", "6-1", "7-1"]));
+    expect(names()).toEqual(["All (5)", "Question (1)", "Plan (0)", "Pull request (2)", "Handback (2)"]);
+    expect(document.querySelector("[data-field=counts]")?.textContent).toBe("5 waiting for you: 1 question, 2 pull requests, 2 hand-backs");
+    // The row and the pane name its kind as a pull request.
+    const kindOf = (key: string) => document.querySelector(`[data-ask='${key}'] [data-field=ask-kind]`)?.textContent;
+    expect(kindOf("4-1")).toBe("Pull request");
+    expect(kindOf("5-1")).toBe("Hand-back");
+    expect(kindOf("6-1")).toBe("Hand-back");
+
+    choose("Pull request (2)");
+    expect(shown()).toEqual(["4-1", "7-1"]);
+    await waitFor(() => expect(address).toBe("/attention?kind=pull-request&ask=4-1"));
+    expect(within(document.querySelector<HTMLElement>("[data-pane] header")!).getByText("Pull request")).toBeTruthy();
+    choose("Handback (2)");
+    expect(shown()).toEqual(["5-1", "6-1"]);
+    await waitFor(() => expect(address).toBe("/attention?kind=handback&ask=5-1"));
+    cleanup();
+    asks = [ask(3), ask(5, { kind: "handback" })];
+    open("/attention?kind=pull-request");
+    expect(await screen.findByText("No pull request is waiting for you.")).toBeTruthy();
   });
 
   it("offers no choice when nothing waits at all", async () => {
