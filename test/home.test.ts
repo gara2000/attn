@@ -210,6 +210,21 @@ describe("the old names", () => {
     rmSync(user, { recursive: true, force: true });
   });
 
+  it("moves attn.db with its -wal and -shm to sameboard.db in a home SAMEBOARD_HOME names", () => {
+    const user = scratch();
+    oldStore(user);
+    const home = join(user, ".attn");
+    for (const suffix of ["-wal", "-shm"]) writeFileSync(join(home, `attn.db${suffix}`), "");
+    const vars = { SAMEBOARD_HOME: home };
+    expect(oldPaths({ vars, userHome: user, stateHome: user })).toEqual({ database: { from: join(home, "attn.db"), to: join(home, "sameboard.db") } });
+    expect(moveStore({ vars, userHome: user, stateHome: user })).toEqual([{ from: join(home, "attn.db"), to: join(home, "sameboard.db") }]);
+    expect(readdirSync(home).filter((f) => f.includes(".db")).sort()).toEqual(["sameboard.db", "sameboard.db-shm", "sameboard.db-wal"]);
+    const db = new DatabaseSync(join(home, "sameboard.db"));
+    expect(db.prepare("SELECT description FROM tasks").all()).toEqual([{ description: "Kept" }]);
+    db.close();
+    rmSync(user, { recursive: true, force: true });
+  });
+
   it("moves nothing while a daemon runs on the old home", () => {
     const user = scratch();
     const run = oldStore(user);
