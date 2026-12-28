@@ -766,9 +766,14 @@ async function settingsChecks(page, base, scheme) {
   await row("notify.events").getByRole("button", { name: "Change" }).focus();
   await page.keyboard.press("Enter");
   await expect("after Change of notify.events", "ask");
-  await row("review.comments").getByRole("button", { name: "Change" }).focus();
-  await page.keyboard.press("Enter");
-  await expect("after Change of review.comments", "New value of review.comments");
+  // An on/off option is its switch (task 412): Space turns it at once, and the focus stays on it; a second Space turns it back.
+  await row("review.conflicts").getByRole("switch").focus();
+  await page.keyboard.press("Space");
+  await settle(page);
+  await expect("after Space on review.conflicts", "review.conflicts at this level");
+  await page.keyboard.press("Space");
+  await settle(page);
+  await expect("after a second Space on review.conflicts", "review.conflicts at this level");
   await row("permissions").getByRole("button", { name: "Change" }).focus();
   await page.keyboard.press("Enter");
   await expect("after Change of permissions", "confined");
@@ -1715,7 +1720,13 @@ async function main(only) {
       ["settings-repo", "/settings?repo=acme%2Fattn"],
       ["settings-choice", "/settings", editor("plan.approval"), "window"],
       ["settings-multi", "/settings", editor("notify.events"), "window"],
-      ["settings-onoff", "/settings", editor("review.comments"), "window"],
+      // An on/off option is its switch (task 412): the picture is the row after one click.
+      ["settings-onoff", "/settings", async (page) => {
+        const row = page.locator('[data-setting="review.conflicts"]');
+        await row.scrollIntoViewIfNeeded();
+        await row.getByRole("switch").click();
+        await settle(page);
+      }, "window"],
       ["settings-warn", "/settings", editor("permissions", async (row) => {
         await row.getByRole("button", { name: "full" }).click();
         await row.getByRole("button", { name: "Save" }).click();

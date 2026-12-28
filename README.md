@@ -1247,6 +1247,7 @@ The options:
 - `usage.hold-at-weekly` (for you): the same three for the weekly windows, weekly and Fable weekly, default `100 / 100 / 100`; 100 holds nothing before the limit.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times attn sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `on`; whether new comments on the lines and files of a task's pull request are sent to its agent, which answers each in its thread (see **Comments on a pull request** under the CI nudge below).
+- `review.conflicts` (for you or a repository, the repository's wins): `on` or `off`, default `off`; whether a task's agent is sent back to merge the base branch in when its pull request, not approved yet, conflicts with its base (see the CI nudge below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 - `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
 - `worktree.base` (for a repository): the name of a branch of `origin`, such as `develop`, that the repository's new tasks start from, after a fetch, instead of the remote's default branch (`origin/HEAD`, else `origin/main`, else `HEAD`).
@@ -1304,7 +1305,8 @@ Every option that can be set at that level is a row of its group's panel, with i
 - `default`
 - `set by ATTN_MODEL for this daemon` (or `--max-agents`, or another option's variable): read only at the User level, until the daemon is restarted without it
 
-**Change** opens a field of the option's kind under its row: a line of text, a whole number within its range, an on/off switch, a choice as buttons, or several choices as checkboxes.
+**Change** opens a field of the option's kind under its row: a line of text, a whole number within its range, a choice as buttons, or several choices as checkboxes.
+An on/off option has no **Change**: its row shows a switch, and one click on it turns the option on or off at this level at once (a read-only one shows its value as text).
 A list (`permissions.hosts`, `.read`, `.write`) shows every entry that acts with where it comes from; **Add** adds one at this level, and the **×** beside an entry set here takes it out.
 **Reset**, shown when a value is set at this level, removes it, as `attn config unset` does, so the level below shows through.
 A refused value is shown as `attn config set` says it, and what you typed stays.
@@ -1718,6 +1720,13 @@ Nothing is written to the repository or the worktree: the log is only in the too
 
 A pull request that has merge conflicts with its base is not sent back for them, unless it is approved and at the head of its merge queue (The merge queue, below).
 If a check also failed on it, the CI nudge goes out as above, about the failed checks alone.
+
+With `review.conflicts` on (`attn config set review.conflicts on`, or with `--repo <owner/repo>` for one repository; off by default), a pull request that is not approved and conflicts with its base sends its agent back too.
+- The answer tells the agent to merge the base branch in, resolve the conflicts, run the checks, push and hand back.
+- Only a task waiting in Attention is sent back, as with the CI nudge, and a head commit once: a new head that conflicts again (the base moved) is sent again.
+- The CI nudge goes first: a conflict is sent at a round where no CI nudge is.
+- An approved pull request is left to the merge queue, which resolves the head of the queue's conflicts (The merge queue, below).
+- A human task is never sent back, and neither is a pull request of a repository whose `merge.method` is `rebase`: the daemon says so once.
 
 ### Comments on a pull request
 

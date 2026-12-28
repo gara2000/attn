@@ -100,13 +100,6 @@ function Editor({ row, level, onClose }: { row: SettingRow; level: SettingLevel;
   let field: ReactNode;
   if (row.kind === "number")
     field = <input type="number" aria-label={label} className="field h-8 w-28 py-1 tabular-nums" min={row.range?.min} max={row.range?.max} step={1} value={typed} disabled={busy} ref={fieldRef} onChange={(e) => setTyped(e.target.value)} />;
-  else if (row.kind === "onoff")
-    field = (
-      <label className="flex items-center gap-2 text-[13px] text-ink-strong">
-        <input ref={fieldRef} type="checkbox" role="switch" aria-label={label} className="switch" checked={typed === "on"} disabled={busy} onChange={(e) => setTyped(e.target.checked ? "on" : "off")} />
-        {typed === "on" ? "on" : "off"}
-      </label>
-    );
   else if (row.kind === "choice")
     field = (
       <div role="group" aria-label={label} className="segmented">
@@ -174,6 +167,8 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
   const [editing, setEditing] = useState(false);
   // After the editor closes (Cancel, Save, Add) or a Reset or Remove took its button away, the focus goes back to the row's Change or Add, never to the page.
   const changeRef = useRef<HTMLButtonElement>(null);
+  // An on/off row has no Change: its switch takes the focus back instead.
+  const switchRef = useRef<HTMLInputElement>(null);
   const refocus = useRef(false);
   const close = () => {
     refocus.current = true;
@@ -185,8 +180,9 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
     if (!refocus.current || editing) return;
     const now = document.activeElement;
     if (now === null || now === document.body || !now.isConnected || (now as HTMLButtonElement).disabled) {
-      changeRef.current?.focus({ preventScroll: true });
-      changeRef.current?.scrollIntoView?.({ block: "nearest" });
+      const back = changeRef.current ?? switchRef.current;
+      back?.focus({ preventScroll: true });
+      back?.scrollIntoView?.({ block: "nearest" });
     }
     if (!busy) refocus.current = false;
   }, [editing, row, busy]);
@@ -207,6 +203,12 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
           </li>
         ))}
       </ul>
+    ) : row.kind === "onoff" && !row.readOnly ? (
+      // One click turns it on or off at the level shown (task 412): no editor, no Save.
+      <label data-field="value" className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-ink-strong">
+        <input ref={switchRef} type="checkbox" role="switch" aria-label={`${row.key} at this level`} className="switch" checked={row.value === true} disabled={busy} onChange={(e) => reset.mutate({ action: "set", value: e.target.checked ? "on" : "off" })} />
+        {row.shown}
+      </label>
     ) : row.kind === "onoff" ? (
       <span data-field="value" className="inline-flex items-center gap-2 text-[13px] text-ink-strong">
         <span aria-hidden="true" className={`inline-block size-2 rounded-full ${row.value === true ? "bg-ok" : "bg-ink-faint"}`} />
@@ -233,10 +235,11 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
             <div className="col-start-2 row-start-2 flex justify-end gap-1 @3xl:col-start-auto @3xl:row-start-auto">
               {!editing && (
                 <>
-                  <button ref={changeRef} type="button" className="btn btn-quiet h-7 px-2 text-[13px]" disabled={busy} onClick={() => { reset.reset(); setEditing(true); }}>
+                  {/* An on/off row is its switch: no Change. */}
+                  {row.kind !== "onoff" && <button ref={changeRef} type="button" className="btn btn-quiet h-7 px-2 text-[13px]" disabled={busy} onClick={() => { reset.reset(); setEditing(true); }}>
                     {row.kind === "list" ? <Plus aria-hidden="true" className="size-3.5" /> : <Pencil aria-hidden="true" className="size-3.5" />}
                     {row.kind === "list" ? "Add" : "Change"}
-                  </button>
+                  </button>}
                   {row.stored && (
                     <button type="button" title={`Reset ${row.key} at this level`} className="btn btn-quiet h-7 px-2 text-[13px]" disabled={busy} onClick={() => reset.mutate({ action: "reset" })}>
                       <RotateCcw aria-hidden="true" className="size-3.5" />Reset

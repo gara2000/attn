@@ -715,6 +715,9 @@ const MIGRATIONS: string[] = [
   // per episode, which is when the developer is told, and cleared when it ends.
   `ALTER TABLE phone_pairing ADD COLUMN conflict_since TEXT;
    ALTER TABLE phone_pairing ADD COLUMN sends_refused_since TEXT`,
+  // The head commit of a pull request not approved whose agent was sent back because it
+  // conflicts with its base (`review.conflicts`, task 412): once per head, as `nudged_head`.
+  `ALTER TABLE pull_requests ADD COLUMN conflict_sent_head TEXT`,
 ];
 
 /**
@@ -4944,6 +4947,45 @@ export function nudgeForFailedChecks(
     db.exec("ROLLBACK");
     throw err;
   }
+}
+
+export type ConflictSendBack =
+  | { sent: true; taskId: number; label: string }
+  | { sent: false; reason: "already-sent" | "approved" | "human" | "not-waiting" };
+
+// Send the agent of a pull request not approved back because it conflicts with its base
+// at `head` (`review.conflicts`, task 412): answer the task's open ask with `answer` and
+// set the task to Ready, as `nudgeForFailedChecks` does, once per head commit. Nothing is
+// done when this head was already sent back, when the pull request is approved (its
+// conflict is resolved at the head of its queue, task 103), when its task is the
+// developer's, or when the task is not in Attention with an open ask.
+export function sendBackForConflict(db: DatabaseSync, pullRequestId: number, head: string, answer: string): ConflictSendBack {
+  return inTransaction(db, (): ConflictSendBack => {
+    const pr = db
+      .prepare(
+        `SELECT p.task_id, p.approved_head, p.conflict_sent_head, t.state AS task_state, t.type
+         FROM pull_requests p JOIN tasks t ON t.id = p.task_id WHERE p.id = ? AND p.state = 'open'`,
+      )
+      .get(pullRequestId) as
+      | { task_id: number; approved_head: string | null; conflict_sent_head: string | null; task_state: TaskState; type: string }
+      | undefined;
+    if (pr === undefined) return { sent: false, reason: "not-waiting" };
+    if (pr.conflict_sent_head === head) return { sent: false, reason: "already-sent" };
+    if (pr.approved_head !== null) return { sent: false, reason: "approved" };
+    if (isHuman(pr.type)) return { sent: false, reason: "human" };
+    const ask =
+      pr.task_state === "attention"
+        ? (db
+            .prepare(`SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q WHERE q.task_id = ? AND ${OPEN_Q}`)
+            .get(pr.task_id) as { id: number; task_id: number; seq: number } | undefined)
+        : undefined;
+    if (ask === undefined) return { sent: false, reason: "not-waiting" };
+    const text = answer.trim();
+    if (text === "") throw new EmptyAnswerError();
+    storeAnswer(db, ask, text);
+    db.prepare("UPDATE pull_requests SET conflict_sent_head = ? WHERE id = ?").run(head, pullRequestId);
+    return { sent: true, taskId: pr.task_id, label: `${ask.task_id}-${ask.seq}` };
+  });
 }
 
 /** A review thread of a pull request as GitHub has it now (read by `reviewThreads` in src/daemon/github.ts). */

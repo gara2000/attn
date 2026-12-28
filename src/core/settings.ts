@@ -270,6 +270,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Pull requests",
   },
   {
+    key: "review.conflicts",
+    kind: "onoff",
+    default: false,
+    defaultText: "off",
+    levels: ["user", "repository"],
+    about: "Send a task's agent back to merge the base in when its pull request, not approved yet, conflicts with its base",
+    group: "Pull requests",
+  },
+  {
     key: "merge.checks-time-limit",
     kind: "number",
     range: { min: 5, max: 240 },
@@ -1079,6 +1088,13 @@ export function ciNudgeLimit(db: DatabaseSync, pullRequestUrl: string): number {
   const repository = repositoryOfPullRequest(pullRequestUrl);
   const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
   return settingValue(db, "ci.nudges", at).value as number;
+}
+
+/** Whether the agent of a pull request not approved is sent back when it conflicts with its base: its repository's `review.conflicts`, else the user's (task 412). */
+export function conflictsSentBack(db: DatabaseSync, pullRequestUrl: string): boolean {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
+  return settingValue(db, "review.conflicts", at).value as boolean;
 }
 
 /** Whether new comments on the lines and files of a pull request are sent to its task's agent: its repository's `review.comments`, else the user's. */
