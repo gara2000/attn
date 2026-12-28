@@ -88,7 +88,7 @@ import {
   recordRepository,
   recordWorktree,
   repositoryFromRemote,
-  attnHome,
+  sameboardHome,
   type ClaimedTask,
   type PullRequest,
   type KeptMessage,
@@ -167,12 +167,12 @@ export interface DaemonOptions {
   reviewQuietMs?: number;
   /** Where event lines go. Default: standard output. */
   print?: (line: string) => void;
-  /** The version line to print when starting, e.g. "attn 0.1.0 (0d2c00e)". Default "attn". */
+  /** The version line to print when starting, e.g. "sameboard 0.1.0 (0d2c00e)". Default "sameboard". */
   version?: string;
   /** How many agents may run at the same time. Default 10. */
   /** The limit given with `--max-agents`: it wins over the variable and the stored `agents.max`. Absent: those say. */
   maxAgents?: number;
-  /** The web page's port on 127.0.0.1; 0 takes any free port. Default: ATTN_PORT, else 4747. */
+  /** The web page's port on 127.0.0.1; 0 takes any free port. Default: SAMEBOARD_PORT, else 4747. */
   pagePort?: number;
   /** Milliseconds an agent has to exit once its turn is over and its input closed, before it is stopped. Default 10000. */
   exitGraceMs?: number;
@@ -191,7 +191,7 @@ const SANDBOX_UNAVAILABLE = "sandbox required but unavailable";
 
 /** Why a confined task failed when Claude Code's sandbox could not start (ADR 0013, m9). */
 export const SANDBOX_UNAVAILABLE_REASON =
-  "confinement could not start: Claude Code says its sandbox is unavailable (its message is in the task's log); on Linux, install bubblewrap and socat, or choose full permissions with attn config set permissions full";
+  "confinement could not start: Claude Code says its sandbox is unavailable (its message is in the task's log); on Linux, install bubblewrap and socat, or choose full permissions with sameboard config set permissions full";
 
 export interface Daemon {
   /** The port of the agent tool endpoint on 127.0.0.1. */
@@ -323,7 +323,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Rewrites daemon.json (set below) when what the Mac is kept awake for, or the limit, changes.
   let publish = () => {};
 
-  const home = attnHome();
+  const home = sameboardHome();
   mkdirSync(join(home, "logs"), { recursive: true });
   mkdirSync(join(home, "runs"), { recursive: true });
   const pidFile = join(home, "daemon.pid");
@@ -420,7 +420,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // Found in Doing just now, or put back to Ready when the last daemon stopped.
   const toResume = countTasksToResume(db);
   const left = toResume > 0 ? `, ${toResume} task(s) will resume` : "";
-  const version = options.version ?? "attn";
+  const version = options.version ?? "sameboard";
   const startedAt = new Date().toISOString();
   // Without the page the daemon still runs agents: it says why the page is missing.
   let page: PageListener | undefined;
@@ -429,7 +429,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Loaded here, not at the top: importing @hono/node-server's serve-static makes
     // standard input non-blocking, which breaks the CLI's `--file -` in every other command.
     const { startPageListener } = await import("./page.js");
-    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, onLinked: () => checkNow(), watch: openDatabase(), awake: () => keepAwake.state(), phoneTokenKept: () => telegramTokenKept(home), browserNotices, testNotification: () => sendTest(notifySettings(db, variables()), plainNotification({ event: "test", title: "attn — test notification", message: "This is a test: your notifications work.", pageUrl: page?.url, screen: "/settings" }), { browser: browserNotices }) });
+    page = await startPageListener(db, { port: pagePort, home, key: ensurePageKey(home), build: version, startedAt, maxAgents: () => maxAgents, variables, onLinked: () => checkNow(), watch: openDatabase(), awake: () => keepAwake.state(), phoneTokenKept: () => telegramTokenKept(home), browserNotices, testNotification: () => sendTest(notifySettings(db, variables()), plainNotification({ event: "test", title: "sameboard — test notification", message: "This is a test: your notifications work.", pageUrl: page?.url, screen: "/settings" }), { browser: browserNotices }) });
   } catch (err) {
     pageError = (err as Error).message;
   }
@@ -467,7 +467,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   }
   const agents = new Map<number, Agent>();
 
-  // Its entry in the user's list of daemons (`attn status --all`), rewritten when the
+  // Its entry in the user's list of daemons (`sameboard status --all`), rewritten when the
   // number of agents changes. Without it the daemon works all the same.
   let processStartedAt: string | undefined;
   let unlisted = false; // told once
@@ -488,15 +488,15 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     } catch (err) {
       if (unlisted) return;
       unlisted = true;
-      say(`Not listed by attn status --all: ${(err as Error).message}`);
+      say(`Not listed by sameboard status --all: ${(err as Error).message}`);
     }
   };
 
-  // Listed before the info file is written: `attn start` returns once that file is
-  // there, and `attn status --all` run next must find this daemon.
+  // Listed before the info file is written: `sameboard start` returns once that file is
+  // there, and `sameboard status --all` run next must find this daemon.
   announce();
 
-  // Written once the daemon is up, so `attn start` can wait for it.
+  // Written once the daemon is up, so `sameboard start` can wait for it.
   const info = (): DaemonInfo => ({
     pid: process.pid,
     version,
@@ -644,11 +644,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     root: string;
     worktree: string;
     branch: string | null;
-    /** Whether attn made the branch for this worktree; false for a reopened task's kept branch, never deleted. */
+    /** Whether sameboard made the branch for this worktree; false for a reopened task's kept branch, never deleted. */
     newBranch: boolean;
   }
 
-  // A worktree attn has just made and no agent has used, removed with its new branch.
+  // A worktree sameboard has just made and no agent has used, removed with its new branch.
   async function discardWorktree(root: string, worktree: string, branch: string | null): Promise<void> {
     try {
       await removeWorktree(worktree, { force: true });
@@ -704,7 +704,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   }
 
-  // A pull request seen merged for the first time, by attn's queue or outside it.
+  // A pull request seen merged for the first time, by sameboard's queue or outside it.
   function notifyMerged(pr: PullRequest): void {
     notify(taskNotification(getTask(db, pr.taskId), { event: "merged", lead: "Merged", text: pullRequestName(pr.url), pageUrl: page?.url }));
   }
@@ -730,7 +730,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     notify(
       plainNotification({
         event: "quiet",
-        title: "attn — all quiet",
+        title: "sameboard — all quiet",
         message: `${waiting} task${waiting === 1 ? "" : "s"} wait${waiting === 1 ? "s" : ""} for you`,
         pageUrl: page?.url,
         screen: "/attention",
@@ -785,7 +785,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         }
       }
     }
-    // Worked out at each run's start from the store (settingValue's order), ATTN_MODEL
+    // Worked out at each run's start from the store (settingValue's order), SAMEBOARD_MODEL
     // replacing the user's stored model: a value set since acts with no restart.
     const model = settingValue(db, "model", { task }, settingVariables(process.env)).value as string | null;
     const level: PermissionLevel = task.permissions ?? "full";
@@ -907,9 +907,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           ? (settingValue(db, "worktree.base", { task }).value as string | null)
           : null;
       if (baseBranch !== null) first.push(baseBranchLine(baseBranch));
-      // A lead woken by attn for its slices after the run in which it was told its
+      // A lead woken by sameboard for its slices after the run in which it was told its
       // conversation is over its limit: this run renews it first (D1 of lead-optimization#195).
-      // Never at the developer's own answer, a retry or a first start: only attn's wake.
+      // Never at the developer's own answer, a retry or a first start: only sameboard's wake.
       const renewal =
         resume !== undefined && resume.answeredBy === null && isAutomaticAnswer(resume.answer)
           ? leadRenewal(db, task.id, resume.askId)
@@ -1046,7 +1046,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   interface Confinement {
     settings: string;
     ghToken?: string;
-    /** The variables pointing each package tool attn knows at the agents' cache (`cacheVariables`). */
+    /** The variables pointing each package tool sameboard knows at the agents' cache (`cacheVariables`). */
     caches: Record<string, string>;
     /** The person's own MCP servers named for it, by name, as their Claude Code configuration defines them. */
     servers?: Record<string, ServerDefinition>;
@@ -1085,7 +1085,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const { resume } = task;
     const logPath = join(home, "logs", `task-${task.id}.log`);
     const logFd = openSync(logPath, "a");
-    // Where the agent's attachments are read from: inside its worktree, else its directory, never attn's home but its own worktree.
+    // Where the agent's attachments are read from: inside its worktree, else its directory, never sameboard's home but its own worktree.
     const root = place.worktree ? (task.worktree ?? join(home, "worktrees", `task-${task.id}`)) : cwd;
     const token = endpoint.issueToken(task.id, { cwd, root, store: home });
     const mcpConfig = join(home, "runs", `task-${task.id}.mcp.json`);
@@ -1094,7 +1094,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       mcpConfig,
       JSON.stringify({
         mcpServers: {
-          // Confined: the named servers beside attn's, and nothing else (--strict-mcp-config).
+          // Confined: the named servers beside sameboard's, and nothing else (--strict-mcp-config).
           ...(confinement?.servers ?? {}),
           attn: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
         },
@@ -1102,7 +1102,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       { mode: 0o600 },
     );
     const args = ["-p", ...CHANNEL_ARGS, "--dangerously-skip-permissions"];
-    // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only attn's tools.
+    // Confined (ADR 0013): the sandbox's settings, on every run, resumed ones included, and only sameboard's tools.
     // The file tools are opened on the attachments' directory of its own home alone, where the
     // PDFs the developer attached are copied (decision 2 of media-support#128 as applied).
     if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config", "--add-dir", attachmentsHomeOf(task.id));
@@ -1118,7 +1118,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const agentHome = agentHomeOf(task.id);
     rmSync(agentHome, { recursive: true, force: true });
     mkdirSync(join(agentHome, "daemons"), { recursive: true });
-    writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the attn command.\n");
+    writeFileSync(join(agentHome, AGENT_HOME_MARKER), "An agent's home: use the MCP tools, not the sameboard command.\n");
     mkdirSync(attachmentsHomeOf(task.id), { recursive: true });
     const lost = copyPdfs(task.id);
     // PDFs named in an earlier run whose copy could not be made again: the agent is told their paths no longer open.
@@ -1134,10 +1134,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       cwd,
       env: {
         ...process.env,
-        ...Object.fromEntries(Object.entries(agentEnv).map(([name, value]) => [`ATTN_${name}`, value])),
+        ...Object.fromEntries(Object.entries(agentEnv).map(([name, value]) => [`SAMEBOARD_${name}`, value])),
         // gh's token, its keychain being out of a confined agent's reach (decision 17).
         ...(confinement?.ghToken !== undefined ? { GH_TOKEN: confinement.ghToken } : {}),
-        // Each package tool attn knows pointed at the agents' cache, the developer's being out of reach (decision 30).
+        // Each package tool sameboard knows pointed at the agents' cache, the developer's being out of reach (decision 30).
         ...(confinement?.caches ?? {}),
         // Node's fetch told to use the sandbox's proxy, its DNS being denied.
         ...(confinement !== undefined ? NODE_PROXY_VARIABLES : {}),
@@ -1206,7 +1206,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // So does the run of a task being paused.
         return !abandoned && !agent.asked && !pausing && !holdStopping;
       },
-      // The subscription's limits, kept as they come: what `attn usage` and the Status screen show.
+      // The subscription's limits, kept as they come: what `sameboard usage` and the Status screen show.
       (limits) => {
         try {
           recordClaudeUsage(db, limits);
@@ -1538,7 +1538,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const leftFailing = new Set<number>();
 
   // Dismiss the approval of a pull request (ADR 0009, decision 2): the approval goes,
-  // Attn says why in the task's conversation, and the developer is notified. The one
+  // Sameboard says why in the task's conversation, and the developer is notified. The one
   // way an approval is dismissed, whatever the reason. `approvedHead` is the approved
   // commit as the round read it, so that an approval given again meanwhile is left
   // alone; null dismisses whatever approval the row has now. No agent runs for it.
@@ -1554,7 +1554,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // closed without merging, has its approval dismissed.
   // A gh that is missing or fails never fails a task: it is said once, the round
   // goes on with the other pull requests, and the next round tries again.
-  // An open pull request with a failed check nudges its task's agent: attn answers
+  // An open pull request with a failed check nudges its task's agent: sameboard answers
   // the task's open ask itself, once per head commit and `ci.nudges` times at most.
   // A task whose agent is at work, or still running after asking, is passed over and
   // seen again on a later round.
@@ -1640,7 +1640,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       dismiss(
         pr,
         head,
-        `${name} conflicts with its base at ${shortHash(head)}, and its repository merges by rebase, which attn cannot resolve: have the branch rebased, then approve again`,
+        `${name} conflicts with its base at ${shortHash(head)}, and its repository merges by rebase, which sameboard cannot resolve: have the branch rebased, then approve again`,
       );
       return;
     }

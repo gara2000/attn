@@ -80,7 +80,7 @@ describe("BrowserNotices", () => {
   it("links a notification of no task by its screen, tagged by its event", async () => {
     const notices = new BrowserNotices();
     const held = notices.next("a", []);
-    void notices.offer(plainNotification({ event: "quiet", title: "attn — all quiet", message: "2 wait", pageUrl: "http://localhost:9", screen: "/attention" }));
+    void notices.offer(plainNotification({ event: "quiet", title: "sameboard — all quiet", message: "2 wait", pageUrl: "http://localhost:9", screen: "/attention" }));
     const [n] = await held;
     expect({ path: n!.path, tag: n!.tag }).toEqual({ path: "/attention", tag: "quiet" });
     notices.close();

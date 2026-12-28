@@ -24,7 +24,7 @@ import { removeHome } from "./remove-home.js";
 // `usage.hold-at.stop` every agent at work is also stopped at once, resumed after the reset.
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
+const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "SAMEBOARD_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
 
 let home: string;
 let work: string;
@@ -34,23 +34,23 @@ let lines: string[];
 let daemons: Daemon[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-hold-levels-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-hold-levels-")));
   record = join(home, "record.jsonl");
   notified = join(home, "notified.jsonl");
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
   daemons = [];
-  process.env.ATTN_HOME = home;
-  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.SAMEBOARD_HOME = home;
+  process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
-  delete process.env.ATTN_NOTIFY;
-  process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
+  delete process.env.SAMEBOARD_NOTIFY;
+  process.env.SAMEBOARD_NOTIFY_CMD = FAKE_NOTIFIER;
   process.env.FAKE_NOTIFIER_RECORD = notified;
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
-  process.env.ATTN_NOTIFY = "off";
+  process.env.SAMEBOARD_NOTIFY = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   removeHome(home);
 });
@@ -117,7 +117,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const at = (used: number, resetsInS: number) => ({
   limits: { five_hour: { utilization: used, resetsAt: Math.floor(Date.now() / 1000) + resetsInS, status: "allowed" } },
 });
-const windowNotes = () => notifications().filter((n) => n[0]?.startsWith("attn — 5-hour window"));
+const windowNotes = () => notifications().filter((n) => n[0]?.startsWith("sameboard — 5-hour window"));
 const kinds = () => withDb((db) => db.prepare("SELECT kind FROM holds ORDER BY id").all().map((r) => (r as { kind: string }).kind));
 
 describe("level 2, usage.hold-at.turns", () => {
@@ -142,7 +142,7 @@ describe("level 2, usage.hold-at.turns", () => {
     expect(lines.filter((l) => l.includes("The 5-hour window is at 80%: no task starts or resumes"))).toHaveLength(1);
     await sleep(200);
     expect(windowNotes()).toEqual([
-      ["attn — 5-hour window at 80%", expect.stringMatching(/^No task starts or resumes until \d\d:\d\d; agents at work finish their turn, and held tasks resume by themselves then\.$/)],
+      ["sameboard — 5-hour window at 80%", expect.stringMatching(/^No task starts or resumes until \d\d:\d\d; agents at work finish their turn, and held tasks resume by themselves then\.$/)],
     ]);
   }, 30_000);
 
@@ -166,7 +166,7 @@ describe("level 2, usage.hold-at.turns", () => {
     addTask("one");
     await start();
     await until(() => stateOf(1).state === "ready" && kinds().includes("turns"), "the task back to Ready");
-    expect(systemLines(1).at(-1)).toMatch(/^The agent stopped without asking while attn holds every start \(5-hour window at its threshold\); attn resumes it after \d\d:\d\d\.$/);
+    expect(systemLines(1).at(-1)).toMatch(/^The agent stopped without asking while sameboard holds every start \(5-hour window at its threshold\); sameboard resumes it after \d\d:\d\d\.$/);
     expect(starts()).toHaveLength(1);
     await until(waitingFor(1), "the task to resume after the reset", 10_000);
     expect(starts()[1]!.args.includes("--resume")).toBe(true);
@@ -210,14 +210,14 @@ describe("level 3, usage.hold-at.stop", () => {
     await sleep(400);
     expect(starts()).toHaveLength(1);
     expect(lines.filter((l) => l.includes("The 5-hour window is at 96%: every agent at work is stopped"))).toHaveLength(1);
-    // After the reset, it resumes on its session with the prompt saying attn stopped it.
+    // After the reset, it resumes on its session with the prompt saying sameboard stopped it.
     await until(waitingFor(1), "the stopped task to resume after the reset", 10_000);
     const resumed = starts()[1]!;
     expect(resumed.args.includes("--resume")).toBe(true);
     expect(promptOf(resumed)).toBe(STOPPED_RESUME_PROMPT);
     await sleep(200);
     expect(windowNotes()).toEqual([
-      ["attn — 5-hour window at 96%", expect.stringMatching(/^Every agent at work is stopped, and no task starts or resumes until \d\d:\d\d; stopped and held tasks resume by themselves then\.$/)],
+      ["sameboard — 5-hour window at 96%", expect.stringMatching(/^Every agent at work is stopped, and no task starts or resumes until \d\d:\d\d; stopped and held tasks resume by themselves then\.$/)],
     ]);
   }, 30_000);
 

@@ -2,17 +2,17 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Dependencies in the page, in a real browser: set in the New task form and on the task page,
 // seen on the held card, gone without a reload once the task depended on is Done.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startAttn({ FAKE_AGENT_ASK: "Which colour?" });
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "Which colour?" });
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-e2e-dir-")));
 });
 test.afterAll(async () => {
   await daemon.stop();

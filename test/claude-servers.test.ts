@@ -23,7 +23,7 @@ describe("the person's own MCP servers (permissions.mcp-servers)", () => {
   // Several test files write and remove $CLAUDE_CONFIG_DIR/.claude.json while files run in parallel (task 205):
   // shared across the run, one file's removal made another's `config set permissions.mcp-servers` find no server.
   it("gives each test file a CLAUDE_CONFIG_DIR of its own inside the run's directory, never one shared by the run", () => {
-    const runDir = process.env.ATTN_RUN_HOME!;
+    const runDir = process.env.SAMEBOARD_RUN_HOME!;
     const dir = process.env.CLAUDE_CONFIG_DIR!;
     expect(dir).not.toBe(join(runDir, "claude"));
     expect(dir.startsWith(join(runDir, "claude") + "/")).toBe(true);

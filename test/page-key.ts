@@ -1,6 +1,6 @@
 import { ensurePageKey, PAGE_KEY_HEADER } from "../src/daemon/control.js";
 
-/** The page's key of the home a test runs in (ATTN_HOME), made when the test asks before its daemon does. */
+/** The page's key of the home a test runs in (SAMEBOARD_HOME), made when the test asks before its daemon does. */
 export const pageKey = (): string => ensurePageKey();
 
 /** The header a request of the developer's browser carries. */

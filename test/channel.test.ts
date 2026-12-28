@@ -10,7 +10,7 @@ let logPath: string;
 let logFd: number;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "attn-channel-"));
+  dir = mkdtempSync(join(tmpdir(), "sameboard-channel-"));
   logPath = join(dir, "agent.log");
   logFd = openSync(logPath, "a");
 });

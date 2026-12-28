@@ -71,18 +71,18 @@ export interface Machine {
   signingKey?: string;
   /** gh's configuration directory. */
   ghConfigDir: string;
-  /** The package cache kept for confined agents, `<attn home>/agent-cache`, shared between confined tasks (decision 30). */
+  /** The package cache kept for confined agents, `<sameboard home>/agent-cache`, shared between confined tasks (decision 30). */
   agentCache: string;
   /** The agent's throwaway home (R7). */
   agentHome: string;
   /**
-   * Files of attn's own that no confined command reads, and no list opens again: the page's
+   * Files of sameboard's own that no confined command reads, and no list opens again: the page's
    * key (task 215). The read block hides the home and the common mount points only; a store
    * elsewhere (`/opt`, `/tmp`, `/data`) is hidden by `store`, and the key named here besides.
    */
   hidden?: readonly string[];
   /**
-   * The data directory (`ATTN_HOME`), named whole in `denyRead` wherever it lies (task 239):
+   * The data directory (`SAMEBOARD_HOME`), named whole in `denyRead` wherever it lies (task 239):
    * of it, only the run's working directory, the agents' cache and the agent's own home are
    * opened again, and no list opens the directory itself.
    */
@@ -184,7 +184,7 @@ export function writablePaths(m: Machine): string[] {
 }
 
 /**
- * The variables that point each package tool attn knows at the agents' cache, set in a
+ * The variables that point each package tool sameboard knows at the agents' cache, set in a
  * confined agent's environment only (decision 30), each tried in a real confined run:
  * npm, uv, pip, Go (its checksum database lies under GOPATH, not GOMODCACHE) and
  * RubyGems' spec cache. None for gh: its only setting, XDG_CACHE_HOME, would move
@@ -399,7 +399,7 @@ function realpath(path: string): string {
  */
 export async function readMachine(options: {
   agentHome: string;
-  /** The agents' package cache (`<attn home>/agent-cache`). */
+  /** The agents' package cache (`<sameboard home>/agent-cache`). */
   agentCache: string;
   /** The address of the task's remote `origin`, when it has one. */
   remote?: string;

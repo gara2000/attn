@@ -26,7 +26,7 @@ import { removeHome } from "./remove-home.js";
 // ends on it holds every start until its reset, says so once, and its task resumes by itself after.
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
+const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "SAMEBOARD_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
 
 let home: string;
 let work: string;
@@ -36,23 +36,23 @@ let lines: string[];
 let daemons: Daemon[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-hold-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-hold-")));
   record = join(home, "record.jsonl");
   notified = join(home, "notified.jsonl");
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
   daemons = [];
-  process.env.ATTN_HOME = home;
-  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.SAMEBOARD_HOME = home;
+  process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
-  delete process.env.ATTN_NOTIFY;
-  process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
+  delete process.env.SAMEBOARD_NOTIFY;
+  process.env.SAMEBOARD_NOTIFY_CMD = FAKE_NOTIFIER;
   process.env.FAKE_NOTIFIER_RECORD = notified;
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
-  process.env.ATTN_NOTIFY = "off";
+  process.env.SAMEBOARD_NOTIFY = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   removeHome(home);
 });
@@ -142,7 +142,7 @@ describe("a run that ends on the subscription's limit", () => {
     expect(holds()[0]!.told_at).not.toBeNull();
     expect(lines.filter((l) => l.includes("Holding every start on the 5-hour limit"))).toHaveLength(1);
     await sleep(300);
-    expect(notifications()).toEqual([["attn — 5-hour limit reached", expect.stringMatching(/^No task starts until \d\d:\d\d; held tasks resume by themselves then\.$/)]]);
+    expect(notifications()).toEqual([["sameboard — 5-hour limit reached", expect.stringMatching(/^No task starts until \d\d:\d\d; held tasks resume by themselves then\.$/)]]);
 
     // After the reset: each resumed on its session with the prompt saying it was held, before the
     // third, never started (the pick's order), and the third started.
@@ -155,9 +155,9 @@ describe("a run that ends on the subscription's limit", () => {
     for (const s of resumed) expect(promptOf(s)).toBe(HELD_RESUME_PROMPT);
     expect(lines.filter((l) => l.includes("The hold has ended"))).toHaveLength(1);
     // One notification for the hold, none when it ended, no failure, no quiet: then the asks.
-    expect(notifications().filter((n) => n[0] === "attn — 5-hour limit reached")).toHaveLength(1);
+    expect(notifications().filter((n) => n[0] === "sameboard — 5-hour limit reached")).toHaveLength(1);
     expect(notifications().some((n) => n[1]?.startsWith("Failed"))).toBe(false);
-    expect(notifications().some((n) => n[0] === "attn — all quiet")).toBe(false);
+    expect(notifications().some((n) => n[0] === "sameboard — all quiet")).toBe(false);
   }, 30_000);
 
   it("holds again a task that hits the limit again, as a new hold told again", async () => {
@@ -169,7 +169,7 @@ describe("a run that ends on the subscription's limit", () => {
     expect(holds()).toHaveLength(2);
     expect(systemLines(1)).toHaveLength(2);
     await sleep(300);
-    expect(notifications().filter((n) => n[0] === "attn — 5-hour limit reached")).toHaveLength(2);
+    expect(notifications().filter((n) => n[0] === "sameboard — 5-hour limit reached")).toHaveLength(2);
   }, 30_000);
 
   it("keeps the hold across a restart, and the developer's lift starts tasks at the next poll", async () => {
@@ -227,7 +227,7 @@ describe("a run that ends on the subscription's limit", () => {
     // Which of the two took the run that stopped without asking depends on which process started first.
     const stopped = [1, 2].find(stoppedLine)!;
     expect(stopped).toBeDefined();
-    expect(systemLines(stopped)).toEqual([expect.stringMatching(/^The agent stopped without asking while attn holds every start \(5-hour limit reached\); attn resumes it after \d\d:\d\d\.$/)]);
+    expect(systemLines(stopped)).toEqual([expect.stringMatching(/^The agent stopped without asking while sameboard holds every start \(5-hour limit reached\); sameboard resumes it after \d\d:\d\d\.$/)]);
     expect(stateOf(stopped).failureReason).toBeNull();
     await until(() => waitingFor(1)() && waitingFor(2)(), "both to ask after the hold", 15_000);
     const second = starts().filter((s) => s.args.includes("--resume")).find((s) => arg(s, "--resume") === stateOf(stopped).sessionId)!;
@@ -264,7 +264,7 @@ describe("the hold's words", () => {
     expect(heldLine({ name: "5-hour", until: new Date(2026, 11, 16, 6, 0).toISOString() }, now)).toBe("Held: 5-hour limit reached, resumes after 06:00");
     expect(heldLine({ name: "Weekly", until: new Date(2026, 11, 18, 9, 5).toISOString() }, now)).toBe("Held: Weekly limit reached, resumes after Fri 18 Dec 09:05");
     expect(noAskHeldLine({ name: "5-hour", until: new Date(2026, 11, 16, 6, 0).toISOString() }, now)).toBe(
-      "The agent stopped without asking while attn holds every start (5-hour limit reached); attn resumes it after 06:00.",
+      "The agent stopped without asking while sameboard holds every start (5-hour limit reached); sameboard resumes it after 06:00.",
     );
   });
 });

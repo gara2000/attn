@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // The task page's layout: two columns on a wide window, the rail at the left; one column on a narrow one, the rail first.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let id: number;
 let asked: number;
 const SIXTY = Array.from({ length: 60 }, (_, i) => `Row ${i + 1} of sixty.`).join("\n");
 
 test.beforeAll(async () => {
-  daemon = await startAttn({ FAKE_AGENT_ASK: "Ready to go?" });
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "Ready to go?" });
   const long = Array.from({ length: 120 }, (_, i) => `Line ${i + 1} of a long description.`).join("\n\n");
   id = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", `# Long task\n\n${long}`))![1]);
   // Started at once: its agent asks, and the task is in Attention. Each row is a paragraph's line of its own.

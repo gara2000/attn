@@ -69,7 +69,7 @@ export interface AskFacts {
   pullRequests: string[];
 }
 
-/** The heading line, as `❓ Question · attn#312 Pairing code`. */
+/** The heading line, as `❓ Question · sameboard#312 Pairing code`. */
 export function askHeading(ask: OpenAsk): string {
   const passed = ask.passedBy === null ? "" : `, passed on by its lead ${ask.passedBy.project}#${ask.passedBy.id}`;
   return `${KIND_HEAD[ask.kind]}${passed} · ${ask.taskProject}#${ask.taskId} ${ask.taskName}`;
@@ -293,7 +293,7 @@ export function splitText(text: string, limit: number): string[] {
 }
 
 /**
- * The messages of an ask, in HTML (everything not attn's own is escaped): one when it fits in
+ * The messages of an ask, in HTML (everything not sameboard's own is escaped): one when it fits in
  * `PART_LIMIT` characters, else several marked `(1/3)`, the heading on the first and the facts on
  * the last.
  */
@@ -653,7 +653,7 @@ export function listStamp(pairedAt: string | null): string | undefined {
 }
 export const listData = (askId: number, stamp: string): string => `l:${askId}:${stamp}`;
 
-/** One line of the list: `attn#312 Pairing code · Question: first line of the question`, cut as a whole. */
+/** One line of the list: `sameboard#312 Pairing code · Question: first line of the question`, cut as a whole. */
 export function listLine(ask: OpenAsk): string {
   const first = ask.question.trim().split("\n")[0] ?? "";
   const line = `${ask.taskProject}#${ask.taskId} ${ask.taskName} · ${KIND_WORD[ask.kind]}: ${first}`.replace(/\s+/g, " ").trim();

@@ -7,9 +7,9 @@ import { join, resolve } from "node:path";
 
 const HEADING = `THIRD-PARTY NOTICES
 
-The page attn serves (dist/web) is built from the packages below, copied into minified files.
+The page sameboard serves (dist/web) is built from the packages below, copied into minified files.
 Each is listed with its version, its licence, and the licence text it ships.
-The four runtime dependencies of attn (hono, @hono/node-server, @modelcontextprotocol/sdk, zod) are installed by npm as their own packages, with their own licence files, and need no entry here.
+The four runtime dependencies of sameboard (hono, @hono/node-server, @modelcontextprotocol/sdk, zod) are installed by npm as their own packages, with their own licence files, and need no entry here.
 `;
 
 /** The package root (the directory of its package.json) of a module id under node_modules, or null. */
