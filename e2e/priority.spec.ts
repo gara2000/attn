@@ -22,11 +22,13 @@ test("a High task is created in the form and changed to Low on its page, with th
   await page.goto(daemon.url);
   await page.getByRole("button", { name: "New task" }).click();
   const form = page.getByRole("form", { name: "New task" });
-  await expect(form.getByLabel("Priority")).toHaveValue("medium");
+  const levels = form.getByRole("radiogroup", { name: "Priority" });
+  await expect(levels.getByRole("radio", { name: "Medium" })).toHaveAttribute("aria-checked", "true");
   await form.getByLabel("Description (Markdown)").fill("Prioritised");
   await form.getByLabel("Directory").fill(dir);
   await form.getByLabel("Type").selectOption("investigator");
-  await form.getByLabel("Priority").selectOption("high");
+  await levels.getByRole("radio", { name: "High", exact: true }).click();
+  await expect(levels.getByRole("radio", { name: "High", exact: true })).toHaveAttribute("aria-checked", "true");
   await form.getByLabel("Backlog").check();
   await form.getByRole("button", { name: "Create task" }).click();
   await expect(form).toHaveCount(0);

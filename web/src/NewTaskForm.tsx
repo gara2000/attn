@@ -3,8 +3,8 @@ import { X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, levelSettingsQuery, settingsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
-import { DEFAULT_PRIORITY } from "../../src/core/priority.js";
-import { PRIORITY_CHOICES } from "./PriorityMark.js";
+import { DEFAULT_PRIORITY, type Priority } from "../../src/core/priority.js";
+import { PRIORITY_CHOICES, PRIORITY_MARK } from "./PriorityMark.js";
 import { taskNames, TaskNamesField } from "./TaskNamesField.js";
 
 const FIELD = "field w-full";
@@ -16,7 +16,7 @@ const HINT = "font-normal text-ink-muted";
  * a title (optional: a short name for the board; without one the first line of the description
  * serves, cut), the description (Markdown), the project (`project`, the board's, to begin with),
  * the directory (suggested from the project's earlier tasks), a model (optional), a type
- * (required: none is chosen to begin with) and the tasks it depends on (optional), and whether it starts in Ready or Backlog. A refusal by the daemon
+ * (required: none is chosen to begin with), the priority (five chips, one click each) and the tasks it depends on (optional), and whether it starts in Ready or Backlog. A refusal by the daemon
  * is shown as it was said, and what was typed stays.
  * The state starts on the user's `task.start` (Ready while it loads, or without one); choosing
  * a project (the board's, at opening) fills the directory with its `project.dir`, when it has one.
@@ -35,7 +35,7 @@ export function NewTaskForm(props: {
   const [project, setProject] = useState(props.project);
   const [dir, setDir] = useState("");
   const [model, setModel] = useState("");
-  const [priority, setPriority] = useState<string>(DEFAULT_PRIORITY);
+  const [priority, setPriority] = useState<Priority>(DEFAULT_PRIORITY);
   const [type, setType] = useState("");
   const types = useQuery(typesQuery).data ?? [];
   // The developer's own type has no agent: no model, and Ready means theirs to start (ADR 0018). Read from the type's entry, never its name.
@@ -57,6 +57,7 @@ export function NewTaskForm(props: {
   const suggestions = useQuery(dirsQuery(project)).data ?? [];
   const listId = useId();
   const dependsOnId = useId();
+  const priorityId = useId();
   const { onBusy } = props;
   const create = useMutation({
     mutationFn: () =>
@@ -154,16 +155,10 @@ export function NewTaskForm(props: {
               ))}
             </datalist>
           </label>
-          <label className={LABEL}>
-            Priority
-            <select className={FIELD} value={priority} disabled={busy} onChange={(e) => setPriority(e.target.value)}>
-              {PRIORITY_CHOICES.map((p) => (
-                <option key={p.value} value={p.value}>
-                  {p.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className={`${LABEL} sm:col-span-2`}>
+            <span id={priorityId}>Priority</span>
+            <PriorityPicker value={priority} labelId={priorityId} disabled={busy} onChange={setPriority} />
+          </div>
           {!developer && (
             <label className={LABEL}>
               <span>
@@ -266,5 +261,53 @@ export function NewTaskDialog(props: Parameters<typeof NewTaskForm>[0]) {
         <NewTaskForm {...props} onBusy={setBusy} />
       </div>
     </dialog>
+  );
+}
+
+
+/**
+ * The priority as five chips, highest first, one click choosing a level: a radio group, the chosen chip
+ * in its level's soft colour as on the Board's filter. Tab reaches the chosen chip alone; the arrows move
+ * the choice, as a group of radios does.
+ */
+function PriorityPicker(props: { value: Priority; labelId: string; disabled: boolean; onChange: (p: Priority) => void }) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const move = (from: number, by: number) => {
+    const to = (from + by + PRIORITY_CHOICES.length) % PRIORITY_CHOICES.length;
+    props.onChange(PRIORITY_CHOICES[to]!.value);
+    refs.current[to]?.focus();
+  };
+  return (
+    <div role="radiogroup" aria-labelledby={props.labelId} className="flex flex-wrap items-center gap-1.5">
+      {PRIORITY_CHOICES.map(({ value, label }, i) => {
+        const { icon: Icon, tone } = PRIORITY_MARK[value];
+        const chosen = props.value === value;
+        return (
+          <button
+            key={value}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={chosen}
+            tabIndex={chosen ? 0 : -1}
+            data-priority={value}
+            disabled={props.disabled}
+            className={`level-chip items-center gap-1 px-3 ${chosen ? "is-chosen" : ""}`}
+            onClick={() => props.onChange(value)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight" || e.key === "ArrowDown") move(i, 1);
+              else if (e.key === "ArrowLeft" || e.key === "ArrowUp") move(i, -1);
+              else return;
+              e.preventDefault();
+            }}
+          >
+            <Icon aria-hidden="true" className={`size-3.5 ${tone}`} strokeWidth={2.5} />
+            {label}
+          </button>
+        );
+      })}
+    </div>
   );
 }
