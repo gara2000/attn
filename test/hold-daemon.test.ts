@@ -147,9 +147,14 @@ describe("a run that ends on the subscription's limit", () => {
     // After the reset: each resumed on its session with the prompt saying it was held, before the
     // third, never started (the pick's order), and the third started.
     await until(() => [1, 2, 3].every((id) => stateOf(id).state === "attention"), "every task to ask", 15_000);
+    // The order of the launches is the daemon's lines': the fake agents started in one poll write their
+    // records as their processes boot, in any order (task 418).
+    const launched = lines.flatMap((l) => /Task (\d+): doing \(/.exec(l)?.[1] ?? []).map(Number);
+    expect(launched.slice(2)).toEqual([expect.any(Number), expect.any(Number), 3]);
+    expect(launched.slice(2, 4).sort()).toEqual([1, 2]);
     const [first, second, ...after] = starts();
     expect(after).toHaveLength(3);
-    expect(after[2]!.args.includes("--resume")).toBe(false);
+    expect(after.filter((s) => !s.args.includes("--resume"))).toHaveLength(1);
     const resumed = after.filter((s) => s.args.includes("--resume"));
     expect(resumed.map((s) => arg(s, "--resume")).sort()).toEqual([arg(first!, "--session-id"), arg(second!, "--session-id")].sort());
     for (const s of resumed) expect(promptOf(s)).toBe(HELD_RESUME_PROMPT);
