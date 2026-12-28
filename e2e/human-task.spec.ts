@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // A human task on the page (ADR 0018, slice C): created in the New task form with no model, moved from
 // its page (Start, Put back to Ready, Close), and held while a dependency is open.
 
-let daemon: Attn;
+let daemon: Sameboard;
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
 });
 test.afterAll(() => daemon.stop());
 

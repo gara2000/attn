@@ -46,15 +46,15 @@ let work: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-agent-attachments-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-agent-attachments-")));
   work = join(home, "task-24");
   mkdirSync(work);
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -267,7 +267,7 @@ describe("the ask and note tools", () => {
     expect(getTask(db, id).state).toBe("doing");
   });
 
-  it("refuses a file in attn's home when the task's directory holds the home, and takes one from the run's own worktree there", async () => {
+  it("refuses a file in sameboard's home when the task's directory holds the home, and takes one from the run's own worktree there", async () => {
     // The task works in the directory that holds the home (a task in $HOME, say): the store is inside it.
     const id = createTask(db, "In the home's parent", home, "investigator").id;
     while (getTask(db, id).state !== "doing") expect(claimNextReadyTask(db)).toBeDefined();

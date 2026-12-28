@@ -97,7 +97,7 @@ const RESERVED_NAME = "new";
  * at most MAX_TYPE_NAME characters, neither a built-in type's name nor an old one.
  */
 function checkName(name: string): string {
-  if (taskType(name) !== undefined) throw new CustomTypeError(`"${name}" is built into attn: choose another name.`);
+  if (taskType(name) !== undefined) throw new CustomTypeError(`"${name}" is built into sameboard: choose another name.`);
   if (Object.hasOwn(RENAMED_TYPES, name)) {
     throw new CustomTypeError(`"${name}" is an old name of the built-in type "${RENAMED_TYPES[name]}": choose another name.`);
   }
@@ -232,7 +232,7 @@ export function addCustomType(db: DatabaseSync, name: string, input: CustomTypeI
 
 /** The custom type named `name`, refused for a built-in type and for a name no type has. */
 function existing(db: DatabaseSync, name: string, verb: string): CustomType {
-  if (taskType(name) !== undefined) throw new CustomTypeError(`"${name}" is built into attn: it cannot be ${verb}.`);
+  if (taskType(name) !== undefined) throw new CustomTypeError(`"${name}" is built into sameboard: it cannot be ${verb}.`);
   const type = customType(db, name);
   if (type === undefined) throw new UnknownCustomTypeError(name);
   return type;
@@ -254,7 +254,7 @@ export function editCustomType(db: DatabaseSync, name: string, change: CustomTyp
   );
   const opening = change.opening === undefined ? old.opening : checkOpening(change.opening);
   const phases = change.phases === undefined ? old.phases : checkPhases(change.phases);
-  // What it hands back is what attn checks of a task's hand-back: fixed while a task of it works (decision 6).
+  // What it hands back is what sameboard checks of a task's hand-back: fixed while a task of it works (decision 6).
   if (handsBack !== old.handsBack || docTitle !== old.docTitle) {
     const started = openTasksOf(db, name, { started: true });
     if (started.length > 0) {
@@ -297,7 +297,7 @@ export function customHandsBackText(type: Pick<CustomType, "handsBack" | "docTit
 
 /**
  * What a task's type decides that the core and the daemon check, whether the type is built
- * in or the developer's: what its task hands back, in words and as attn checks it, and its
+ * in or the developer's: what its task hands back, in words and as sameboard checks it, and its
  * kind of worktree (a custom pull request type on a branch, a doc type with none).
  */
 export interface TypeRules {

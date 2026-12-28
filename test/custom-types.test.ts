@@ -30,13 +30,13 @@ let home: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-custom-types-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-custom-types-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -106,8 +106,8 @@ describe("adding a custom type", () => {
     expect(addCustomType(db, name, REVIEWER).name).toBe(name);
   });
 
-  it("refuses a built-in type's name, saying it is built into attn", () => {
-    for (const t of TASK_TYPES) refused(() => addCustomType(db, t.name, REVIEWER), `"${t.name}" is built into attn`);
+  it("refuses a built-in type's name, saying it is built into sameboard", () => {
+    for (const t of TASK_TYPES) refused(() => addCustomType(db, t.name, REVIEWER), `"${t.name}" is built into sameboard`);
   });
 
   it("refuses the name `new`, which is the page's form that adds a type, with a message of its own", () => {
@@ -215,8 +215,8 @@ describe("changing a custom type", () => {
     refused(() => editCustomType(db, "reviewer", {}), "Nothing to change");
   });
 
-  it("refuses a built-in type, saying it is built into attn, and a type that does not exist", () => {
-    refused(() => editCustomType(db, "builder", { summary: "x" }), `"builder" is built into attn: it cannot be changed.`);
+  it("refuses a built-in type, saying it is built into sameboard, and a type that does not exist", () => {
+    refused(() => editCustomType(db, "builder", { summary: "x" }), `"builder" is built into sameboard: it cannot be changed.`);
     expect(() => editCustomType(db, "nosuch", { summary: "x" })).toThrow(UnknownCustomTypeError);
   });
 });
@@ -243,8 +243,8 @@ describe("removing a custom type", () => {
     expect(customTypes(db)).toEqual([]);
   });
 
-  it("refuses a built-in type, saying it is built into attn, and a type that does not exist", () => {
-    refused(() => removeCustomType(db, "lead"), `"lead" is built into attn: it cannot be removed.`);
+  it("refuses a built-in type, saying it is built into sameboard, and a type that does not exist", () => {
+    refused(() => removeCustomType(db, "lead"), `"lead" is built into sameboard: it cannot be removed.`);
     expect(() => removeCustomType(db, "nosuch")).toThrow(`There is no type named "nosuch".`);
   });
 });

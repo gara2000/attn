@@ -11,18 +11,18 @@ const LEAK = process.env.LEAK!;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Says to test/daemons.test.ts which run this is and which daemon it must stop. */
-const report = (pid: number) => writeFileSync(process.env.LEAK_REPORT!, JSON.stringify({ runDir: process.env.ATTN_RUN_HOME, pid }));
+const report = (pid: number) => writeFileSync(process.env.LEAK_REPORT!, JSON.stringify({ runDir: process.env.SAMEBOARD_RUN_HOME, pid }));
 
-/** A daemon of `attn start`: in the background, in no process group of the run. */
+/** A daemon of `sameboard start`: in the background, in no process group of the run. */
 function startInBackground(env: NodeJS.ProcessEnv = {}): void {
   const home = mkdtempSync(join(tmpdir(), "leak-"));
-  const r = spawnSync(process.execPath, [CLI, "start"], { env: { ...process.env, ATTN_HOME: home, ...env }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [CLI, "start"], { env: { ...process.env, SAMEBOARD_HOME: home, ...env }, encoding: "utf8" });
   report(Number(/pid (\d+)/.exec(r.stdout)![1]));
 }
 
 async function startInForeground(): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), "leak-"));
-  const child = spawn(process.execPath, [CLI, "daemon"], { env: { ...process.env, ATTN_HOME: home }, stdio: "ignore" });
+  const child = spawn(process.execPath, [CLI, "daemon"], { env: { ...process.env, SAMEBOARD_HOME: home }, stdio: "ignore" });
   while (!existsSync(join(home, "daemon.json"))) await sleep(20);
   report(child.pid!);
 }
@@ -38,7 +38,7 @@ const leaks: Record<string, () => unknown> = {
     throw new Error("x");
   },
   async "throw in process"() {
-    process.env.ATTN_HOME = mkdtempSync(join(tmpdir(), "leak-"));
+    process.env.SAMEBOARD_HOME = mkdtempSync(join(tmpdir(), "leak-"));
     const started = await startDaemon({ print: () => {} });
     page = (started as { daemon: { pageUrl: string } }).daemon.pageUrl;
     throw new Error("x");
@@ -63,7 +63,7 @@ it("leaks", () => leaks[LEAK]!(), LEAK === "timeout" ? 5000 : 60_000);
 
 it("finds nothing left by the test before it", async () => {
   if (LEAK === "pass unrecorded") return;
-  const left = runDaemons(process.env.ATTN_RUN_HOME!);
+  const left = runDaemons(process.env.SAMEBOARD_RUN_HOME!);
   if (left.length > 0) throw new Error(`left: ${left.join(", ")}`);
   if (page !== "" && (await fetch(page).then(() => true, () => false))) throw new Error("left in process");
   if (existsSync(process.env.LEAK_REPORT!)) {

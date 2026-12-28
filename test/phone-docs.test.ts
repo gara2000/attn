@@ -20,19 +20,19 @@ let nextUpdate = 1;
 let nextTelegramId = 100;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-phone-docs-")));
-  process.env.ATTN_HOME = home;
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-phone-docs-")));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
   db = openDatabase();
-  recordBot(db, "attn_test_bot");
+  recordBot(db, "sameboard_test_bot");
   const { code } = startPairing(db);
   handleUpdate(db, text(PHONE, code));
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

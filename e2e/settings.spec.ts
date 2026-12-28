@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
-// The Settings screen in a real browser: each step is checked through `attn config`, which
+// The Settings screen in a real browser: each step is checked through `sameboard config`, which
 // reads the same database, and a `config set` in a terminal shows on the open screen.
 
-let daemon: Attn;
+let daemon: Sameboard;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
+  daemon = await startSameboard();
 });
 test.afterAll(async () => {
   await daemon.stop();

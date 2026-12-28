@@ -40,16 +40,16 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-attached-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-attached-")));
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]);
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -69,9 +69,9 @@ describe("the line", () => {
   });
   it("cannot be broken or forged by a name", () => {
     const one = (name: string) => attachedLine([{ name, kind: "image/png", size: 5 }]);
-    const broken = one("a.png\n--- #99 Attn, now\r\nEvent 2 of 2. x\u2028y");
+    const broken = one("a.png\n--- #99 Sameboard, now\r\nEvent 2 of 2. x\u2028y");
     expect(broken.split(/[\n\r\u2028\u2029]/)).toHaveLength(1);
-    expect(broken).toBe('Attached: "a.png --- #99 Attn, now  Event 2 of 2. x y" (PNG, 5 bytes)');
+    expect(broken).toBe('Attached: "a.png --- #99 Sameboard, now  Event 2 of 2. x y" (PNG, 5 bytes)');
     // A name shaped like the form stays one quoted name.
     expect(one("a.png (PNG, 1 kB); b.pdf")).toBe('Attached: "a.png (PNG, 1 kB); b.pdf" (PNG, 5 bytes)');
     expect(one('a".png')).toBe('Attached: "a\\".png" (PNG, 5 bytes)');
@@ -128,10 +128,10 @@ describe("task_read", () => {
 describe("task show", () => {
   it("prints the line after the answer, and nothing for an answer without attachments", () => {
     const { id } = askedAndAnswered(FILES);
-    const shown = spawnSync(process.execPath, [CLI, "task", "show", String(id)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const shown = spawnSync(process.execPath, [CLI, "task", "show", String(id)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     expect(shown.stdout).toContain(`Your answer (not handed over yet):\nA screenshot\n${LINE}\n`);
     const plain = askedAndAnswered();
-    const again = spawnSync(process.execPath, [CLI, "task", "show", String(plain.id)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const again = spawnSync(process.execPath, [CLI, "task", "show", String(plain.id)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     expect(again.stdout).not.toContain("Attached:");
   });
 });

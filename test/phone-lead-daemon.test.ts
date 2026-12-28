@@ -23,21 +23,21 @@ let daemon: Daemon | undefined;
 let lines: string[];
 
 beforeEach(async () => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-phone-lead-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-phone-lead-")));
   mkdirSync(join(home, "work"));
   lines = [];
-  process.env.ATTN_HOME = home;
-  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.SAMEBOARD_HOME = home;
+  process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = join(home, "record.jsonl");
-  fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
-  process.env.ATTN_TELEGRAM_API = fake.url;
+  fake = await startFakeTelegram({ tokens: { [TOKEN]: "sameboard_test_bot" } });
+  process.env.SAMEBOARD_TELEGRAM_API = fake.url;
 });
 afterEach(async () => {
   await daemon?.stop();
   daemon = undefined;
   await fake.close();
-  for (const k of ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RUNS", "ATTN_TELEGRAM_API"]) delete process.env[k];
-  process.env.ATTN_HOME = RUN_HOME;
+  for (const k of ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RUNS", "SAMEBOARD_TELEGRAM_API"]) delete process.env[k];
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   removeHome(home);
 });
 
@@ -65,7 +65,7 @@ describe("the phone and a lead's slice, with the daemon", () => {
     ]);
     const db = openDatabase();
     writeTelegramToken(home, TOKEN);
-    recordBot(db, "attn_test_bot");
+    recordBot(db, "sameboard_test_bot");
     const { code } = startPairing(db);
     handleUpdate(db, { update_id: 1, message: { chat: { id: PHONE, type: "private", first_name: "Firas" }, text: code } });
     createTask(db, "lead the tags", join(home, "work"), "lead");

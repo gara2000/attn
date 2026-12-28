@@ -61,7 +61,7 @@ describe("renderer", () => {
     ]);
   });
 
-  it("names attn's tools without their prefix, the old mcp__switch__ one of logs from before the rename too", () => {
+  it("names sameboard's tools without their prefix, the old mcp__switch__ one of logs from before the rename too", () => {
     const old = ASK.replace("mcp__attn__ask", "mcp__switch__ask");
     expect(render(ASK, old).map((b) => [b.tool, b.text])).toEqual([
       ["ask", "ask Approve the plan?"],
@@ -122,7 +122,7 @@ describe("readActivity", () => {
   let dir: string;
   let log: string;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "attn-activity-"));
+    dir = mkdtempSync(join(tmpdir(), "sameboard-activity-"));
     log = join(dir, "task-1.log");
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));

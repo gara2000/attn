@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gitRepository, startAttn, type Attn } from "./attn.js";
+import { gitRepository, startSameboard, type Sameboard } from "./sameboard.js";
 
 // Approving a pull request from the page (ADR 0009, first slice): the button with the commit's short hash, the
 // task leaving the Attention screen, and coming back with the reason once the head has moved. The daemon asks
@@ -15,7 +15,7 @@ const NEXT = "def5678" + "1".repeat(33);
 // A check still runs on the pull request, so the daemon merges nothing here (the merge is in test/daemon.test.ts).
 const RUNNING = [{ __typename: "CheckRun", name: "ci", status: "IN_PROGRESS", conclusion: "" }];
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 const repo = () => gitRepository(daemon.home);
 const github = (head: string) =>
@@ -25,8 +25,8 @@ const github = (head: string) =>
   );
 
 test.beforeAll(async () => {
-  daemon = await startAttn((home) => ({
-    ATTN_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
+  daemon = await startSameboard((home) => ({
+    SAMEBOARD_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
     FAKE_AGENT_RUNS: JSON.stringify([{ pullRequests: [PR], ask: "Done, **check it**.", askKind: "handback" }]),
     // Absolute: each builder task runs in a worktree of its own, and the runs are counted from this one file.

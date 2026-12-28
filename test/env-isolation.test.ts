@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SETTING_VARIABLES } from "../src/core/settings.js";
 
-// A variable that replaces a stored setting, set in the shell that runs the tests (an agent's has ATTN_MODEL),
+// A variable that replaces a stored setting, set in the shell that runs the tests (an agent's has SAMEBOARD_MODEL),
 // would reach every daemon they start.
 describe("the test configurations", () => {
   afterEach(() => {

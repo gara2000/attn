@@ -18,7 +18,7 @@ function check(base: string) {
 }
 
 beforeEach(() => {
-  repo = mkdtempSync(join(tmpdir(), "attn-signoff-"));
+  repo = mkdtempSync(join(tmpdir(), "sameboard-signoff-"));
   git("init", "-q", "-b", "main");
   git("config", "user.name", "A Contributor");
   git("config", "user.email", "contributor@example.com");

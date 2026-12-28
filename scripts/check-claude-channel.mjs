@@ -3,7 +3,7 @@
 // (src/daemon/channel.ts). The protocol is not a documented contract, so run this
 // after every Claude Code upgrade: `npm run check:claude`. It is not part of
 // `npm test` or CI: it needs a logged-in `claude` and spends a few cents on a cheap
-// model (haiku, or ATTN_CHECK_MODEL). Then it checks the facts the confinement relies
+// model (haiku, or SAMEBOARD_CHECK_MODEL). Then it checks the facts the confinement relies
 // on (src/daemon/confinement.ts), with check-claude-confinement.mjs: run it also before
 // changing that module. Prints each fact with `holds`, `does not hold` or `skipped`,
 // and exits 1 if one does not hold.
@@ -24,7 +24,7 @@ const LONG_S = 60;
 const LIMIT_MS = 120_000;
 
 // The real path: Claude Code names its sessions after it (/private/var/…, not /var/…).
-const dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-check-claude-")));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-check-claude-")));
 const logFd = openSync(join(dir, "claude.log"), "a");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -558,7 +558,7 @@ try {
 }
 console.log(`Checking the open channel, then the confinement, against ${bin} (${version}), model ${model}. About six minutes.`);
 
-// What `attn doctor` reads (src/daemon/prerequisites.ts): `claude auth status` prints JSON with a boolean
+// What `sameboard doctor` reads (src/daemon/prerequisites.ts): `claude auth status` prints JSON with a boolean
 // `loggedIn`, and `--version` starts with the version. Neither is a documented contract; neither costs anything.
 let authStatus = "did not run";
 let loginFact = false;
@@ -660,7 +660,7 @@ const facts = [
     `main-thread replies: ${shape.replies}, with the three counts: ${shape.wellFormed}, size at the end of the first process: ${five.t.firstSize ?? "none"}, of the resumed one: ${five.t.secondSize ?? "none"}`,
   ],
   [
-    "A run gives `rate_limit_event` lines whose `rate_limit_info.unifiedWindows` holds each limit of the subscription with its `utilization`, `resetsAt` and `status`, `five_hour` and `seven_day` among them (what `attn usage` shows; a login with no subscription gives none, and this fails)",
+    "A run gives `rate_limit_event` lines whose `rate_limit_info.unifiedWindows` holds each limit of the subscription with its `utilization`, `resetsAt` and `status`, `five_hour` and `seven_day` among them (what `sameboard usage` shows; a login with no subscription gives none, and this fails)",
     limitLines.seen > 0 && limitLines.read === limitLines.seen && limitLines.keys.has("five_hour") && limitLines.keys.has("seven_day"),
     `rate_limit_event lines: ${limitLines.seen}, read: ${limitLines.read}, limits: ${[...limitLines.keys].join(", ") || "none"}`,
   ],
@@ -738,7 +738,7 @@ const facts = [
     `${(p5.size / 1e6).toFixed(1)} MB sent as ${p5.sent} base64 characters, echoed as ${p5.echoed ?? "nothing"}, replies: ${JSON.stringify(p5.replies.map((r) => r.slice(0, 30)))}`,
   ],
   [
-    "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `attn doctor` reads)",
+    "`claude auth status` prints JSON with a boolean `loggedIn` and `claude --version` starts with the version (what `sameboard doctor` reads)",
     loginFact,
     `${authStatus}, version: ${JSON.stringify(version)}`,
   ],
@@ -756,7 +756,7 @@ facts.forEach(print);
 console.log("\nThe confinement (src/daemon/confinement.ts), the settings as the daemon builds them:");
 confined.forEach(print);
 if (failing.length > 0) {
-  console.log(`\n${failing.length} fact(s) do not hold, which attn relies on:`);
+  console.log(`\n${failing.length} fact(s) do not hold, which sameboard relies on:`);
   for (const fact of failing) console.log(`- ${fact}`);
   console.log(`Claude Code's output is in ${join(dir, "claude.log")}.`);
   removeSessions(dir);

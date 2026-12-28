@@ -1,5 +1,5 @@
 // A pull request linked to a human task (slice F of human-tasks#362): the developer links a
-// pull request of their own with `attn task link`; attn follows it as an agent's, it is approved
+// pull request of their own with `sameboard task link`; sameboard follows it as an agent's, it is approved
 // in Ready or Doing, the daemon merges it in the queue, and its merge closes the task.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -43,17 +43,17 @@ let work: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-human-pr-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-human-pr-")));
   work = join(home, "work");
   mkdirSync(work);
   // A builder's task needs a git repository; a human task needs none.
   execFileSync("git", ["init", "-q", "-b", "main", work]);
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   removeHome(home);
 });
 
@@ -66,7 +66,7 @@ const seen = (taskId: number, url: string, head = HEAD) => {
 };
 
 function cli(...args: string[]) {
-  const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
   return { out: r.stdout, err: r.stderr, code: r.status };
 }
 
@@ -89,7 +89,7 @@ describe("linking a pull request", () => {
     const agent = builder();
     expect(() => linkPullRequest(db, agent, ONE)).toThrow(NotHumanTaskError);
     expect(() => linkPullRequest(db, agent, ONE)).toThrow(
-      "default#1 is a builder task: its agent registers its own pull requests. attn task link is for a task you work yourself.",
+      "default#1 is a builder task: its agent registers its own pull requests. sameboard task link is for a task you work yourself.",
     );
     const id = human();
     for (const bad of ["https://github.com/acme/widgets/issues/1", "github.com/acme/widgets/pull/1", "https://github.com/acme/widgets/pull/0"]) {
@@ -110,15 +110,15 @@ describe("linking a pull request", () => {
   it("from the CLI: links, says so, says a second time it was already linked, and refuses with the core's words", () => {
     human();
     builder();
-    expect(cli("task", "link", "1", ONE)).toEqual({ out: `Linked ${ONE} to default#1: attn follows it from the daemon's next check.\n`, err: "", code: 0 });
+    expect(cli("task", "link", "1", ONE)).toEqual({ out: `Linked ${ONE} to default#1: sameboard follows it from the daemon's next check.\n`, err: "", code: 0 });
     expect(cli("task", "link", "1", ONE)).toEqual({ out: `${ONE} was already linked to default#1.\n`, err: "", code: 0 });
     expect(cli("task", "link", "2", ONE)).toEqual({
       out: "",
-      err: "default#2 is a builder task: its agent registers its own pull requests. attn task link is for a task you work yourself.\n",
+      err: "default#2 is a builder task: its agent registers its own pull requests. sameboard task link is for a task you work yourself.\n",
       code: 1,
     });
     expect(cli("task", "link", "1", "https://example.com/x")).toMatchObject({ err: expect.stringContaining('"https://example.com/x" is not a pull request link.'), code: 1 });
-    expect(cli("task", "link", "1")).toEqual({ out: "", err: "Usage: attn task link <task-id> <pull request's address>\n", code: 1 });
+    expect(cli("task", "link", "1")).toEqual({ out: "", err: "Usage: sameboard task link <task-id> <pull request's address>\n", code: 1 });
     expect(cli("task", "link", "9", ONE)).toMatchObject({ code: 1 });
     expect(cli("task", "show", "1").out).toContain(ONE);
   });
@@ -175,7 +175,7 @@ describe("the daemon", () => {
     { __typename: "CheckRun", name: "ci", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/ci" },
   ];
   const open = (more: object = {}) => ({ state: "OPEN", headRefOid: HEAD, baseRefName: "main", statusCheckRollup: RUNNING, mergeable: "MERGEABLE", ...more });
-  const VARIABLES = ["ATTN_GH_BIN", "FAKE_GH_STATES", "FAKE_GH_RECORD", "FAKE_GH_COMMENTS", "ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD"] as const;
+  const VARIABLES = ["SAMEBOARD_GH_BIN", "FAKE_GH_STATES", "FAKE_GH_RECORD", "FAKE_GH_COMMENTS", "SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD"] as const;
   const saved = Object.fromEntries(VARIABLES.map((k) => [k, process.env[k]]));
   let daemon: Daemon | undefined;
   let states: string;
@@ -189,11 +189,11 @@ describe("the daemon", () => {
     ghRecord = join(home, "gh-record.jsonl");
     comments = join(home, "gh-comments.json");
     agentRecord = join(home, "agent-record.jsonl");
-    process.env.ATTN_GH_BIN = FAKE_GH;
+    process.env.SAMEBOARD_GH_BIN = FAKE_GH;
     process.env.FAKE_GH_STATES = states;
     process.env.FAKE_GH_RECORD = ghRecord;
     process.env.FAKE_GH_COMMENTS = comments;
-    process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+    process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
     process.env.FAKE_AGENT_RECORD = agentRecord;
     lines = [];
   });

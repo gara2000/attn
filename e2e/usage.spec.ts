@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
-// The Claude subscription's usage (task 216): an agent's output reports it, `attn usage` and the Status screen show it.
-let daemon: Attn;
+// The Claude subscription's usage (task 216): an agent's output reports it, `sameboard usage` and the Status screen show it.
+let daemon: Sameboard;
 const hours = (n: number) => Math.floor(Date.now() / 1000) + n * 3600;
 
 test.beforeAll(async () => {
-  daemon = await startAttn({
+  daemon = await startSameboard({
     FAKE_AGENT_ASK: "Done?",
     FAKE_AGENT_LIMITS: JSON.stringify({
       five_hour: { utilization: 0.36, resetsAt: hours(2), status: "allowed" },
@@ -18,7 +18,7 @@ test.beforeAll(async () => {
 
 test.afterAll(() => daemon.stop());
 
-test("the Status screen and attn usage show the limits an agent reported, the page without a reload", async ({ page }) => {
+test("the Status screen and sameboard usage show the limits an agent reported, the page without a reload", async ({ page }) => {
   expect(daemon.sw("usage")).toContain("No agent has reported your Claude usage yet.");
   await page.goto(`${daemon.url}/status`);
   await expect(page.getByRole("heading", { name: "Claude usage" })).toBeVisible();

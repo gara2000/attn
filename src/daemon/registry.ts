@@ -9,7 +9,7 @@ import { isAlive } from "./control.js";
 import { processInfo } from "../core/processes.js";
 import { env, newOrOld } from "../core/env.js";
 
-/** What a running daemon says about itself to every store's `attn`. */
+/** What a running daemon says about itself to every store's `sameboard`. */
 export interface DaemonEntry {
   pid: number;
   /** When its process started, as the system says (ISO, to the second): with the pid, what tells it from a later process given the same pid. */
@@ -28,14 +28,14 @@ export interface DaemonEntry {
 }
 
 /**
- * Where the files are: `ATTN_DAEMONS_DIR`, else
- * `.local/state/attn/daemons` in the user's home as the system records it (not `$HOME`),
- * so that every shell agrees, or the existing `.local/state/switch/daemons` of a build
- * from before the rename, used in place when there is no `attn` one, until `attn move-store`.
+ * Where the files are: `SAMEBOARD_DAEMONS_DIR`, else
+ * `.local/state/sameboard/daemons` in the user's home as the system records it (not `$HOME`),
+ * so that every shell agrees, or the existing `.local/state/sameboard/daemons` of a build
+ * from before the rename, used in place when there is no `sameboard` one, until `sameboard move-store`.
  */
 export function daemonsDir(dir = env("DAEMONS_DIR"), home = userInfo().homedir): string {
   if (dir) return resolve(dir);
-  return join(newOrOld(join(home, ".local", "state"), "attn", "switch"), "daemons");
+  return join(newOrOld(join(home, ".local", "state"), "sameboard", "attn"), "daemons");
 }
 
 function entryPath(pid: number): string {

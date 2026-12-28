@@ -9,7 +9,7 @@
 // It also measures, on each picture, the contrast of every visible text with its background and names
 // each text below WCAG AA (4.5:1, 3:1 for large text; disabled controls are exempt).
 // `--screen board` (or task, attention, docs, projects, status, settings, types; several comma-separated) takes only that screen's
-// pictures and runs only its measures; the report then names only what was measured. `ATTN_SCREENSHOTS_ONLY=name,name` takes only the
+// pictures and runs only its measures; the report then names only what was measured. `SAMEBOARD_SCREENSHOTS_ONLY=name,name` takes only the
 // pictures of those names, their contrast measured at rest, and runs no other measure.
 import { chromium } from "@playwright/test";
 import { fork, spawn, spawnSync } from "node:child_process";
@@ -33,10 +33,10 @@ if (CHOSEN !== null && (CHOSEN.length === 0 || unknown.length > 0)) {
   console.error(`--screen takes one or more of ${SCREENS.join(", ")}, comma-separated${unknown.length > 0 ? `, not ${unknown.join(", ")}` : ""}.`);
   process.exit(1);
 }
-const ONLY = process.env.ATTN_SCREENSHOTS_ONLY?.split(",");
-// ATTN_SCREENSHOTS_ONLY=docs-row runs Attention's docs row checks alone.
-const DOCS_ROW_ONLY = process.env.ATTN_SCREENSHOTS_ONLY === "docs-row";
-// ATTN_SCREENSHOTS_ONLY=docs-checks (alone or beside picture names) runs the Docs screens' checks.
+const ONLY = process.env.SAMEBOARD_SCREENSHOTS_ONLY?.split(",");
+// SAMEBOARD_SCREENSHOTS_ONLY=docs-row runs Attention's docs row checks alone.
+const DOCS_ROW_ONLY = process.env.SAMEBOARD_SCREENSHOTS_ONLY === "docs-row";
+// SAMEBOARD_SCREENSHOTS_ONLY=docs-checks (alone or beside picture names) runs the Docs screens' checks.
 const DOCS_CHECKS_ONLY = ONLY?.includes("docs-checks") ?? false;
 const screenOf = (name) => {
   if (name === "doc" || name.startsWith("doc-")) return "docs";
@@ -882,7 +882,7 @@ const statusData = (mode, options = {}) => async (page) => {
     if (options.real) {
       j.home = "/Users/firas.gara/work/agentic-workspace/switch-home/some-very-long-directory-name/another-long-directory-name/and-one-more-for-length/attn-data-home";
       j.maxAgents = 10;
-      j.awake = { holding: false, agents: 0, unavailable: "off", offBy: "ATTN_KEEP_AWAKE=off" };
+      j.awake = { holding: false, agents: 0, unavailable: "off", offBy: "SAMEBOARD_KEEP_AWAKE=off" };
       j.installed = "attn 0.2.0 (4c1e9aa)";
     } else if (mode === "limit") {
       j.installed = "attn 0.2.0 (4c1e9aa)";
@@ -1312,13 +1312,13 @@ async function main(only) {
   const env = { ...process.env };
   for (const name of SETTING_VARIABLES) delete env[name];
   Object.assign(env, {
-    ATTN_HOME: home,
-    ATTN_DAEMONS_DIR: join(home, "daemons"),
-    ATTN_PORT: String(await freePort()),
-    ATTN_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
-    ATTN_GH_BIN: join(ROOT, "test", "fixtures", "fake-gh.mjs"),
-    ATTN_NOTIFY: "off",
-    ATTN_KEEP_AWAKE: "off",
+    SAMEBOARD_HOME: home,
+    SAMEBOARD_DAEMONS_DIR: join(home, "daemons"),
+    SAMEBOARD_PORT: String(await freePort()),
+    SAMEBOARD_CLAUDE_BIN: join(ROOT, "test", "fixtures", "fake-agent.mjs"),
+    SAMEBOARD_GH_BIN: join(ROOT, "test", "fixtures", "fake-gh.mjs"),
+    SAMEBOARD_NOTIFY: "off",
+    SAMEBOARD_KEEP_AWAKE: "off",
     // The sample's checkout has a GitHub remote, so that the repository acme/attn is seen; a fetch from it fails at once instead of reaching the network.
     GIT_ALLOW_PROTOCOL: "file",
     FAKE_AGENT_RECORD: join(home, "agent-record.jsonl"),
@@ -1966,7 +1966,7 @@ async function main(only) {
       const a = asks.find((x) => x.label === `${plan}-1`);
       if (a) a.docs = [...a.docs, ...MANY_DOCS];
     };
-    // Run by name with ATTN_SCREENSHOTS_ONLY=docs-row (the checks alone, on the pictures' sample data).
+    // Run by name with SAMEBOARD_SCREENSHOTS_ONLY=docs-row (the checks alone, on the pictures' sample data).
     const docsRowChecks = async (page, base, scheme) => {
     // Twelve docs, the oldest read, at each width: the pressed segment wholly inside the row (a doc is shown, its segment is seen) without
     // the window or a pane moving; the row's fade on the sides that have more. And what the row costs the box in height.
@@ -2770,7 +2770,7 @@ async function main(only) {
         await countFields(page);
         await undo?.(page);
       }
-      // ATTN_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, docs-checks (beside picture names) the Docs screens' checks,
+      // SAMEBOARD_SCREENSHOTS_ONLY: docs-row runs Attention's docs row checks alone, docs-checks (beside picture names) the Docs screens' checks,
       // and types-checks the Types screens' (it prints its problems, and exits 0 with them as the other checks do).
       underWay.what = "the checks after the pictures";
       if (ONLY !== undefined) {
@@ -2783,7 +2783,7 @@ async function main(only) {
         await context.close();
         continue;
       }
-      // Each screen's measures, run only for the screens of this run (none with ATTN_SCREENSHOTS_ONLY).
+      // Each screen's measures, run only for the screens of this run (none with SAMEBOARD_SCREENSHOTS_ONLY).
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });
       underWay.what = "docsChecks";
       if (measuring("docs")) await docsChecks(page, base, scheme);
@@ -3213,8 +3213,8 @@ async function main(only) {
 function printReport({ lows, problems, measured, fieldsMeasured, docsReport, pictures, hovered, focused, unfocused, sizes, unreachableAll, shortened, lineReport, headerReport, headerProblems, lineProblems, docReport, docProblems, editorLines }) {
   const and = (words) => (words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`);
   if (CHOSEN !== null) console.log(`--screen ${CHOSEN.join(",")}: the pictures and the measures of ${and(CHOSEN)} only, nothing of the other screens.`);
-  if (DOCS_ROW_ONLY) console.log("ATTN_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
-  else if (ONLY !== undefined) console.log(`Pictures only (ATTN_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
+  if (DOCS_ROW_ONLY) console.log("SAMEBOARD_SCREENSHOTS_ONLY=docs-row: Attention's docs row checks alone.");
+  else if (ONLY !== undefined) console.log(`Pictures only (SAMEBOARD_SCREENSHOTS_ONLY): their contrast measured at rest, no other measure run${DOCS_CHECKS_ONLY ? " but the Docs screens' checks" : ""}.`);
   const named = [MEASURED.filter((m) => measuring(screenOf(m))).join(", "), measuring("settings") ? SETTINGS_MEASURED.join(", ") : "", measuring("docs") ? DOCS_MEASURED.join(", ") : ""].filter((w) => w !== "");
   if (named.length > 0) {
     console.log(`${measured} hover and focus states measured on the screens of ${and(named)}; ${fieldsMeasured} field values and placeholders.`);
@@ -3261,7 +3261,7 @@ const joined = (light, dark) => Object.fromEntries(Object.entries(light).map(([k
 /** A home a scheme's process left behind (killed before its own cleanup): its daemon stopped, then the home removed. */
 function removeHome(home) {
   if (home === null || !existsSync(home)) return;
-  if (existsSync(join(home, "daemon.json"))) spawnSync(process.execPath, [CLI, "stop"], { env: { ...process.env, ATTN_HOME: home, ATTN_DAEMONS_DIR: join(home, "daemons") }, stdio: "ignore", timeout: 30_000 });
+  if (existsSync(join(home, "daemon.json"))) spawnSync(process.execPath, [CLI, "stop"], { env: { ...process.env, SAMEBOARD_HOME: home, SAMEBOARD_DAEMONS_DIR: join(home, "daemons") }, stdio: "ignore", timeout: 30_000 });
   rmSync(home, { recursive: true, force: true });
 }
 

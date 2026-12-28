@@ -215,11 +215,11 @@ import { phonePairing, phoneStatusLines, phoneWarns } from "../core/phone.js";
 // The page listener: the web page's files, its JSON API under /api, and the event
 // stream that tells the page to fetch again. Separate from the agent tool endpoint.
 
-/** `GET /api/status`: what `attn status` shows. The front end imports this type. */
+/** `GET /api/status`: what `sameboard status` shows. The front end imports this type. */
 export interface StatusResponse {
-  /** The daemon's data directory (ATTN_HOME, else ~/.attn, or an existing ~/.switch until moved), where its tasks are stored. */
+  /** The daemon's data directory (SAMEBOARD_HOME, else ~/.sameboard, or an existing ~/.attn until moved), where its tasks are stored. */
   home: string;
-  /** The version line of the running daemon, e.g. "attn 0.1.0 (0d2c00e)". */
+  /** The version line of the running daemon, e.g. "sameboard 0.1.0 (0d2c00e)". */
   build: string;
   /** The version line of the build installed now, read from disk on each request: not `build` once a new one is installed under the running daemon. */
   installed: string;
@@ -234,11 +234,11 @@ export interface StatusResponse {
   counts: { state: CountedState; count: number }[];
   /** Whether the daemon is keeping the Mac awake right now. */
   awake: AwakeState;
-  /** The paired phone's state: the lines `attn phone status` prints (`phoneStatusLines`), and whether one of them warns (`phoneWarns`). */
+  /** The paired phone's state: the lines `sameboard phone status` prints (`phoneStatusLines`), and whether one of them warns (`phoneWarns`). */
   phone: { lines: string[]; warning: boolean };
 }
 
-/** `GET /api/usage`: what `attn usage` shows, the limits of the Claude subscription as the agents last reported them. */
+/** `GET /api/usage`: what `sameboard usage` shows, the limits of the Claude subscription as the agents last reported them. */
 export type UsageResponse = ClaudeLimit[];
 
 /** `GET /api/usage/totals`: the recorded usage in sums (`usageSummary`), whose `today` the Status screen shows. */
@@ -271,11 +271,11 @@ export interface SettingRow {
   range: { min: number; max: number } | null;
   /** For a `levels`: what each of its numbers is, in order. */
   parts: readonly string[] | null;
-  /** The value that acts; null when the default is nothing attn chooses; a list's entries, every level's added up. */
+  /** The value that acts; null when the default is nothing sameboard chooses; a list's entries, every level's added up. */
   value: string | number | boolean | string[] | number[] | null;
   /** The value as shown: itself, or what the default means. */
   shown: string;
-  /** Where it comes from, as `attn config list` says it. */
+  /** Where it comes from, as `sameboard config list` says it. */
   origin: string;
   /** Where it comes from, for the screen to word against its level (`set here`, `from User`). */
   from: SettingOrigin;
@@ -294,13 +294,13 @@ const SettingLevelFields = { repo: z.string().optional(), project: z.string().op
 const oneLevel = (b: { repo?: string; project?: string }) => b.repo === undefined || b.project === undefined;
 const ONE_LEVEL = { message: "Name a repository or a project, not both." };
 
-/** The body of `POST /api/settings`: the option and its new value, as `attn config set` takes them, the level, and whether its warning was confirmed. */
+/** The body of `POST /api/settings`: the option and its new value, as `sameboard config set` takes them, the level, and whether its warning was confirmed. */
 export const SetSettingRequest = z
   .object({ key: z.string(), value: z.string(), ...SettingLevelFields, confirmed: z.boolean().optional() })
   .refine(oneLevel, ONE_LEVEL);
 export type SetSettingRequest = z.infer<typeof SetSettingRequest>;
 
-/** The body of `POST /api/settings/reset`: the option, as `attn config unset` takes it, the level, and for a list one entry to remove. */
+/** The body of `POST /api/settings/reset`: the option, as `sameboard config unset` takes it, the level, and for a list one entry to remove. */
 export const ResetSettingRequest = z
   .object({ key: z.string(), ...SettingLevelFields, entry: z.string().optional() })
   .refine(oneLevel, ONE_LEVEL);
@@ -355,7 +355,7 @@ export interface TaskTypeSummary {
   handsBack: string;
   /** What the type is for, in one line: a custom type's; null for a built-in type. */
   summary?: string | null;
-  /** Whether it is one of the developer's own (ADR 0016) and not built into attn. */
+  /** Whether it is one of the developer's own (ADR 0016) and not built into sameboard. */
   custom?: boolean;
   /** Whether the developer works its tasks themselves (ADR 0018): no agent, model or usage. Read from the type's entry, never its name. */
   developer?: boolean;
@@ -378,11 +378,11 @@ export interface TypeDefinition {
   docTitle: string | null;
   opening: string;
   phases: TypePhase[];
-  /** Exactly what `attn type show <name> --instructions` prints. */
+  /** Exactly what `sameboard type show <name> --instructions` prints. */
   instructions: string;
 }
 
-/** The body of `POST /api/types`: what `attn type add` takes. The core checks every rule. */
+/** The body of `POST /api/types`: what `sameboard type add` takes. The core checks every rule. */
 export const NewTypeRequest = z.object({
   name: z.string(),
   icon: z.string().optional(),
@@ -393,7 +393,7 @@ export const NewTypeRequest = z.object({
   phases: z.array(z.object({ title: z.string(), text: z.string() })),
 });
 
-/** The body of `PATCH /api/types/<name>`: what `attn type edit` takes; what is given changes. */
+/** The body of `PATCH /api/types/<name>`: what `sameboard type edit` takes; what is given changes. */
 export const ChangeTypeRequest = NewTypeRequest.omit({ name: true }).partial();
 export type NewTypeBody = z.infer<typeof NewTypeRequest>;
 export type ChangeTypeBody = z.infer<typeof ChangeTypeRequest>;
@@ -412,11 +412,11 @@ export interface ProjectDetail extends ProjectSummary {
   archivedAt: string | null;
 }
 
-/** The body of `POST /api/projects`: the new project's name, as `attn project add` takes it. */
+/** The body of `POST /api/projects`: the new project's name, as `sameboard project add` takes it. */
 export const NewProjectRequest = z.object({ name: z.string() });
 export type NewProjectRequest = z.infer<typeof NewProjectRequest>;
 
-/** The body of `POST /api/projects/<name>/rename`: the new name, as `attn project rename` takes it. */
+/** The body of `POST /api/projects/<name>/rename`: the new name, as `sameboard project rename` takes it. */
 export const RenameProjectRequest = z.object({ name: z.string() });
 export type RenameProjectRequest = z.infer<typeof RenameProjectRequest>;
 
@@ -541,7 +541,7 @@ export interface AttachmentSummary {
 export type ConversationMessage = { id: number; text: string; createdAt: string; attachments: AttachmentSummary[] } & (
   | {
       kind: "question";
-      /** The name `attn ask show` takes, e.g. "3-1". */
+      /** The name `sameboard ask show` takes, e.g. "3-1". */
       label: string;
       /** What the ask wants from the developer, fixed when asked. */
       askKind: AskKind;
@@ -563,9 +563,9 @@ export type ConversationMessage = { id: number; text: string; createdAt: string;
       kind: "developer";
       /** The label of the question it answered; null when it is context. */
       answers: string | null;
-      /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and attn's own. */
+      /** The lead whose agent wrote this answer (`Answered by lead <project>#<n>`); null for the developer's and sameboard's own. */
       answeredBy: { id: number; project: string } | null;
-      /** Whether attn wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
+      /** Whether sameboard wrote this answer itself (the CI nudge, a merge resolution, a lead's wake), not the developer. */
       automatic: boolean;
       /** Sent to cut in on a working agent. */
       urgent: boolean;
@@ -628,7 +628,7 @@ function conversationOf(
   });
 }
 
-/** `GET /api/tasks/<number>`: everything the task page shows, what `attn task show` prints and more. */
+/** `GET /api/tasks/<number>`: everything the task page shows, what `sameboard task show` prints and more. */
 export interface TaskDetail {
   id: number;
   project: string;
@@ -742,7 +742,7 @@ export interface ApprovalResponse {
 }
 
 /**
- * An entry of `GET /api/asks`, what waits for the developer as `attn ask list` shows
+ * An entry of `GET /api/asks`, what waits for the developer as `sameboard ask list` shows
  * it: an ask, or a task they paused, which has no ask and so no label.
  */
 export type WaitingSummary = OpenAskSummary | PausedSummary;
@@ -777,7 +777,7 @@ export interface PausedSummary {
 
 /** An ask waiting for the developer. */
 export interface OpenAskSummary {
-  /** The name `attn ask show` takes, e.g. "3-1". */
+  /** The name `sameboard ask show` takes, e.g. "3-1". */
   label: string;
   /** Its task's number, project and first line. */
   taskId: number;
@@ -807,7 +807,7 @@ export interface OpenAskSummary {
 
 /**
  * The body of `POST /api/tasks/<number>/messages`: a message to the task. `now` cuts
- * in on the agent at work, as `attn task tell --now`; with none it changes nothing. With
+ * in on the agent at work, as `sameboard task tell --now`; with none it changes nothing. With
  * `picks` (an option number per decision of the open question, null for one left
  * to the comment; or "recommended"), `text` is the comment beside them and may be
  * left out, and `ask` is the label of the question they were made for. Either form
@@ -922,7 +922,7 @@ export type MoveDocRequest = z.infer<typeof MoveDocRequest>;
 export const DeleteDocRequest = z.object({});
 export type DeleteDocRequest = z.infer<typeof DeleteDocRequest>;
 /**
- * The body of `POST /api/tasks`, as `attn task create` takes it. `dir` is an
+ * The body of `POST /api/tasks`, as `sameboard task create` takes it. `dir` is an
  * absolute path (a leading `~/` is the developer's home); `project` left out is
  * the default project, `model` left out is no choice, `state` left out is Backlog.
  * `dependsOn` names the tasks it depends on, each `25` or `default#25`; `type` is required (left out, refused with the list of types).
@@ -955,20 +955,20 @@ export type LinkRequest = z.infer<typeof LinkRequest>;
 export const PauseRequest = z.object({});
 export type PauseRequest = z.infer<typeof PauseRequest>;
 
-/** The body of `POST /api/tasks/<number>/close`: Done, or Dropped with `drop`, as `attn task close [--drop]`. */
+/** The body of `POST /api/tasks/<number>/close`: Done, or Dropped with `drop`, as `sameboard task close [--drop]`. */
 export const CloseRequest = z.object({ drop: z.boolean().optional() });
 export type CloseRequest = z.infer<typeof CloseRequest>;
 
-/** The body of `POST /api/tasks/<number>/retry`: `fresh` starts over in a new session, as `attn task retry --fresh`. */
+/** The body of `POST /api/tasks/<number>/retry`: `fresh` starts over in a new session, as `sameboard task retry --fresh`. */
 export const RetryRequest = z.object({ fresh: z.boolean().optional() });
 export type RetryRequest = z.infer<typeof RetryRequest>;
 
-/** The body of `POST /api/tasks/<number>/move`: the project to move the task to, as `attn task move`. */
+/** The body of `POST /api/tasks/<number>/move`: the project to move the task to, as `sameboard task move`. */
 export const MoveRequest = z.object({ project: z.string() });
 export type MoveRequest = z.infer<typeof MoveRequest>;
 
 /**
- * The body of `POST /api/tasks/<number>/edit`, as `attn task edit`: the model to run on
+ * The body of `POST /api/tasks/<number>/edit`, as `sameboard task edit`: the model to run on
  * from the next run (null for the default), the new description, its type (only until it
  * first starts), or several; left out, unchanged.
  */
@@ -1132,7 +1132,7 @@ export function watchDatabase(db: DatabaseSync, onChange: () => void, ms = 1000)
 }
 
 /** What a request without the page's key is told; the page shows it. */
-export const NO_KEY = "This browser does not have the page's key. Run attn status and open the address it prints.";
+export const NO_KEY = "This browser does not have the page's key. Run sameboard status and open the address it prints.";
 
 const digest = (text: string) => createHash("sha256").update(text).digest();
 /** Whether `given` is the key, in a time that does not depend on where they differ. */
@@ -1354,7 +1354,7 @@ export function pageApp(
   const app = new Hono();
   app.use(protection(options.port, options.key));
 
-  // The same lines as `attn phone status` (src/phone-command.ts): only whether a token is kept reaches the page, never the token.
+  // The same lines as `sameboard phone status` (src/phone-command.ts): only whether a token is kept reaches the page, never the token.
   const phoneState = (): StatusResponse["phone"] => {
     const row = phonePairing(db);
     const tokenKept = (options.phoneTokenKept ?? (() => false))();
@@ -1417,7 +1417,7 @@ export function pageApp(
     return { modelUsed: m.value as string | null, modelFrom: own ? null : originText(m.origin, "model") };
   };
 
-  // The settings of a level, as `attn config list` shows them: the user's, or with `repo` or `project` that one's.
+  // The settings of a level, as `sameboard config list` shows them: the user's, or with `repo` or `project` that one's.
   app.get("/api/settings", (c) => {
     const level = { repo: c.req.query("repo"), project: c.req.query("project") };
     if (!oneLevel(level)) return c.json({ error: ONE_LEVEL.message } satisfies ErrorResponse, 400);
@@ -1429,7 +1429,7 @@ export function pageApp(
     }
   });
 
-  // The repositories attn has seen, for the Settings screen's level picker.
+  // The repositories sameboard has seen, for the Settings screen's level picker.
   app.get("/api/repositories", (c) => c.json(listRepositories(db) satisfies string[]));
 
   // The types a task can have, in the order they are offered.
@@ -1437,7 +1437,7 @@ export function pageApp(
     c.json(listTypes(db).map((t) => ({ name: t.name, icon: t.icon, handsBack: t.handsBack, summary: t.summary, custom: t.custom, developer: isHuman(t.name) })) satisfies TaskTypeSummary[]),
   );
 
-  // The developer's own types (ADR 0016), written by the page as `attn type …` does: the core's rules and refusals, nothing else.
+  // The developer's own types (ADR 0016), written by the page as `sameboard type …` does: the core's rules and refusals, nothing else.
   // Under the page's key like every route; no agent tool reaches them.
   const typeDefinition = (name: string): TypeDefinition => {
     const type = customType(db, name);
@@ -1674,7 +1674,7 @@ export function pageApp(
   /** The request's body as JSON; undefined when it is not JSON at all, which no schema accepts. */
   const body = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => undefined);
 
-  // Set and reset a setting at a level, as `attn config set` and `unset` do.
+  // Set and reset a setting at a level, as `sameboard config set` and `unset` do.
   const settingAnswer = (key: string, place: SettingPlace) =>
     Response.json(settingRow(db, settingOption(key), settingValue(db, key, place, variables()), place) satisfies SettingRow);
   app.post("/api/settings", async (c) => {
@@ -1715,7 +1715,7 @@ export function pageApp(
     }
   });
 
-  // Tell a task something, as `attn task tell` does: the answer to its open
+  // Tell a task something, as `sameboard task tell` does: the answer to its open
   // question (the daemon resumes its agent), else context: handed to its agent when its current action ends (with `now`, at once), or kept for its next run.
   app.post("/api/tasks/:number/messages", bodyLimit({ maxSize: MESSAGE_BODY_LIMIT, onError: (c) => c.json({ error: TOO_LARGE } satisfies ErrorResponse, 413) }), async (c) => {
     const parsed = MessageRequest.safeParse(await body(c));
@@ -1747,7 +1747,7 @@ export function pageApp(
     }
   });
 
-  // The developer's note on a human task, as `attn task note` writes it: kept in its conversation, changing nothing else.
+  // The developer's note on a human task, as `sameboard task note` writes it: kept in its conversation, changing nothing else.
   app.post("/api/tasks/:number/notes", bodyLimit({ maxSize: MESSAGE_BODY_LIMIT, onError: (c) => c.json({ error: TOO_LARGE } satisfies ErrorResponse, 413) }), async (c) => {
     const parsed = NoteRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1786,7 +1786,7 @@ export function pageApp(
   });
 
   // Approve a task's open pull request at the head last seen, and withdraw that
-  // approval, as `attn task approve` and `unapprove` do.
+  // approval, as `sameboard task approve` and `unapprove` do.
   for (const [action, change] of [
     ["approve", approvePullRequest],
     ["unapprove", withdrawApproval],
@@ -1809,7 +1809,7 @@ export function pageApp(
   const changed = (task: { id: number; project: string; state: TaskState }) =>
     Response.json({ id: task.id, project: task.project, state: task.state } satisfies TaskChanged);
 
-  // Create a task, as `attn task create` does: Backlog unless the body says Ready.
+  // Create a task, as `sameboard task create` does: Backlog unless the body says Ready.
   app.post("/api/tasks", async (c) => {
     const parsed = CreateRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1847,7 +1847,7 @@ export function pageApp(
       }
     });
 
-  // Bring a Done or Dropped task back, as `attn task reopen` does, saying which tasks it holds again.
+  // Bring a Done or Dropped task back, as `sameboard task reopen` does, saying which tasks it holds again.
   app.post("/api/tasks/:id/reopen", async (c) => {
     if (!ReopenRequest.safeParse(await body(c)).success) return badBody();
     const text = c.req.param("id");
@@ -1939,25 +1939,25 @@ export function pageApp(
     } satisfies ActivityResponse);
   });
 
-  // Release a Backlog task, as `attn task ready` does.
+  // Release a Backlog task, as `sameboard task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
-  // Start a Ready human task, as `attn task start` does: the developer's own task goes to Doing.
+  // Start a Ready human task, as `sameboard task start` does: the developer's own task goes to Doing.
   taskAction("start", StartRequest, (id) => startTask(db, id));
-  // Link a pull request of the developer's to a human task, as `attn task link` does.
+  // Link a pull request of the developer's to a human task, as `sameboard task link` does.
   taskAction("link", LinkRequest, (id, { url }) => {
     const linked = linkPullRequest(db, id, url);
     if (linked.added) options.onLinked?.();
     return linked.task;
   });
-  // Pause a working task, as `attn task pause` does: the daemon stops its agent on its next poll.
+  // Pause a working task, as `sameboard task pause` does: the daemon stops its agent on its next poll.
   taskAction("pause", PauseRequest, (id) => requestPause(db, id));
-  // Close a task as Done, or Dropped with `drop`, as `attn task close [--drop]` does.
+  // Close a task as Done, or Dropped with `drop`, as `sameboard task close [--drop]` does.
   taskAction("close", CloseRequest, (id, { drop }) => closeTask(db, id, drop === true ? "dropped" : "done"));
-  // Put a Failed task back to work, as `attn task retry [--fresh]` does.
+  // Put a Failed task back to work, as `sameboard task retry [--fresh]` does.
   taskAction("retry", RetryRequest, (id, { fresh }) => retryTask(db, id, { fresh: fresh === true }));
-  // Move a task to another active project, as `attn task move` does.
+  // Move a task to another active project, as `sameboard task move` does.
   taskAction("move", MoveRequest, (id, { project }) => moveTask(db, id, project).task);
-  // Change an open task's model, title, description or type, as `attn task edit` does.
+  // Change an open task's model, title, description or type, as `sameboard task edit` does.
   taskAction("edit", EditTaskRequest, (id, { model, title, description, type, dir, priority }) => {
     const absolute = dir === undefined ? undefined : absoluteDir(dir);
     if (dir !== undefined && absolute === undefined) throw new RelativeDirectoryError(dir);
@@ -1971,7 +1971,7 @@ export function pageApp(
     return editTask(db, id, { dependsOn: [...kept, ...add.map((d) => namedTask(db, d))] }).task;
   });
 
-  // Add an empty project, as `attn project add` does.
+  // Add an empty project, as `sameboard project add` does.
   app.post("/api/projects", async (c) => {
     const parsed = NewProjectRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -1994,13 +1994,13 @@ export function pageApp(
       }
     });
 
-  // Give a project a new name, as `attn project rename` does.
+  // Give a project a new name, as `sameboard project rename` does.
   projectAction("rename", RenameProjectRequest, (name, request): ProjectDetail => projectDetail(renameProject(db, name, request.name)));
-  // Hide a project with no open task, as `attn project archive` does.
+  // Hide a project with no open task, as `sameboard project archive` does.
   projectAction("archive", ProjectActionRequest, (name): ProjectDetail => projectDetail(archiveProject(db, name)));
-  // Make an archived project active again, as `attn project restore` does.
+  // Make an archived project active again, as `sameboard project restore` does.
   projectAction("restore", ProjectActionRequest, (name): ProjectDetail => projectDetail(restoreProject(db, name)));
-  // Delete a project that has no task and no doc, as `attn project remove` does.
+  // Delete a project that has no task and no doc, as `sameboard project remove` does.
   projectAction("remove", ProjectActionRequest, (name): ProjectRemoved => {
     removeProject(db, name);
     return { name };
@@ -2046,7 +2046,7 @@ export function pageApp(
     }
   });
 
-  // Add a project doc, as `attn doc add --project <name>` does.
+  // Add a project doc, as `sameboard doc add --project <name>` does.
   app.post("/api/projects/:name/docs", async (c) => {
     const parsed = NewDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -2058,7 +2058,7 @@ export function pageApp(
     }
   });
 
-  // Add a doc to a task, as `attn doc add --task <number>` does, in any state of the task.
+  // Add a doc to a task, as `sameboard doc add --task <number>` does, in any state of the task.
   app.post("/api/tasks/:id/docs", async (c) => {
     const parsed = NewTaskDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -2073,7 +2073,7 @@ export function pageApp(
     }
   });
 
-  // Move a doc onto a task of its project, or back among the project's own docs, as `attn doc edit --task / --no-task` does.
+  // Move a doc onto a task of its project, or back among the project's own docs, as `sameboard doc edit --task / --no-task` does.
   app.post("/api/docs/:id/move", async (c) => {
     const parsed = MoveDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -2087,7 +2087,7 @@ export function pageApp(
     }
   });
 
-  // Change a doc's title and text, as `attn doc edit` does, unless it was written since the page opened it.
+  // Change a doc's title and text, as `sameboard doc edit` does, unless it was written since the page opened it.
   app.post("/api/docs/:id/edit", async (c) => {
     const parsed = EditDocRequest.safeParse(await body(c));
     if (!parsed.success) return badBody();
@@ -2101,7 +2101,7 @@ export function pageApp(
     }
   });
 
-  // Delete a doc for good, as `attn doc remove` does.
+  // Delete a doc for good, as `sameboard doc remove` does.
   app.post("/api/docs/:id/delete", async (c) => {
     if (!DeleteDocRequest.safeParse(await body(c)).success) return badBody();
     const text = c.req.param("id");

@@ -22,7 +22,7 @@ import { removeHome } from "./remove-home.js";
 // window is at or over its threshold, no task never started starts; answers and retries go on.
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
-const ENV_KEYS = ["ATTN_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "ATTN_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
+const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "SAMEBOARD_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
 
 let home: string;
 let work: string;
@@ -32,23 +32,23 @@ let lines: string[];
 let daemons: Daemon[];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-threshold-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-threshold-")));
   record = join(home, "record.jsonl");
   notified = join(home, "notified.jsonl");
   work = join(home, "work");
   mkdirSync(work);
   lines = [];
   daemons = [];
-  process.env.ATTN_HOME = home;
-  process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+  process.env.SAMEBOARD_HOME = home;
+  process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
   process.env.FAKE_AGENT_RECORD = record;
-  delete process.env.ATTN_NOTIFY;
-  process.env.ATTN_NOTIFY_CMD = FAKE_NOTIFIER;
+  delete process.env.SAMEBOARD_NOTIFY;
+  process.env.SAMEBOARD_NOTIFY_CMD = FAKE_NOTIFIER;
   process.env.FAKE_NOTIFIER_RECORD = notified;
 });
 afterEach(async () => {
   for (const d of daemons) await d.stop();
-  process.env.ATTN_NOTIFY = "off";
+  process.env.SAMEBOARD_NOTIFY = "off";
   for (const k of ENV_KEYS) delete process.env[k];
   removeHome(home);
 });
@@ -115,7 +115,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const at = (used: number, resetsInS: number) => ({
   limits: { five_hour: { utilization: used, resetsAt: Math.floor(Date.now() / 1000) + resetsInS, status: "allowed" } },
 });
-const thresholdNotes = () => notifications().filter((n) => n[0]?.startsWith("attn — 5-hour window"));
+const thresholdNotes = () => notifications().filter((n) => n[0]?.startsWith("sameboard — 5-hour window"));
 
 describe("a threshold before the limit", () => {
   it("holds a task never started until the window's reset, says it once, and lets an answer resume the task in hand", async () => {
@@ -142,8 +142,8 @@ describe("a threshold before the limit", () => {
     await until(waitingFor(2), "the second task to start after the reset", 20_000);
     expect(lines.filter((l) => l.includes("The 5-hour window is at 60%"))).toHaveLength(1);
     await sleep(200);
-    expect(thresholdNotes()).toEqual([["attn — 5-hour window at 60%", expect.stringMatching(/^No new task starts until \d\d:\d\d; answers and retries go on\.$/)]]);
-    expect(notifications().some((n) => n[0] === "attn — all quiet")).toBe(false);
+    expect(thresholdNotes()).toEqual([["sameboard — 5-hour window at 60%", expect.stringMatching(/^No new task starts until \d\d:\d\d; answers and retries go on\.$/)]]);
+    expect(notifications().some((n) => n[0] === "sameboard — all quiet")).toBe(false);
   }, 45_000);
 
   it("never holds at the default thresholds below 90%, nor at 100 before a rejection", async () => {
@@ -198,7 +198,7 @@ describe("a threshold before the limit", () => {
     await sleep(400);
     expect(stateOf(2)).toMatchObject({ state: "ready", sessionId: null });
     expect(withDb((db) => db.prepare("SELECT kind, limit_key FROM holds").all())).toEqual([{ kind: "threshold", limit_key: "five_hour" }]);
-    expect(thresholdNotes()).toEqual([["attn — 5-hour window at 100%", expect.any(String)]]);
+    expect(thresholdNotes()).toEqual([["sameboard — 5-hour window at 100%", expect.any(String)]]);
   });
 
   it("starts no new task while the run that reported a window rejected is still at work, then holds it once when the run ends", async () => {
@@ -237,7 +237,7 @@ describe("a threshold before the limit", () => {
     await sleep(400);
     expect(withDb((db) => db.prepare("SELECT kind FROM holds").all())).toEqual([{ kind: "limit" }]);
     expect(starts()).toHaveLength(1);
-    expect(notifications().filter((n) => n[0]?.startsWith("attn — 5-hour"))).toEqual([["attn — 5-hour limit reached", expect.any(String)]]);
+    expect(notifications().filter((n) => n[0]?.startsWith("sameboard — 5-hour"))).toEqual([["sameboard — 5-hour limit reached", expect.any(String)]]);
   });
 
   it("holds a window over its threshold when the run ended on another window's limit", async () => {

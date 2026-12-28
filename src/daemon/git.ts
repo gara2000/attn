@@ -187,7 +187,7 @@ export async function pruneWorktrees(root: string): Promise<void> {
 }
 
 /**
- * Delete a local branch whatever is on it (`git branch -D`): only for a branch attn has
+ * Delete a local branch whatever is on it (`git branch -D`): only for a branch sameboard has
  * just created and no agent has worked on, such as one whose worktree's set-up command
  * failed. Throws GitError.
  */

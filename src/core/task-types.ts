@@ -1,4 +1,4 @@
-// The types a task can have (ADR 0008). They are built into attn, the same for every
+// The types a task can have (ADR 0008). They are built into sameboard, the same for every
 // project, and the store records only a task's type's name: the list is here.
 //
 // A type decides three things: the agent's routine (named here by its key; the text

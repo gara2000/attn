@@ -1,18 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Pictures and PDFs attached from the message box (task 243): picked, listed, sent with a line,
 // kept, and shown in the conversation after a reload: a picture inline from memory, a PDF
 // opened in a new tab. The content security policy lets images come from blob: addresses only
 // besides the page's own: a remote image in Markdown still does not load.
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startAttn({ FAKE_AGENT_ASK: "What does the screen show?" });
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "What does the screen show?" });
 });
 test.afterAll(() => daemon.stop());
 test.describe.configure({ mode: "serial" });
@@ -178,9 +178,9 @@ test("a remote image in Markdown still does not load", async ({ page }) => {
 // An agent attaches a picture to its hand-back (task 246): shown under the question on the
 // Attention screen and in the task's conversation, from memory.
 test.describe("an agent's attachment", () => {
-  let agent: Attn;
+  let agent: Sameboard;
   test.beforeAll(async () => {
-    agent = await startAttn({
+    agent = await startSameboard({
       FAKE_AGENT_RUNS: JSON.stringify([
         {
           write: { "shots/page.png": PNG.toString("base64") },
