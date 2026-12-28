@@ -13,7 +13,7 @@ import { HeldLine } from "./Dependencies.js";
 import { HoldBanner } from "./Hold.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
 import { StateIcon, type ColumnState } from "./stateColour.js";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { Check, MoreHorizontal, Plus } from "lucide-react";
 import { TaskActions, useDismiss } from "./TaskActions.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { PRIORITY_CHOICES, PRIORITY_MARK, PriorityMark } from "./PriorityMark.js";
@@ -529,11 +529,67 @@ export function byPriority(tasks: TaskCard[], shown: readonly Priority[]): TaskC
   return shown.length === PRIORITIES.length ? tasks : tasks.filter((t) => shown.includes(t.priority));
 }
 
-/** The levels pressed, from the address: all when it names none, else the levels it names (`priority=` is none). */
+/** The levels shown, from the address: all when it names none (or no known level), else the levels it names. */
 export function shownPriorities(param: string | null): Priority[] {
-  if (param === null) return [...PRIORITIES];
-  const named = param.split(",");
-  return PRIORITIES.filter((p) => named.includes(p));
+  const named = PRIORITIES.filter((p) => (param ?? "").split(",").includes(p));
+  return named.length === 0 ? [...PRIORITIES] : named;
+}
+
+/**
+ * What a click on the priority chips leaves shown. With no filter on, no level is chosen; a level's check adds it to the
+ * chosen ones or takes it out, its name keeps it alone (or, when it already is, ends the filter), and All ends the filter.
+ * No level chosen, or all five, is no filter.
+ */
+export function pickPriorities(shown: readonly Priority[], level: Priority | "all", how: "check" | "only"): Priority[] {
+  const chosen = shown.length === PRIORITIES.length ? [] : [...shown];
+  let next: Priority[];
+  if (level === "all") next = [];
+  else if (how === "only") next = chosen.length === 1 && chosen[0] === level ? [] : [level];
+  else next = chosen.includes(level) ? chosen.filter((p) => p !== level) : [...chosen, level];
+  return next.length === 0 ? [...PRIORITIES] : PRIORITY_CHOICES.map((c) => c.value).filter((p) => next.includes(p));
+}
+
+/** The priority filter: All, then a chip per level, highest first, its round check adding or removing it, its name keeping it alone. */
+function PriorityChips(props: { priorities: Priority[]; onPriorities: (levels: Priority[]) => void }) {
+  const all = props.priorities.length === PRIORITIES.length;
+  const pick = (level: Priority | "all", how: "check" | "only") => props.onPriorities(pickPriorities(props.priorities, level, how));
+  return (
+    <div role="group" aria-label="Priority" className="flex items-center gap-1.5">
+      <button type="button" aria-pressed={all} className="level-all" onClick={() => pick("all", "only")}>
+        All
+      </button>
+      {PRIORITY_CHOICES.map(({ value, label }) => {
+        const chosen = !all && props.priorities.includes(value);
+        const alone = chosen && props.priorities.length === 1;
+        const { icon: Icon, tone } = PRIORITY_MARK[value];
+        return (
+          <span key={value} data-priority={value} className={`level-chip ${chosen ? "is-chosen" : ""}`}>
+            <button
+              type="button"
+              role="checkbox"
+              aria-checked={chosen}
+              aria-label={`Show ${label}`}
+              data-tip={chosen ? `Remove ${label}` : `Add ${label}`}
+              className={`level-check ${tone}`}
+              onClick={() => pick(value, "check")}
+            >
+              <span className="level-check-dot">{chosen && <Check aria-hidden="true" className="size-2.5" strokeWidth={3.5} />}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={chosen}
+              data-tip={alone ? "Show all" : `Only ${label}`}
+              className="level-name"
+              onClick={() => pick(value, "only")}
+            >
+              <Icon aria-hidden="true" className={`size-3.5 ${tone}`} strokeWidth={2.5} />
+              {label}
+            </button>
+          </span>
+        );
+      })}
+    </div>
+  );
 }
 
 function Controls(props: {
@@ -572,28 +628,7 @@ function Controls(props: {
           </option>
         ))}
       </select>
-      <div role="group" aria-label="Priority" className="segmented">
-        {PRIORITY_CHOICES.map(({ value, label }) => {
-          const pressed = props.priorities.includes(value);
-          const { icon: Icon, tone } = PRIORITY_MARK[value];
-          return (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={pressed}
-              data-priority={value}
-              className="segment"
-              title={label}
-              onClick={() =>
-                props.onPriorities(PRIORITY_CHOICES.map((c) => c.value).filter((p) => (p === value ? !pressed : props.priorities.includes(p))))
-              }
-            >
-              <Icon aria-hidden="true" className={`size-3.5 ${pressed ? tone : ""}`} strokeWidth={2.5} />
-              {label}
-            </button>
-          );
-        })}
-      </div>
+      <PriorityChips priorities={props.priorities} onPriorities={props.onPriorities} />
       <span className="flex-1" />
       <label className="flex cursor-pointer items-center gap-2 text-sm text-ink-muted">
         <input type="checkbox" className="switch" checked={props.showClosed} onChange={(e) => props.onShowClosed(e.target.checked)} />

@@ -18,7 +18,7 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a column lists Highest, Medium, Low, and the toggles hide levels, kept over a reload", async ({ page }) => {
+test("a column lists Highest, Medium, Low, and the chips pick levels, kept over a reload", async ({ page }) => {
   for (const [title, level] of [["Low one", "low"], ["Medium one", "medium"], ["Highest one", "highest"]]) {
     daemon.sw("task", "create", "--backlog", "--type", "investigator", "--dir", dir, "--priority", level, "--title", title, "x");
   }
@@ -30,10 +30,19 @@ test("a column lists Highest, Medium, Low, and the toggles hide levels, kept ove
   await expect(backlog.locator("li", { hasText: "Medium one" }).locator("[data-field=priority]")).toHaveCount(0);
 
   const group = page.getByRole("group", { name: "Priority" });
-  for (const level of ["Medium", "Low", "Lowest"]) await group.getByRole("button", { name: level, exact: true }).click();
+  // A level's name keeps it alone; its check adds it or takes it out, leaving the others (task 410).
+  await group.getByRole("button", { name: "Medium", exact: true }).click();
+  await expect(titles).toHaveText(["Medium one"]);
+  await expect(page).toHaveURL(/priority=medium$/);
+  await group.getByRole("checkbox", { name: "Show Highest" }).click();
+  await expect(titles).toHaveText(["Highest one", "Medium one"]);
+  await group.getByRole("checkbox", { name: "Show Medium" }).click();
   await expect(titles).toHaveText(["Highest one"]);
-  await expect(page).toHaveURL(/priority=highest%2Chigh/);
+  await expect(page).toHaveURL(/priority=highest$/);
   await page.reload();
   await expect(titles).toHaveText(["Highest one"]);
-  await expect(group.getByRole("button", { name: "Medium" })).toHaveAttribute("aria-pressed", "false");
+  await expect(group.getByRole("checkbox", { name: "Show Highest" })).toHaveAttribute("aria-checked", "true");
+  await expect(group.getByRole("button", { name: "Medium", exact: true })).toHaveAttribute("aria-pressed", "false");
+  await group.getByRole("button", { name: "All", exact: true }).click();
+  await expect(titles).toHaveText(["Highest one", "Medium one", "Low one"]);
 });

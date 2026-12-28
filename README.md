@@ -673,11 +673,14 @@ Every lane and each part of Needs you lists its cards highest priority first, th
 - **Mine / Agents / All** chooses whose tasks show: yours (type `human`), the agents', or both (the default).
   It combines with the other controls; with **Agents** and the type `human` chosen, the board is empty.
 - **Type** chooses between all types (the default) and one type.
-- **Priority** is a row of five toggles, one per level, all pressed to begin with: a card shows only while its level's toggle is pressed, and with none pressed no card shows.
+- **Priority** is **All**, pressed to begin with, then a chip per level, highest first: with All pressed every card shows, and otherwise only the cards of the levels chosen.
+  A click on a level's name shows that level alone, and a second click on it shows all again.
+  A click on a level's round check adds it to the levels chosen or takes it out, leaving the others as they are.
+  A click on **All** shows every level again.
 - **Show closed** adds a third section, **Closed**, with a lane for Done and one for Dropped.
   Turning it on scrolls the board to Closed.
 - The choices are part of the address (`http://127.0.0.1:4747/?project=demo&type=builder&closed=1`), so a view can be bookmarked.
-  The priority toggles are part of it as `priority=highest,high`, the levels pressed, highest first, the parameter absent when all five are pressed.
+  The levels chosen are part of it as `priority=highest,high`, highest first, the parameter absent when All is pressed.
   Mine and Agents are part of it as `who=mine` and `who=agents`, absent for All.
 
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `attn task create` takes:

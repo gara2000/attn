@@ -53,13 +53,13 @@ test("a human task an agent waits for is under Needs you; Mine / Agents / All fi
 
   await page.getByRole("checkbox", { name: "Show closed" }).click();
   await expect(page.getByRole("region", { name: "Done" }).locator("li[data-task='5'] [data-field=human]")).toBeVisible();
-  await page.getByRole("group", { name: "Priority" }).getByRole("button", { name: "Medium", exact: true }).click();
+  await page.getByRole("group", { name: "Priority" }).getByRole("button", { name: "High", exact: true }).click();
   await expect(page.locator("li[data-task]")).toHaveCount(1);
   await expect(page.locator("li[data-task='5']")).toBeVisible();
 
   await who.getByRole("button", { name: "Agents" }).click();
   await expect(page).toHaveURL(/who=agents/);
-  await page.getByRole("group", { name: "Priority" }).getByRole("button", { name: "Medium", exact: true }).click();
+  await page.getByRole("group", { name: "Priority" }).getByRole("button", { name: "High", exact: true }).click();
   await expect(page.locator("li[data-task]")).toHaveCount(2);
   await expect(page.locator("li[data-task='2']")).toBeVisible();
   await expect(page.locator("li[data-task='4']")).toBeVisible();

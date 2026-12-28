@@ -2218,6 +2218,13 @@ async function main(only) {
           await after.getByRole("checkbox", { name: "Show closed" }).click();
         };
       }, "window"],
+      // The priority chips (task 410): High and Low chosen, then Medium's name hovered, its tooltip "Only Medium" under it.
+      ["board-priority", "/?priority=high,low", undefined, "window"],
+      ["board-priority-hover", "/?priority=high,low", async (page) => {
+        await page.getByRole("group", { name: "Priority" }).getByRole("button", { name: "Medium", exact: true }).hover();
+        await frames(page);
+        return (after) => after.mouse.move(0, 0);
+      }, "window"],
       // A card's ⋯ opened by a click: its popover, headed by the task's name.
       ["board-menu", "/", async (page) => {
         await page.getByRole("button", { name: "Menu of attn#3" }).click();
