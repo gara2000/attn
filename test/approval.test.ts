@@ -63,8 +63,8 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-approval-")));
-  process.env.ATTN_HOME = home;
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-approval-")));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   // A git repository: a task that opens pull requests is a feature, which needs one.
@@ -73,7 +73,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -118,7 +118,7 @@ describe("the schema step", () => {
       })),
     );
     expect(pr(id)).toMatchObject({ number: 1, head: null, base: null, approvedHead: null, approvedAt: null });
-    expect(readdirSync(join(home, "backups"))[0]).toMatch(/^attn-v26-/);
+    expect(readdirSync(join(home, "backups"))[0]).toMatch(/^sameboard-v26-/);
   });
 });
 
@@ -473,7 +473,7 @@ describe("the Attention rule", () => {
 
 describe("the command line", () => {
   const run = (...args: string[]) => {
-    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
     return { out: r.stdout, err: r.stderr, code: r.status };
   };
 
@@ -503,7 +503,7 @@ describe("the command line", () => {
     const reason = "the resolution of acme/widgets#1 changes 1 file outside the conflict: g.txt\nCompared with git's own merge:\n+one";
     dismissApproval(db, pr(id).id, HEAD, reason);
     expect(run("ask", "list").out).toContain(
-      `Ask ${id}-1 · handback · task default#${id} · Widgets\n    Approval dismissed: the resolution of acme/widgets#1 changes 1 file outside the conflict: g.txt (the rest: attn task show default#${id})\n    Done, please check.\n`,
+      `Ask ${id}-1 · handback · task default#${id} · Widgets\n    Approval dismissed: the resolution of acme/widgets#1 changes 1 file outside the conflict: g.txt (the rest: sameboard task show default#${id})\n    Done, please check.\n`,
     );
     expect(run("task", "show", String(id)).out).toContain(`Approval dismissed: ${reason}`);
   });
@@ -546,12 +546,12 @@ describe("the command line", () => {
     expect(run("task", "unapprove", String(id), "--pr", "1")).toMatchObject({ err: "acme/widgets#1 is not approved.\n", code: 1 });
     expect(run("task", "unapprove", String(id)).out).toBe("Approval of acme/widgets#2 withdrawn.\n");
     expect(run("task", "approve", "99")).toMatchObject({ err: "Task 99 does not exist.\n", code: 1 });
-    expect(run("task", "approve")).toMatchObject({ err: "Usage: attn task approve <task-id> [--pr <number>]\n", code: 1 });
+    expect(run("task", "approve")).toMatchObject({ err: "Usage: sameboard task approve <task-id> [--pr <number>]\n", code: 1 });
     expect(run("task", "unapprove", String(id), "--pr", "x")).toMatchObject({
-      err: "Usage: attn task unapprove <task-id> [--pr <number>]\n",
+      err: "Usage: sameboard task unapprove <task-id> [--pr <number>]\n",
       code: 1,
     });
-    expect(run("--help").out).toContain("attn task approve <task-id> [--pr <number>]");
+    expect(run("--help").out).toContain("sameboard task approve <task-id> [--pr <number>]");
   });
 });
 
@@ -567,7 +567,7 @@ describe("the page's API", () => {
       key: pageKey(),
       port: 0,
       home,
-      build: "attn 9.9.9 (test)",
+      build: "sameboard 9.9.9 (test)",
       startedAt: new Date().toISOString(),
       maxAgents: () => 1,
       watch: openDatabase(),

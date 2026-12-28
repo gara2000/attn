@@ -11,13 +11,13 @@ let home: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-usage-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-usage-"));
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 

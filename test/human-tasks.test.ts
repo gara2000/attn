@@ -81,15 +81,15 @@ let work: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-human-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-human-")));
   work = join(home, "work");
   mkdirSync(work);
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   removeHome(home);
 });
 
@@ -100,7 +100,7 @@ const agent = (description = "Say hello", state: "ready" | "backlog" = "ready", 
 const systemLines = (id: number) => listConversation(db, id).filter((m) => m.kind === "system").map((m) => m.body);
 
 function cli(...args: string[]) {
-  const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
   return { out: r.stdout, err: r.stderr, code: r.status };
 }
 
@@ -357,11 +357,11 @@ describe("moving a human task", () => {
 
   it("from the CLI: start, ready, close and reopen, each line in task show", () => {
     human();
-    expect(cli("task", "start", "1").out).toBe("Started default#1: it is Doing. Close it with attn task close 1, or put it back with attn task ready 1.\n");
+    expect(cli("task", "start", "1").out).toBe("Started default#1: it is Doing. Close it with sameboard task close 1, or put it back with sameboard task ready 1.\n");
     expect(cli("task", "ready", "1").out).toBe("Task 1 is ready.\n");
     cli("task", "start", "1");
     expect(cli("task", "close", "1").out).toBe("Closed task 1 (done).\n");
-    expect(cli("task", "reopen", "1").out).toBe("Task 1 is reopened, in the Backlog. Release it with attn task ready 1.\n");
+    expect(cli("task", "reopen", "1").out).toBe("Task 1 is reopened, in the Backlog. Release it with sameboard task ready 1.\n");
     const shown = cli("task", "show", "1").out;
     const order = ["Started by you", "Put back to Ready by you", "Started by you", "Closed as Done by you", "Reopened by you"];
     let at = 0;
@@ -377,7 +377,7 @@ describe("moving a human task", () => {
     expect(() => startTask(db, a)).toThrow(NotHumanTaskError);
     const r = cli("task", "start", String(a));
     expect(r.code).toBe(1);
-    expect(r.err).toBe(`default#${a} is an investigator task: the daemon starts it when it is Ready. attn task start is for a task you work yourself.\n`);
+    expect(r.err).toBe(`default#${a} is an investigator task: the daemon starts it when it is Ready. sameboard task start is for a task you work yourself.\n`);
     expect(getTask(db, a).state).toBe("ready");
   });
 
@@ -469,7 +469,7 @@ describe("notes on a human task", () => {
   it("are refused on an agent's task naming task tell, on a closed human task, and when empty", () => {
     const a = agent();
     expect(() => noteTask(db, a, "hi")).toThrow(NotHumanNoteError);
-    expect(() => noteTask(db, a, "hi")).toThrow(`default#${a} is an investigator task: notes are for a task you work yourself. Write to its agent with attn task tell ${a}.`);
+    expect(() => noteTask(db, a, "hi")).toThrow(`default#${a} is an investigator task: notes are for a task you work yourself. Write to its agent with sameboard task tell ${a}.`);
     const closed = human();
     closeTask(db, closed, "done");
     expect(() => noteTask(db, closed, "late")).toThrow(TaskIsClosedError);
@@ -482,7 +482,7 @@ describe("notes on a human task", () => {
   it("are what the developer writes on a human task: task tell, the page's message and the phone's answer refuse it, naming task note", () => {
     const id = human();
     expect(() => tellTask(db, id, "hi")).toThrow(HumanTaskTellError);
-    expect(() => tellTask(db, id, "hi")).toThrow(`default#${id} is a human task: no agent reads messages on it. Write a note with attn task note ${id}.`);
+    expect(() => tellTask(db, id, "hi")).toThrow(`default#${id} is a human task: no agent reads messages on it. Write a note with sameboard task note ${id}.`);
     // The phone answers inside its own transaction, through tellTaskWithin.
     db.exec("BEGIN IMMEDIATE");
     try {
@@ -502,13 +502,13 @@ describe("notes on a human task", () => {
     expect(shown).not.toContain("not handed over");
     expect(shown).not.toContain("Your message");
     const told = cli("task", "tell", "1", "hi");
-    expect(told).toMatchObject({ code: 1, out: "", err: "default#1 is a human task: no agent reads messages on it. Write a note with attn task note 1.\n" });
+    expect(told).toMatchObject({ code: 1, out: "", err: "default#1 is a human task: no agent reads messages on it. Write a note with sameboard task note 1.\n" });
     const a = agent();
     const noted = cli("task", "note", String(a), "hi");
-    expect(noted).toMatchObject({ code: 1, out: "", err: `default#${a} is an investigator task: notes are for a task you work yourself. Write to its agent with attn task tell ${a}.\n` });
+    expect(noted).toMatchObject({ code: 1, out: "", err: `default#${a} is an investigator task: notes are for a task you work yourself. Write to its agent with sameboard task tell ${a}.\n` });
     closeTask(db, 1, "done");
     expect(cli("task", "note", "1", "late")).toMatchObject({ code: 1, err: "default#1 is closed.\n" });
-    expect(cli("task", "note", "1").err).toBe('Usage: attn task note <task-id> "<text>"\n');
+    expect(cli("task", "note", "1").err).toBe('Usage: sameboard task note <task-id> "<text>"\n');
   });
 });
 
@@ -779,18 +779,18 @@ describe("a lead's human slice", () => {
 // Criteria 2 and 5, with a daemon and the fake agent.
 describe("the daemon", () => {
   let daemon: Daemon | undefined;
-  const saved = { bin: process.env.ATTN_CLAUDE_BIN, record: process.env.FAKE_AGENT_RECORD, ask: process.env.FAKE_AGENT_ASK };
+  const saved = { bin: process.env.SAMEBOARD_CLAUDE_BIN, record: process.env.FAKE_AGENT_RECORD, ask: process.env.FAKE_AGENT_ASK };
   let record: string;
   beforeEach(() => {
     record = join(home, "record.jsonl");
-    process.env.ATTN_CLAUDE_BIN = FAKE_AGENT;
+    process.env.SAMEBOARD_CLAUDE_BIN = FAKE_AGENT;
     process.env.FAKE_AGENT_RECORD = record;
     process.env.FAKE_AGENT_ASK = "q";
   });
   afterEach(async () => {
     await daemon?.stop();
     daemon = undefined;
-    for (const [k, v] of [["ATTN_CLAUDE_BIN", saved.bin], ["FAKE_AGENT_RECORD", saved.record], ["FAKE_AGENT_ASK", saved.ask]] as const) {
+    for (const [k, v] of [["SAMEBOARD_CLAUDE_BIN", saved.bin], ["FAKE_AGENT_RECORD", saved.record], ["FAKE_AGENT_ASK", saved.ask]] as const) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }

@@ -1,14 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // The task page's Activity view (task 384, slice 2 of the feature "attach to a task's session"): the agent's text and tool calls
 // as they happen, read by the keyed long-poll of slice 1, with what waits and the message box above.
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startAttn({
+  daemon = await startSameboard({
     FAKE_AGENT_RUNS: JSON.stringify([
       // The demonstration: three steps of 5 s; cut short by Send now, it asks in the turn that follows.
       { activity: true, sleepMs: 15_000, sleepAfterMs: 0, askAfter: "Stopped as you asked. All right?" },

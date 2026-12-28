@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { env } from "../core/env.js";
 import type { KeepAwakeMode } from "../core/settings.js";
 
-/** What `attn status` and the Status screen say about keeping the Mac awake. */
+/** What `sameboard status` and the Status screen say about keeping the Mac awake. */
 export interface AwakeState {
   /** Whether the daemon is keeping the Mac from sleep right now. */
   holding: boolean;
@@ -12,7 +12,7 @@ export interface AwakeState {
   mode: KeepAwakeMode;
   /** Why it does not hold, when it cannot or may not: "off" (the option keep-awake) or "unavailable". */
   unavailable?: "off" | "unavailable";
-  /** With "off": what turned it off, as `attn status` says it: `ATTN_KEEP_AWAKE=off` or `keep-awake is off`. */
+  /** With "off": what turned it off, as `sameboard status` says it: `SAMEBOARD_KEEP_AWAKE=off` or `keep-awake is off`. */
   offBy?: string;
 }
 
@@ -25,7 +25,7 @@ export interface AwakeSetting {
 // The program and its arguments up to the flag. `caffeinate -i -w <pid>` prevents idle system
 // sleep (never the display's); `-s` prevents system sleep, and only on AC power, so on battery
 // the Mac still sleeps. `-w` makes it exit by itself when the pid is gone, so nothing outlives
-// the daemon, however it ends. ATTN_KEEP_AWAKE_CMD replaces caffeinate in tests, given the same arguments.
+// the daemon, however it ends. SAMEBOARD_KEEP_AWAKE_CMD replaces caffeinate in tests, given the same arguments.
 function mechanism(): string | undefined {
   const custom = env("KEEP_AWAKE_CMD");
   if (custom) return custom;

@@ -15,7 +15,7 @@
 //   FAKE_AGENT_AUTH_GARBAGE  when set, `auth status` prints this instead of JSON
 //   FAKE_AGENT_AUTH_HANG  when set, `auth status` never answers
 //   FAKE_AGENT_RECORD     file to append one JSON line to: "start" (at launch, with the --mcp-config
-//                         file's contents, the ATTN_* and SWITCH_* variables it was given and what its ATTN_HOME holds), "prompt" (the first line taken, with its text,
+//                         file's contents, the SAMEBOARD_* and SWITCH_* variables it was given and what its SAMEBOARD_HOME holds), "prompt" (the first line taken, with its text,
 //                         and, when it carried pictures, `pictures` and `blocks`; `addDirs` on "start"),
 //                         "pull_request", "note", "call" (with the tool's name) and "ask" (with the tool's result), "message" (each later
 //                         line taken during the turn, with its text), "interrupt" (one asked for), "late" (a line taken after
@@ -154,8 +154,8 @@ const plan = runs
 // of that line. Kept in a file per session, so that a resumed session goes on from its last figures.
 const sessionAt = Math.max(args.indexOf("--session-id"), args.indexOf("--resume"));
 const usageSession = sessionAt >= 0 ? args[sessionAt + 1] : "no-session";
-const agentHome = process.env.ATTN_HOME ?? process.cwd();
-const usageFile = join(existsSync(join(agentHome, ".attn-agent-home")) ? dirname(agentHome) : agentHome, "fake-agent-usage", `${usageSession}.json`);
+const agentHome = process.env.SAMEBOARD_HOME ?? process.cwd();
+const usageFile = join(existsSync(join(agentHome, ".sameboard-agent-home")) ? dirname(agentHome) : agentHome, "fake-agent-usage", `${usageSession}.json`);
 const consumed = () => {
   if (plan.usage === undefined) return {};
   const total = existsSync(usageFile) ? JSON.parse(readFileSync(usageFile, "utf8")) : {};
@@ -177,7 +177,7 @@ const note = (event, extra = {}) => {
 
 const configAt = args.indexOf("--mcp-config");
 const mcpConfig = configAt >= 0 ? readFileSync(args[configAt + 1], "utf8") : undefined;
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("ATTN_") || k.startsWith("SWITCH_")));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("SAMEBOARD_") || k.startsWith("SWITCH_")));
 // The confined settings it was given (`--settings`, parsed when it is JSON, else as given) and gh's token.
 const settingsAt = args.indexOf("--settings");
 const settingsText = settingsAt >= 0 ? args[settingsAt + 1] : undefined;
@@ -192,7 +192,7 @@ note("start", {
   // The directories given with --add-dir, in order.
   addDirs: process.argv.flatMap((a, i) => (a === "--add-dir" ? [process.argv[i + 1]] : [])),
   env,
-  home: existsSync(env.ATTN_HOME ?? "") ? readdirSync(env.ATTN_HOME) : null,
+  home: existsSync(env.SAMEBOARD_HOME ?? "") ? readdirSync(env.SAMEBOARD_HOME) : null,
   settings,
   ghToken: process.env.GH_TOKEN ?? null,
   // The package tools' cache variables as the run got them, each or null (decision 30).
@@ -274,7 +274,7 @@ const received = (line) => {
   const text = blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
   const images = blocks.filter((b) => b.type === "image");
   // The PDFs copied for it into its home, when there are any: what its Read tool would open.
-  const dir = join(process.env.ATTN_HOME ?? "", "attachments");
+  const dir = join(process.env.SAMEBOARD_HOME ?? "", "attachments");
   const copied = existsSync(dir) ? readdirSync(dir).sort() : [];
   const files = copied.length > 0 ? { attachments: copied } : {};
   if (images.length === 0) return { text, ...files };

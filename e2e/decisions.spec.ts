@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 import { jsonLines } from "../test/json-lines.js";
 
 // An ask with decisions, answered with clicks in a real browser: the page sends the
@@ -21,16 +21,16 @@ const DECISIONS = [
   },
 ];
 
-let daemon: Attn;
+let daemon: Sameboard;
 let scratch: string;
 let record: string;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  scratch = mkdtempSync(join(tmpdir(), "attn-e2e-record-"));
+  scratch = mkdtempSync(join(tmpdir(), "sameboard-e2e-record-"));
   record = join(scratch, "record.jsonl");
   // Every run asks the same two decisions, so each answer brings the task's next ask.
-  daemon = await startAttn({
+  daemon = await startSameboard({
     FAKE_AGENT_ASK: "Two choices before the plan.",
     FAKE_AGENT_ASK_DECISIONS: JSON.stringify(DECISIONS),
     FAKE_AGENT_RECORD: record,

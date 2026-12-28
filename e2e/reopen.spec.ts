@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Reopening a closed task from its page: the confirm, then the task back in its state with
-// attn's line in its conversation.
+// sameboard's line in its conversation.
 
-let daemon: Attn;
+let daemon: Sameboard;
 test.beforeAll(async () => {
-  daemon = await startAttn({ FAKE_AGENT_ASK: "Which colour?" });
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "Which colour?" });
 });
 test.afterAll(() => daemon.stop());
 

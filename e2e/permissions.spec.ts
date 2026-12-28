@@ -1,16 +1,16 @@
 import { expect, test } from "@playwright/test";
 import { FULL_PERMISSIONS_WARNING } from "../src/core/settings.js";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Full permissions for a project, given through the Settings screen's confirmation (ADR 0013,
 // decisions 8, 14 and 15): a task of that project then carries the mark on its page and its card,
 // a task of another project says it is confined and carries none.
 
-let daemon: Attn;
+let daemon: Sameboard;
 
 test.beforeAll(async () => {
   // Each started task's agent asks, so it waits in Attention.
-  daemon = await startAttn({ FAKE_AGENT_ASK: "Ready to go?" });
+  daemon = await startSameboard({ FAKE_AGENT_ASK: "Ready to go?" });
 });
 test.afterAll(async () => {
   await daemon.stop();

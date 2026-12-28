@@ -30,16 +30,16 @@ let db: DatabaseSync;
 const closers: (() => unknown)[] = [];
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-human-board-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-human-board-")));
   work = join(home, "work");
   mkdirSync(work);
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(async () => {
   for (const close of closers.splice(0).reverse()) await close();
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   removeHome(home);
 });
 
@@ -102,12 +102,12 @@ describe("countOpenTasks", () => {
   });
 });
 
-describe("attn status", () => {
+describe("sameboard status", () => {
   it("says doing 0 of max with a Doing human task, and counts it as doing by you", () => {
     const h = human();
     agent("ready", [h]);
     startTask(db, h);
-    const r = spawnSync(process.execPath, [CLI, "status"], { cwd: work, env: { ...process.env, ATTN_HOME: home, ATTN_MAX_AGENTS: "10" }, encoding: "utf8" });
+    const r = spawnSync(process.execPath, [CLI, "status"], { cwd: work, env: { ...process.env, SAMEBOARD_HOME: home, SAMEBOARD_MAX_AGENTS: "10" }, encoding: "utf8" });
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("ready 1, doing by you 1\n");
     expect(r.stdout).not.toMatch(/\bdoing \d/);

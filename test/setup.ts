@@ -5,12 +5,12 @@ import type { Daemon } from "../src/daemon/index.js";
 import { recordedDaemons, stopRecordedDaemons } from "./daemons.js";
 import { RUN_HOME } from "./run-home.js";
 
-const runDir = process.env.ATTN_RUN_HOME!;
+const runDir = process.env.SAMEBOARD_RUN_HOME!;
 
 // Daemons that are processes: record-daemon.cjs records them in this worker's directory.
 const records = join(runDir, "daemons", String(process.pid));
 mkdirSync(records, { recursive: true });
-process.env.ATTN_TEST_DAEMONS = records;
+process.env.SAMEBOARD_TEST_DAEMONS = records;
 
 // Claude Code's configuration (its user-scope MCP servers) in a directory of this test file's own: several files
 // write and remove .claude.json while files run in parallel, and a directory shared by the run let one file's
@@ -47,7 +47,7 @@ async function stopDaemons(keep: typeof before): Promise<void> {
 afterEach(() => stopDaemons(before));
 afterAll(() => stopDaemons({ recorded: [], inProcess: 0 }));
 
-// Whatever a test did to ATTN_HOME, the next one starts on the run's throwaway directory.
+// Whatever a test did to SAMEBOARD_HOME, the next one starts on the run's throwaway directory.
 afterEach(() => {
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
 });

@@ -118,7 +118,7 @@ function docPart(askId: number, doc: { id: number; title: string; body: string; 
   };
 }
 
-/** `attn#312`: the task's label in the bot's lines. */
+/** `sameboard#312`: the task's label in the bot's lines. */
 const taskLabel = (ask: Pick<OpenAsk, "taskProject" | "taskId">): string => `${ask.taskProject}#${ask.taskId}`;
 
 const sentLine = (ask: OpenAsk, only: boolean): string => `Sent to ${taskLabel(ask)}${only ? " (the only ask open)." : ". Its agent resumes."}`;
@@ -186,7 +186,7 @@ function answer(db: DatabaseSync, chatId: number, ask: OpenAsk, message: string 
   };
 }
 
-/** Whether a text is one bot command and nothing else (`/asks`, `/help2`, `/help@attn_bot`): a reply that is one answers no ask. */
+/** Whether a text is one bot command and nothing else (`/asks`, `/help2`, `/help@sameboard_bot`): a reply that is one answers no ask. */
 export function isBotCommand(text: string): boolean {
   return /^\/[A-Za-z0-9_]+(?:@\S+)?$/.test(text.trim());
 }

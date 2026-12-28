@@ -1,6 +1,6 @@
 // The one place the daemon talks to GitHub: `gh`, run with an argument array,
 // never through a shell, and asynchronously, so a slow answer does not hold up
-// the agent tool endpoint. ATTN_GH_BIN names a program to run instead of `gh`.
+// the agent tool endpoint. SAMEBOARD_GH_BIN names a program to run instead of `gh`.
 import { execFile } from "node:child_process";
 import type { PullRequestState, ReviewThread } from "../core/index.js";
 import { env } from "../core/env.js";
@@ -381,7 +381,7 @@ const LOG_MAX_BUFFER = 64 * 1024 * 1024;
 export function failedCheckLog(link: string | undefined, signal?: AbortSignal): Promise<string> {
   const program = env("GH_BIN") || "gh";
   const job = actionsJobOf(link);
-  if (job === undefined) return Promise.reject(new GhError("it is not a GitHub Actions job, so it has no log attn can fetch"));
+  if (job === undefined) return Promise.reject(new GhError("it is not a GitHub Actions job, so it has no log sameboard can fetch"));
   const target = job.job !== undefined ? ["--job", job.job] : [job.run];
   return new Promise((resolve, reject) => {
     execFile(

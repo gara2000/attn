@@ -1,5 +1,5 @@
-// The one place attn talks to Telegram (ADR 0017): the Bot API over HTTPS with Node's `fetch`,
-// at `https://api.telegram.org`, or `ATTN_TELEGRAM_API` (tests point it at the fake,
+// The one place sameboard talks to Telegram (ADR 0017): the Bot API over HTTPS with Node's `fetch`,
+// at `https://api.telegram.org`, or `SAMEBOARD_TELEGRAM_API` (tests point it at the fake,
 // test/fixtures/fake-telegram.mjs). The daemon polls through `startTelegram`; the CLI checks a
 // token, sends the test message and tells the chat at `phone remove` through the same calls.
 // The token is in every request's address: nothing here logs an address, a request or an
@@ -109,7 +109,7 @@ export function removeTelegramToken(home: string): void {
   rmSync(telegramTokenPath(home), { force: true });
 }
 
-/** The Bot API's address: ATTN_TELEGRAM_API, else Telegram's. */
+/** The Bot API's address: SAMEBOARD_TELEGRAM_API, else Telegram's. */
 export function telegramApi(): string {
   return (env("TELEGRAM_API") || DEFAULT_API).replace(/\/+$/, "");
 }
@@ -197,7 +197,7 @@ const inlineKeyboard = (buttons: PhoneButton[][]) => ({ inline_keyboard: buttons
 
 /**
  * Sends a message and returns Telegram's id for it; `html` sends it with parse mode HTML (every
- * text not attn's own escaped by the core); `forceReply` makes the phone open a reply to it (F14).
+ * text not sameboard's own escaped by the core); `forceReply` makes the phone open a reply to it (F14).
  */
 export async function sendMessage(
   token: string,

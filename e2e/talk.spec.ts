@@ -1,15 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // Talking to a task from its page (ADR 0006, D7): a message to a working agent shows as yours,
 // not handed over yet, then handed over by itself; Send now cuts in; Pause stops the agent and
 // the next message resumes it. The box says each time what sending will do.
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 
 test.beforeAll(async () => {
-  daemon = await startAttn({
+  daemon = await startSameboard({
     FAKE_AGENT_RUNS: JSON.stringify([
       // A long action; cut short, it asks in the turn that follows.
       { sleepMs: 60_000, sleepAfterMs: 0, askAfter: "Wrote **early**. All right?" },
@@ -61,7 +61,7 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   await doing();
   await expect(hint).toHaveText("The agent gets this when its current action ends", { timeout: 30_000 });
 
-  // Pause: no confirmation; attn's line arrives, and the next message resumes the agent.
+  // Pause: no confirmation; sameboard's line arrives, and the next message resumes the agent.
   await box.getByRole("button", { name: "Pause" }).click();
   await expect(page.locator("[data-message=system]")).toHaveText(/Paused by you/, { timeout: 30_000 });
   await expect(hint).toHaveText("Resumes the paused agent");

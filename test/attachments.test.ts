@@ -49,15 +49,15 @@ let work: string;
 let db: DatabaseSync;
 
 beforeEach(() => {
-  home = realpathSync(mkdtempSync(join(tmpdir(), "attn-attachments-")));
+  home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-attachments-")));
   work = join(home, "work");
   mkdirSync(work);
-  process.env.ATTN_HOME = home;
+  process.env.SAMEBOARD_HOME = home;
   db = openDatabase();
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -142,7 +142,7 @@ describe("keeping an entry's attachments", () => {
     expect(readFileSync(join(dir(), "2")).equals(PDF)).toBe(true);
     expect(attachmentPath(db, 2)).toBe(join(home, "attachments", "2"));
     // No column of the database holds the content.
-    const db2 = readFileSync(join(home, "attn.db"));
+    const db2 = readFileSync(join(home, "sameboard.db"));
     expect(db2.includes(PDF)).toBe(false);
     expect([...listAttachments(db, id)]).toEqual([[entry!.id, [expect.objectContaining({ id: 1, name: "screen shot.png" }), expect.objectContaining({ id: 2 })]]]);
   });
@@ -276,7 +276,7 @@ describe("the routes", () => {
       key: pageKey(),
       port: 0,
       home,
-      build: "attn 9.9.9 (test)",
+      build: "sameboard 9.9.9 (test)",
       startedAt: new Date().toISOString(),
       maxAgents: () => 1,
       watch: openDatabase(),
@@ -325,10 +325,10 @@ describe("the routes", () => {
       attachments: [{ name: "letter.pdf", kind: "application/pdf", size: PDF.length, missing: false }],
     });
     const told = await post(`/api/tasks/${id}/messages`, { text: "hi" });
-    expect(told).toEqual({ status: 409, body: { error: `default#${id} is a human task: no agent reads messages on it. Write a note with attn task note ${id}.` } });
+    expect(told).toEqual({ status: 409, body: { error: `default#${id} is a human task: no agent reads messages on it. Write a note with sameboard task note ${id}.` } });
     const agent = working();
     const noted = await post(`/api/tasks/${agent}/notes`, { text: "hi" });
-    expect(noted).toEqual({ status: 409, body: { error: expect.stringContaining(`Write to its agent with attn task tell ${agent}.`) } });
+    expect(noted).toEqual({ status: 409, body: { error: expect.stringContaining(`Write to its agent with sameboard task tell ${agent}.`) } });
     expect(await post(`/api/tasks/${id}/notes`, { text: " " })).toMatchObject({ status: 400 });
     expect(await post(`/api/tasks/${id}/notes`, { text: "x", now: true })).toMatchObject({ status: 400 });
     expect(await post(`/api/tasks/999/notes`, { text: "x" })).toMatchObject({ status: 404 });

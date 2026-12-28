@@ -1,11 +1,11 @@
 // A stand-in for Telegram's Bot API in tests (ADR 0017), as fake-gh.mjs is for `gh`: a local HTTP
-// server, reached through ATTN_TELEGRAM_API, answering under /bot<token>/ the methods attn calls
+// server, reached through SAMEBOARD_TELEGRAM_API, answering under /bot<token>/ the methods sameboard calls
 // (getMe, getUpdates, sendMessage, editMessageText, editMessageReplyMarkup, answerCallbackQuery, setMyCommands,
 // deleteMyCommands; later slices add theirs). It follows the design
 // where Telegram's behaviour is not verified (doc 308, F12): an unknown or revoked token gets 401.
 //
-//   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "attn_test_bot" } });
-//   fake.url                     the address to give ATTN_TELEGRAM_API
+//   const fake = await startFakeTelegram({ tokens: { [TOKEN]: "sameboard_test_bot" } });
+//   fake.url                     the address to give SAMEBOARD_TELEGRAM_API
 //   fake.push(message)           queues an update (its update_id is given), as a phone sending it
 //   fake.sent                    every sendMessage accepted: { token, chat_id, text }
 //   fake.messages                the same with each one's message_id, parse_mode and reply_markup
@@ -173,7 +173,7 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     }
     const username = bots.get(token);
     if (username === undefined) return answer(401, { ok: false, error_code: 401, description: "Unauthorized" });
-    if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "attn", username } });
+    if (method === "getMe") return answer(200, { ok: true, result: { id: 42, is_bot: true, first_name: "sameboard", username } });
     if (method === "sendMessage") {
       const text = String(params.text ?? "");
       const visible = visibleLength(text, params.parse_mode);

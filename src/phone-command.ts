@@ -1,9 +1,9 @@
-// `attn phone pair|status|test|remove` (ADR 0017): the CLI's side of the phone. What the
+// `sameboard phone pair|status|test|remove` (ADR 0017): the CLI's side of the phone. What the
 // pairing means is src/core/phone.ts; every call to Telegram is src/daemon/telegram.ts.
 // `pair` needs the daemon, the only reader of the code the phone sends; the others do not.
 import { createInterface } from "node:readline";
 import type { DatabaseSync } from "node:sqlite";
-import { attnHome, openDatabase } from "./core/index.js";
+import { sameboardHome, openDatabase } from "./core/index.js";
 import {
   chatLabel,
   clockTime,
@@ -43,10 +43,10 @@ import {
 } from "./daemon/telegram.js";
 
 export const PHONE_USAGE = `Usage:
-  attn phone pair
-  attn phone status
-  attn phone test
-  attn phone remove
+  sameboard phone pair
+  sameboard phone status
+  sameboard phone test
+  sameboard phone remove
 `;
 
 /** How long `phone remove` gives Telegram to tell the chat. */
@@ -72,7 +72,7 @@ export async function phoneCommand(sub: string, args: string[]): Promise<number>
     process.stderr.write(PHONE_USAGE);
     return 1;
   }
-  const home = attnHome();
+  const home = sameboardHome();
   if (sub === "pair") {
     // Before anything is asked: only the daemon reads the code the phone sends.
     if (readDaemonInfo(home) === undefined) {
@@ -164,7 +164,7 @@ async function pair(db: DatabaseSync, home: string): Promise<number> {
         return 1;
       }
       if (row.pairedAt !== null && row.pairedAt !== before.pairedAt) {
-        out(`Paired with ${chatLabel(row)}. attn phone test sends a test message.`);
+        out(`Paired with ${chatLabel(row)}. sameboard phone test sends a test message.`);
         return 0;
       }
       const state = codeState(row);
@@ -173,16 +173,16 @@ async function pair(db: DatabaseSync, home: string): Promise<number> {
         return 1;
       }
       if (state.kind === "expired") {
-        err(`The code expired unused at ${until}: run attn phone pair again.`);
+        err(`The code expired unused at ${until}: run sameboard phone pair again.`);
         return 1;
       }
       if (row.code !== code) {
-        err("Another attn phone pair replaced this code.");
+        err("Another sameboard phone pair replaced this code.");
         return 1;
       }
       for (; attempts < row.codeAttempts; attempts++) out(wrongCodeLine(attempts + 1));
       if (readDaemonInfo(home) === undefined) {
-        err(`The daemon stopped; the code stays valid until ${until}: start it with attn start.`);
+        err(`The daemon stopped; the code stays valid until ${until}: start it with sameboard start.`);
         return 1;
       }
     }

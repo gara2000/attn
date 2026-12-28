@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // The page shows the daemon's notifications through the browser's Notifications API. The
 // browser is given the permission, and the `Notification` constructor is replaced by one that
@@ -9,16 +9,16 @@ import { startAttn, type Attn } from "./attn.js";
 // `show` after it as a browser does (or `error`, when a flow sets `notificationOutcome`); the
 // banner itself is the developer's to see.
 
-let daemon: Attn;
+let daemon: Sameboard;
 const sw = (...args: string[]) => daemon.sw(...args);
 const FAKE_NOTIFIER = join(import.meta.dirname, "..", "test", "fixtures", "fake-notifier.mjs");
 
 test.beforeAll(async () => {
-  daemon = await startAttn((home) => ({
+  daemon = await startSameboard((home) => ({
     FAKE_AGENT_ASK: "Tea or coffee?",
     // On, through a command, so that no flow runs the Mac's osascript.
-    ATTN_NOTIFY: "on",
-    ATTN_NOTIFY_CMD: FAKE_NOTIFIER,
+    SAMEBOARD_NOTIFY: "on",
+    SAMEBOARD_NOTIFY_CMD: FAKE_NOTIFIER,
     FAKE_NOTIFIER_RECORD: join(home, "notified.jsonl"),
   }));
 });
@@ -67,9 +67,9 @@ test("the Settings screen shows the browser's state, and a test notification is 
   // The notify.command ran too (decision 6).
   await expect(page.getByTestId("notify-test").getByRole("status")).toContainText("your notify.command");
   expect(await seen(page)).toEqual([
-    { title: "attn — test notification", body: "This is a test: your notifications work.", tag: "test", icon: "/notification-icon.png", renotify: true },
+    { title: "sameboard — test notification", body: "This is a test: your notifications work.", tag: "test", icon: "/notification-icon.png", renotify: true },
   ]);
-  expect(notified().at(-1)).toEqual(["attn — test notification", "This is a test: your notifications work."]);
+  expect(notified().at(-1)).toEqual(["sameboard — test notification", "This is a test: your notifications work."]);
   const icon = await page.request.get(`${daemon.url}/notification-icon.png`);
   expect([icon.status(), icon.headers()["content-type"]]).toEqual([200, "image/png"]);
 
@@ -151,7 +151,7 @@ test("the same task's next ask replaces its notification, a failure and all quie
 
   // Nothing is left running: all quiet, linked to the Attention screen.
   await expect.poll(async () => (await byTag("quiet")).length, { timeout: 60_000 }).toBeGreaterThan(0);
-  expect((await byTag("quiet"))[0]!.title).toBe("attn — all quiet");
+  expect((await byTag("quiet"))[0]!.title).toBe("sameboard — all quiet");
   const all = await seen(page);
   await click(page, all.findIndex((n) => n.tag === "quiet"));
   // Attention opens on the one ask still waiting, the third of the task told twice above, and names it in the address.

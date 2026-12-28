@@ -1,7 +1,7 @@
-# Working in attn
+# Working in sameboard
 
 Rules and commands for agents.
-What attn is: [README.md](README.md).
+What sameboard is: [README.md](README.md).
 How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Read before working
@@ -10,8 +10,8 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
   Every change serves one step of that loop.
 - The decisions: the list in ARCHITECTURE.md (up to 1 Dec 2026, where ADR 0001 to ADR 0007 are named) and, after it, one file each in `decisions/` (`cat decisions/*.md`).
   The full text of each ADR is a file in [`docs/adr/`](docs/adr/), named `NNNN-short-slug.md`.
-- The rest of attn's own design docs, in [`docs/`](docs/): `roadmap/` (what comes next), `product/` (what attn is for), `explorations/` (options weighed before a decision).
-  They are files in git, not attn project docs, because attn's own work is split across several attn projects and an agent reads and writes only its own project's docs.
+- The rest of sameboard's own design docs, in [`docs/`](docs/): `roadmap/` (what comes next), `product/` (what sameboard is for), `explorations/` (options weighed before a decision).
+  They are files in git, not sameboard project docs, because sameboard's own work is split across several sameboard projects and an agent reads and writes only its own project's docs.
 
 ## How work is done
 
@@ -40,7 +40,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install: `npm install`
 - Build: `npm run build`
 - Test: `npm test` (the CLI tests run `dist/cli.js`, so build first)
-- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `ATTN_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
+- Check Claude Code's input protocol: `npm run check:claude` (by hand, never in `npm test` or CI: it starts the real `claude` on a cheap model, `SAMEBOARD_CHECK_MODEL` or haiku, and says which facts `src/daemon/channel.ts` relies on hold, interrupts included).
   Run it after every Claude Code upgrade, and before changing that module.
   It then checks the confinement's facts (`scripts/check-claude-confinement.mjs`): it starts `claude` with the settings `src/daemon/confinement.ts` builds, at the root of a linked worktree in a scratch area under the home, removed when it ends, and judges each fact by its effect.
   Run it also before changing `src/daemon/confinement.ts`.
@@ -53,8 +53,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
-  `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `ATTN_PORT` (default 4747).
-  Open it once with the key the daemon's own address carries (`http://localhost:5173/#key=…`, the key from `attn status`).
+  `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SAMEBOARD_PORT` (default 4747).
+  Open it once with the key the daemon's own address carries (`http://localhost:5173/#key=…`, the key from `sameboard status`).
   Component tests (`web/**/*.test.tsx`, jsdom) run in `npm test`.
 - Browser flows: `npm run test:e2e` (Playwright, Chromium; build first, and `npx playwright install chromium` once).
   A failed flow leaves its trace in `test-results/<flow>/trace.zip` (`trace: "retain-on-failure"` in `e2e/playwright.config.ts`), opened with `npx playwright show-trace <path>`.
@@ -62,24 +62,24 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Pictures of the page: `npm run screenshots [-- <directory>]` (`scripts/screenshots.mjs`; build first): a daemon on throwaway sample data with the fake agent, one PNG per screen in light and in dark at 1440 wide, in `screenshots/` (ignored by git) unless a directory is given.
   It also names every text below WCAG AA contrast, and is never part of `npm test` or `npm run verify`.
   `npm run screenshots -- --screen <name>[,<name>] [<directory>]` takes only those screens' pictures and runs only their measures (`board`, `task`, `attention`, `docs`, `projects`, `status`, `settings`, `types`), and its report names only what was measured.
-  `ATTN_SCREENSHOTS_ONLY=<picture>,<picture>` takes only the pictures of those names (`board-menu`, `task-cards`, …), their contrast measured at rest, and runs no other measure.
-  `ATTN_SCREENSHOTS_ONLY=docs-row` runs Attention's docs row checks alone, and takes no picture.
-  `docs-checks` among the names of `ATTN_SCREENSHOTS_ONLY` runs the Docs screens' checks beside those pictures.
+  `SAMEBOARD_SCREENSHOTS_ONLY=<picture>,<picture>` takes only the pictures of those names (`board-menu`, `task-cards`, …), their contrast measured at rest, and runs no other measure.
+  `SAMEBOARD_SCREENSHOTS_ONLY=docs-row` runs Attention's docs row checks alone, and takes no picture.
+  `docs-checks` among the names of `SAMEBOARD_SCREENSHOTS_ONLY` runs the Docs screens' checks beside those pictures.
   `task-activity` is the task page on Activity (task 384): the second Doing entry of `RUNS` has `activity: true`, and `settle` does not wait for an activity request that carries a position (`heldOpen`), which the daemon holds.
   `task-activity-waits` is a task in Attention on Activity (task 395): the second entry of `RUNS` has `activity: true` too, so that its run shows under the one line of what waits.
   Light and dark run at the same time, each in a process of its own with its own daemon and home, both stopped and removed however the run ends; what they print comes at the end, light's first, then one report.
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
-  `attn --version` says which build is installed.
+  `sameboard --version` says which build is installed.
 - Publish a release: `npm publish` from a clean checkout of the release commit.
   `prepack` runs `npm run build`, so `npm pack` and `npm publish` always pack a fresh build of the tree they run in (and `install-global` builds once, through it).
-  A tree with uncommitted changes is not refused: its build says `+dirty` in `attn --version`, so check `git status` first.
+  A tree with uncommitted changes is not refused: its build says `+dirty` in `sameboard --version`, so check `git status` first.
   Agents never publish (ADR 0011): publishing is the developer's action.
 - The package carries `THIRD-PARTY-NOTICES`, written by the page's build (`thirdPartyNotices` in `scripts/third-party-notices.mjs`, a plugin of `web/vite.config.ts`) from the modules and files the bundle holds, each package's own licence file read; a bundled package with none fails the build.
   It is not in git (`.gitignore`).
 - Run the CLI: `node dist/cli.js <command>`.
-  Set `ATTN_HOME` to a throwaway directory to keep data out of `~/.attn`.
+  Set `SAMEBOARD_HOME` to a throwaway directory to keep data out of `~/.sameboard`.
   The commands:
   - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|link|move|edit|close|retry|reopen|watch`
   - `ask list|show`
@@ -128,7 +128,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   A human task's pull request is approved in Doing too (`approvePullRequest`), a merge closes it from Doing (`tasksClosableByMerge`), and the daemon's `merge` merges it while it is Doing; a conflict at the head of its queue dismisses the approval with `humanConflictReason` in `src/daemon/messages.ts`, no agent sent.
   An agent's `create_task` accepts it (in the Backlog, with no model), `file_triage` refuses it, and `edit_task` refuses a change of type to or from it (`agentTypeNames`, `HumanTypeForAgentError`).
   The instruction texts that list the types a slice or a follow-up can have name it with `HUMAN_TYPE_LINE` of `src/core/task-types.ts` (`sliceTypeList` in `src/daemon/instructions/blocks/slice-types.ts`).
-- The developer's own types of task are rows of the table `custom_types`, defined with `attn type add|list|show|edit|remove` (ADR 0016).
+- The developer's own types of task are rows of the table `custom_types`, defined with `sameboard type add|list|show|edit|remove` (ADR 0016).
   Their rules and limits (`MAX_TYPE_NAME`, `MAX_PHASES`, …) are `src/core/custom-types.ts`, and nowhere else.
   The CLI reads each file given once and stores its text; no agent tool creates, changes or removes a type.
   The page's Types screen (`web/src/TypesView.tsx`, `/types`, `/types/new`, `/types/<name>`) writes them through `POST /api/types`, `PATCH` and `DELETE /api/types/<name>` in `src/daemon/page.ts`, under the page's key, calling the same core functions; it copies no rule, and shows the core's message.
@@ -142,7 +142,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Every list of types (`GET /api/types`, `type list`, the help and refusals naming the types, `task list` and `task show`'s label) reads `listTypes`, `typeNames` or `typeLabelFor` in `src/core/custom-types.ts`, never `TASK_TYPES` alone.
   The agent tools' descriptions of `type` (`typeArgumentDescription`, `createTaskDescription`, `fileTriageDescription`, `editTaskDescription` in `src/daemon/endpoint.ts`) take the store and are built in `buildServer`, so a type added meanwhile is named for the agents started after it.
   The instruction text of built-in types lists only built-in slice types (`SLICE_TYPES`).
-- The times of "Your tasks" in `attn stats` (a human task's time not started, in Doing and in total) are made by `yourTasks` in `src/core/index.ts`, called by `flowStats`, and nowhere else; `flowStats` leaves human tasks out of its agents' figures (`HUMAN_TYPES_SQL`).
+- The times of "Your tasks" in `sameboard stats` (a human task's time not started, in Doing and in total) are made by `yourTasks` in `src/core/index.ts`, called by `flowStats`, and nowhere else; `flowStats` leaves human tasks out of its agents' figures (`HUMAN_TYPES_SQL`).
   `statsText` and `yourTasksText` in `src/cli.ts` only show them.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
@@ -160,7 +160,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The rule that says which asks are with a lead and not the developer's is `WAITS_FOR_LEAD` in `src/core/index.ts`, and nowhere else.
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
 - A lead's conversation size is read from the stream only in `src/daemon/channel.ts` (`size`), kept at a run's end on the lead's task (`conversation_tokens`) and compared with `lead.conversation-limit` at a wake for its slices in `wakeLead` (`src/core/index.ts`), which tells it once (`limit_told_at`); the texts are `conversationLimitParagraph` and `conversationLimitLine` in `src/daemon/messages.ts`.
-  The lead is renewed at the next wake attn answers after that (`leadRenewal` there): the daemon's `run` writes `/compact` and `RENEWAL_INSTRUCTIONS` through `Channel.compact`, then the wake text with `renewedParagraph` first when it worked; the lines are `renewedLine` and `renewalFailedLine` in `src/daemon/messages.ts`.
+  The lead is renewed at the next wake sameboard answers after that (`leadRenewal` there): the daemon's `run` writes `/compact` and `RENEWAL_INSTRUCTIONS` through `Channel.compact`, then the wake text with `renewedParagraph` first when it worked; the lines are `renewedLine` and `renewalFailedLine` in `src/daemon/messages.ts`.
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   What notifies is read at each notification by `notifySettings` in `src/daemon/notify.ts`: `notify.enabled`, `notify.events`, `notify.command`.
@@ -176,7 +176,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A conversation entry can carry attachments, pictures and PDFs: what a file may be (its kind by its first bytes, the limits) is `src/core/attachments.ts`, and nowhere else.
   Their rows are the table `attachments`, their files `attachments/<id>` beside the database (`attachmentsDir` in `src/core/index.ts`), and the page reads each from `GET /api/attachments/<id>` under the key and shows it from a `blob:` address (`web/src/Attachments.tsx`).
   An agent attaches through `ask` and `note`: each token keeps its run's place (`RunPlace`, the directory it starts in and the worktree's root or the task's directory), and a file is read only by its real path inside that root, never by the path given.
-  Nothing inside attn's home is attached unless the root is in it (the run's own worktree), the file is opened without blocking and proved after the open to be the one inside (its device and inode), and a path missing, outside or in the store gets one answer: `is not a file inside the working directory`.
+  Nothing inside sameboard's home is attached unless the root is in it (the run's own worktree), the file is opened without blocking and proved after the open to be the one inside (its device and inode), and a path missing, outside or in the store gets one answer: `is not a file inside the working directory`.
 - Every task has a priority, Highest, High, Medium (the default), Low or Lowest: `task create --priority <level>`, `task edit <task-id> --priority <level>` (any open state, there is no `--no-priority`; `--priority medium` puts it back).
   The levels, their order and the default are `PRIORITIES` and `DEFAULT_PRIORITY` in `src/core/priority.ts`, and nowhere else.
   The store keeps the rank, 1 (Lowest) to 5 (Highest); everything outside the store speaks the names, typed in lower case and shown capitalised.
@@ -184,9 +184,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `task list --min-priority <level>` keeps a level and above and `task list --sort priority` puts the highest first, then the lowest id, both in the `task list` branch of `main` in `src/cli.ts`; any other `--sort` value is refused.
 - A task can depend on others: `task create --depends-on <id>,<id>`, `task edit <task-id> --depends-on <id>,<id>` (replaces the list) or `--no-depends-on` (clears it).
   A Ready task never started is held, not started, until each is Done.
-- `attn try [--no-open] [--model <name>] [--skip-checks]` is `tryAttn` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
-  `attn` alone with no database prints `WELCOME`, and opens no store.
-- `attn usage` prints the limits of the Claude subscription (`claudeUsage` in `src/core/index.ts`), which the daemon records from the `rate_limit_event` lines of its agents' output (read in `src/daemon/channel.ts`, kept by `recordClaudeUsage`).
+- `sameboard try [--no-open] [--model <name>] [--skip-checks]` is `trySameboard` in `src/cli.ts`: in a git repository, the checks, the daemon if none runs, and one Ready `investigator` task whose title and text are `TRY_TASK_TITLE` and `TRY_TASK_DESCRIPTION` in `src/daemon/messages.ts`.
+  `sameboard` alone with no database prints `WELCOME`, and opens no store.
+- `sameboard usage` prints the limits of the Claude subscription (`claudeUsage` in `src/core/index.ts`), which the daemon records from the `rate_limit_event` lines of its agents' output (read in `src/daemon/channel.ts`, kept by `recordClaudeUsage`).
   The names of the limits are `CLAUDE_LIMITS` there, and nowhere else; a key it does not name is shown as it is.
   The fake agent emits such a line when `FAKE_AGENT_LIMITS` is set.
   With `FAKE_AGENT_LIMITS_FIRST=1` (or `limitsFirst` in a `FAKE_AGENT_RUNS` entry) that line comes at the start of its turn, before its sleep.
@@ -196,7 +196,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The page's Activity view is `web/src/Activity.tsx` (task 384): its requests are `useActivity`'s, and nowhere else, restarted only by the view being chosen, the tab shown or the task's `state`, never by `/api/events`.
   The task page's view is its address's `?view=` (`conversation`, `activity`, `description`), which `boardSearch` in `web/src/TaskView.tsx` leaves out of the links to the Board.
   The fake agent shows activity with `FAKE_AGENT_ACTIVITY=1` (or `activity` in a `FAKE_AGENT_RUNS` entry): a `system/init` line, then its action in three steps of assistant text and `tool_use`, the second's result failed, and an assistant text after each line it takes mid-turn.
-- `attn phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
+- `sameboard phone pair|status|test|remove` pairs the developer's phone with a Telegram bot of their own (ADR 0017), in `src/phone-command.ts`.
   What the pairing means (the one-row table `phone_pairing`, the code and its attempts, what an update means, the texts) is `src/core/phone.ts`, and nowhere else.
   Of what an update means, `phone.ts` decides the pairing attempts, the date rule and the bot commands, and hands every answer to `src/core/phone-answers.ts`.
   What an update from the paired chat means as an answer (a reply, a plain text, a tap on Approve or on a kept text's button, a message that is not text) is `src/core/phone-answers.ts`, and nowhere else.
@@ -211,18 +211,18 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The token is the file `telegram.token` in the home (`telegramTokenPath`), never an argument, never in the store, `daemon.json`, a log, a route or any output; it is in the confined runs' `hidden` list beside `page.key`.
   Tests reach only `test/fixtures/fake-telegram.mjs`, an HTTP server of the test's own process with a side door in JavaScript (`push`, `pushUpdate`, `tap`, `sent`, `messages`, `edits`, `current`, `callbackAnswers`, `commands`, `loseNextAnswer`, `holdSend`, `release`, `delayNextAnswer`, `refuseMethod`, `allowMethod`, `maxButtons`, `requests`, `revoke`, `mode`), and use an obviously fake token; CLI processes that call it are run asynchronously, never with `spawnSync`.
   Reading a doc of the asking task from the phone (a tap on a doc's button or on More, `d:` data, the doc's part built by `docPart`) is `src/core/phone-answers.ts` too, and nowhere else: the doc's task is checked at each tap, the position travels in the button's data, and no doc's text or title is logged.
-- `attn usage --from-logs` is `fillUsageFromLogs` in `src/daemon/usage-logs.ts`: by hand only, it reads each `logs/task-<id>.log` through `readLog` in `src/daemon/channel.ts` and records, with `recordTurnUsage`, the turns of the sessions with no row yet, each at the last timestamp read before its result line, else the log file's time.
+- `sameboard usage --from-logs` is `fillUsageFromLogs` in `src/daemon/usage-logs.ts`: by hand only, it reads each `logs/task-<id>.log` through `readLog` in `src/daemon/channel.ts` and records, with `recordTurnUsage`, the turns of the sessions with no row yet, each at the last timestamp read before its result line, else the log file's time.
   It changes no log, and runs again adds nothing.
 - What each turn consumed is read from the result line's cumulative `modelUsage` only in `src/daemon/channel.ts` (`usage`), recorded as the session's growth by `recordTurnUsage` in `src/core/index.ts` into the table `runs`, and worded by `usageText` there, and nowhere else (`task show`'s `Usage:` line).
-  The sums of the table `runs` (the store's total, per project, per local day, per model and per type) are made by `usageSummary` there, and nowhere else: `attn stats` and `GET /api/usage/totals` only show them.
+  The sums of the table `runs` (the store's total, per project, per local day, per model and per type) are made by `usageSummary` there, and nowhere else: `sameboard stats` and `GET /api/usage/totals` only show them.
   Every estimate in it is worded by `costText` there, and the part of each model comes from `taskUsageByModel`.
   Never sum assistant lines' usage, nor `model_usage_since_last_result`.
   The fake agent emits `modelUsage` on its result lines, cumulative per session across resumes, when `FAKE_AGENT_USAGE` (or `usage` in a `FAKE_AGENT_RUNS` entry) gives a turn's growth.
-- A lead's figures (the waits of its slices' asks with it and with the developer, their time under a hold, the rounds per slice and phase, its cost beside its slices') are made by `leadStats` in `src/core/index.ts`, and nowhere else: `attn stats --lead <task-id>` only shows them (task 351).
+- A lead's figures (the waits of its slices' asks with it and with the developer, their time under a hold, the rounds per slice and phase, its cost beside its slices') are made by `leadStats` in `src/core/index.ts`, and nowhere else: `sameboard stats --lead <task-id>` only shows them (task 351).
   A round sent back is one the lead answered and the slice followed by another of its kind; one corrected is answered by the developer with anything but `APPROVED`.
 - A run that ends on a limit of the Claude subscription (`api_error: "usage_limit_reached"`) is recognised only in `src/daemon/channel.ts` (`TurnResult.limit`), from the real lines kept in `test/fixtures/limit/` (the limit cannot be provoked, so `npm run check:claude` does not check it).
   The daemon then holds every start: the table `holds`, written and read only by `recordHold`, `activeHold`, `liftHold`, `holdTask` and `heldResumes` in `src/core/index.ts`; the wording of a hold is `heldLine` in `src/daemon/messages.ts`, and nowhere else.
-  `attn usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
+  `sameboard usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
 - Before the limit, the settings `usage.hold-at` (the 5-hour window, default 90) and `usage.hold-at-weekly` (the weekly windows, default 100), user level only, hold tasks never started while a window's share in `claude_usage` is at or over them (decisions 6 and 7 of ADR 0015, task 278).
   Such a hold is a row of `holds` with `kind = 'threshold'` (schema step 47), recorded at each poll by `recordThresholdHolds` in `src/core/index.ts` and read by `thresholdHold`, and nowhere else; the windows and their settings are `HOLD_THRESHOLDS` there.
   The daemon then claims with `neverStarted: false`; `activeHold` is the hold of every start: a limit's, else a level's below.
@@ -235,35 +235,35 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Such a hold is a row of `holds` with `kind = 'turns'` or `'stop'` (schema step 52), recorded at each poll by `recordLevelHolds` in `src/core/index.ts` (the levels are `HOLD_LEVELS` there), before the threshold holds, and read by `activeHold` after a limit's and by `stopHold`.
   At each level the strongest hold reached acts, and no order is required between the three numbers.
   A stopped task's line is `stoppedLine` (it begins with `STOP_HELD_LINE_START`, which `heldResumes` reads as `stop`), and its next run gets `STOPPED_RESUME_PROMPT` or `STOPPED_PARAGRAPH`, in `src/daemon/messages.ts`; the other texts are `levelLine` and `levelNotification` there.
-- `attn doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
+- `sameboard doctor` and the checks `start` and `daemon` run first are in `src/daemon/prerequisites.ts`; `start --skip-checks` and `daemon --skip-checks` skip them.
   `restart` runs them before it stops anything, and refuses without stopping on a blocking one; `restart --skip-checks` skips them.
-  The program `attn` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.
+  The program `sameboard` runs is `dist/bin.js` (`src/bin.ts`), which checks the Node version (`src/node-check.ts`) before loading `dist/cli.js`; tests run either.
   The checks run `CLAUDE_BIN` and `GH_BIN` (through `env`), and `vitest.config.ts` points both at the fakes, which answer `--version` and `auth status`.
-- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$ATTN_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
+- Run the daemon: `node dist/cli.js start [--max-agents <n>]` (background, output in `$SAMEBOARD_HOME/daemon.log`), `node dist/cli.js status`, `node dist/cli.js stop`, `node dist/cli.js restart [--max-agents <n>] [--skip-checks]` (the checks, then stop and start); or `node dist/cli.js daemon` in the foreground, where Ctrl-C stops it.
   Each agent runs confined to its task's worktree or directory (`task create --dir <path>`, default the directory `task create` is run in), or with full permissions where `permissions` is set to `full`, so create test tasks in an empty scratch directory.
   The confined settings are built by `src/daemon/confinement.ts` (ADR 0013, the profile of the doc `Findings` of business#172); a path, a host or a sandbox key wider than that profile is the developer's decision.
   A confined agent is also started with `--add-dir` on `runs/task-<id>.home/attachments/` alone, where the daemon copies the developer's PDFs for its Read tool; a wider path is the developer's decision.
-  A confined agent is started with `--strict-mcp-config` and gets attn's server and, next to it, the MCP servers named in `permissions.mcp-servers`, read from the user scope of `~/.claude.json` by `src/core/claude-servers.ts`, and nothing else.
+  A confined agent is started with `--strict-mcp-config` and gets sameboard's server and, next to it, the MCP servers named in `permissions.mcp-servers`, read from the user scope of `~/.claude.json` by `src/core/claude-servers.ts`, and nothing else.
 - Environment variables:
-  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `ATTN_X` only; each old `SWITCH_X` set is named on stderr as ignored (`ignoredOldVariables`).
-    `SWITCH_HOME` without `ATTN_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
-    The home, the database file and the list of daemons fall back to an existing `~/.switch`, `switch.db` and `~/.local/state/switch` used in place, until `attn move-store` moves them (`src/core/old-store.ts`); `attn status` warns while one is used.
-  - `ATTN_HOME` (data directory, default `~/.attn`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.attn`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
-  - An agent's `ATTN_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.attn-agent-home` and removed when the run ends (the daemon's `launch`).
-    The CLI refuses to work in it: agents change attn only through the MCP tools, and set an `ATTN_HOME` of their own to try the CLI.
-    The agent also gets `ATTN_DAEMONS_DIR` in that directory, `ATTN_PORT=0`, and `ATTN_NOTIFY` and `ATTN_KEEP_AWAKE` off.
-  - `ATTN_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/attn/daemons`; `vitest.config.ts` and `e2e/attn.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
-  - `ATTN_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
-  - `ATTN_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
-  - `ATTN_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
-  - `ATTN_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
-  - `ATTN_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
-  - `ATTN_TELEGRAM_API` (the Bot API's address instead of `https://api.telegram.org`; `vitest.config.ts` and `e2e/attn.ts` set `http://127.0.0.1:0`, which nothing can answer, and the phone's tests point it at the fake Telegram)
-  - `ATTN_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
-  - `ATTN_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; it takes `agents`, `adapter`, `always` and `on`, the old name of `agents`, too; `vitest.config.ts` sets it for every test run; `ATTN_KEEP_AWAKE_CMD` replaces `caffeinate`, given the same arguments, tests point it at `test/fixtures/fake-keep-awake.mjs`)
-  - `ATTN_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `ATTN_NOTIFY_EVENT`, `ATTN_NOTIFY_TASK`, `ATTN_NOTIFY_TASK_NAME`, `ATTN_NOTIFY_KIND` and `ATTN_NOTIFY_URL` in its environment, set for it only and not read by attn; tests point it at `test/fixtures/fake-notifier.mjs`)
+  - Each is read through `env` in `src/core/env.ts`, and nowhere else: `SAMEBOARD_X` only; each old `ATTN_X` set is named on stderr as ignored (`ignoredOldVariables`).
+    `ATTN_HOME` without `SAMEBOARD_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
+    The home, the database file and the list of daemons fall back to an existing `~/.attn`, `attn.db` and `~/.local/state/attn` used in place, until `sameboard move-store` moves them (`src/core/old-store.ts`); `sameboard status` warns while one is used.
+  - `SAMEBOARD_HOME` (data directory, default `~/.sameboard`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.sameboard`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
+  - An agent's `SAMEBOARD_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.sameboard-agent-home` and removed when the run ends (the daemon's `launch`).
+    The CLI refuses to work in it: agents change sameboard only through the MCP tools, and set a `SAMEBOARD_HOME` of their own to try the CLI.
+    The agent also gets `SAMEBOARD_DAEMONS_DIR` in that directory, `SAMEBOARD_PORT=0`, and `SAMEBOARD_NOTIFY` and `SAMEBOARD_KEEP_AWAKE` off.
+  - `SAMEBOARD_DAEMONS_DIR` (the directory of the user's list of running daemons, default `~/.local/state/sameboard/daemons`; `vitest.config.ts` and `e2e/sameboard.ts` set it, and a daemon started by hand for a test sets it too, so that `stop --others` run there never stops the developer's daemon)
+  - `SAMEBOARD_MODEL` (in the daemon started with it, replaces the user's stored `model` setting; the CLI reads the running daemon's from `daemon.json`, never its own shell's)
+  - `SAMEBOARD_PORT` (the web page's port, default 4747; `0` takes any free port, and `vitest.config.ts` sets that for every test run so tests never take 4747)
+  - `SAMEBOARD_MAX_AGENTS` (how many agents the daemon runs at the same time, replacing the stored `agents.max` in that daemon, default 10; `--max-agents` on `start` and `daemon` wins over it)
+  - `SAMEBOARD_CLAUDE_BIN` (program to run instead of `claude`; tests point it at `test/fixtures/fake-agent.mjs`)
+  - `SAMEBOARD_GH_BIN` (program to run instead of `gh`; tests point it at `test/fixtures/fake-gh.mjs`)
+  - `SAMEBOARD_TELEGRAM_API` (the Bot API's address instead of `https://api.telegram.org`; `vitest.config.ts` and `e2e/sameboard.ts` set `http://127.0.0.1:0`, which nothing can answer, and the phone's tests point it at the fake Telegram)
+  - `SAMEBOARD_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
+  - `SAMEBOARD_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; it takes `agents`, `adapter`, `always` and `on`, the old name of `agents`, too; `vitest.config.ts` sets it for every test run; `SAMEBOARD_KEEP_AWAKE_CMD` replaces `caffeinate`, given the same arguments, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `SAMEBOARD_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `SAMEBOARD_NOTIFY_EVENT`, `SAMEBOARD_NOTIFY_TASK`, `SAMEBOARD_NOTIFY_TASK_NAME`, `SAMEBOARD_NOTIFY_KIND` and `SAMEBOARD_NOTIFY_URL` in its environment, set for it only and not read by sameboard; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
-  - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which attn answers itself when a slice asks)
+  - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which sameboard answers itself when a slice asks)
     Its `attachments`, as `note`'s, is a list of paths to pictures and PDFs inside the run's working directory, copied into the store with the entry (`readAttachments` in `src/daemon/endpoint.ts`, then the core's `checkAttachments`); one refused refuses the whole call, and a `waiting` ask takes none.
   - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
   - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
@@ -281,9 +281,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
     It takes `attachments` as `ask` does.
   - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
-  - `reply_comment` (`mcp__attn__reply_comment`: a reply in the thread of a comment on a line or a file that attn sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
-    It is refused for a comment whose thread already ends with attn's reply after it (`replyTarget` in `src/core/index.ts`).
-    When its time limit runs out it says the outcome is unknown, and the comment's `reply_tried_at` stays set until the next check reads a reply ending with the footer in that thread, kept as attn's (`recordReviewComments`).
+  - `reply_comment` (`mcp__attn__reply_comment`: a reply in the thread of a comment on a line or a file that sameboard sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
+    It is refused for a comment whose thread already ends with sameboard's reply after it (`replyTarget` in `src/core/index.ts`).
+    When its time limit runs out it says the outcome is unknown, and the comment's `reply_tried_at` stays set until the next check reads a reply ending with the footer in that thread, kept as sameboard's (`recordReviewComments`).
   - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
 
 ## Conventions
@@ -310,7 +310,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The key reaches a browser only through the home (`page.key`, `ensurePageKey` in `src/daemon/control.ts`) and the address the CLI prints (`keyedAddress`): never serve it, log it or write it to `daemon.json`.
   A confined run is refused the file by name (`hidden` of `readMachine`, `denyRead` in `src/daemon/confinement.ts`), since the read block hides only the home and the common mount points; a copy of the key anywhere else would not be.
   A test's requests carry it through `test/page-key.ts`; the browser flows through `e2e/playwright.config.ts`, `e2e/key.spec.ts` alone going the way a browser gets it.
-- The daemon runs a repository's worktree set-up command (`worktree.setup`) only through `src/daemon/setup.ts`, unconfined, with `ATTN_CHECKOUT` set; daemon tests shorten its 10 minutes with `setupTimeLimitMs`.
+- The daemon runs a repository's worktree set-up command (`worktree.setup`) only through `src/daemon/setup.ts`, unconfined, with `SAMEBOARD_CHECKOUT` set; daemon tests shorten its 10 minutes with `setupTimeLimitMs`.
   It is the developer's text from the settings only: never read it from a file in a repository or a worktree, and never give an agent tool a way to set it.
 - A routine's text depends only on where its agent works (`Place` in `src/daemon/instructions/assemble.ts`: a worktree or not, its branch or none), never on the task: `test/fixtures/instructions/` holds one file per routine and place (`code-routine.txt`, `investigation-routine.txt` and `design-routine.txt` in a worktree, `investigation-routine-directory.txt` and `design-routine-directory.txt` in the task's directory).
   A lead's are `lead-routine.txt` and `lead-routine-directory.txt`.
@@ -322,7 +322,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The prompts, automatic answers and message headings live in `src/daemon/messages.ts`.
 - Tests import these texts rather than copying them, with one exception: `test/fixtures/instructions/` holds the assembled instruction text byte for byte, so a change of wording edits it too and its diff shows the text as the agent reads it.
 - A change to that instruction text needs the plan approved before any file is changed: every agent of every task reads it.
-- A new ADR, roadmap or other design doc of attn is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never an attn project doc.
+- A new ADR, roadmap or other design doc of sameboard is a Markdown file in `docs/<folder>/` (lower-case slug, an ADR numbered `NNNN-`), added by a pull request, never a sameboard project doc.
   A `designer` task cannot commit: it hands back its doc `Decision`, and making it an ADR is a pull request adding it to `docs/adr/`.
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.

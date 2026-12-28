@@ -2,16 +2,16 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAttn, type Attn } from "./attn.js";
+import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // The priority from the page: chosen in the New task form, changed in two clicks on the task's page.
 
-let daemon: Attn;
+let daemon: Sameboard;
 let dir: string;
 
 test.beforeAll(async () => {
-  daemon = await startAttn();
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "attn-e2e-dir-")));
+  daemon = await startSameboard();
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-e2e-dir-")));
 });
 test.afterAll(async () => {
   await daemon.stop();

@@ -42,7 +42,7 @@ describe("check-secrets", () => {
   });
 
   it("names how to install gitleaks when it is missing", () => {
-    const empty = mkdtempSync(join(tmpdir(), "attn-secrets-"));
+    const empty = mkdtempSync(join(tmpdir(), "sameboard-secrets-"));
     try {
       const result = spawnSync(process.execPath, [script, "main"], { encoding: "utf8", env: { ...process.env, PATH: empty } });
       expect(result.status).toBe(2);

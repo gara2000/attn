@@ -79,8 +79,8 @@ let home: string;
 let work: string;
 let db: DatabaseSync;
 beforeEach(() => {
-  home = mkdtempSync(join(tmpdir(), "attn-lead-"));
-  process.env.ATTN_HOME = home;
+  home = mkdtempSync(join(tmpdir(), "sameboard-lead-"));
+  process.env.SAMEBOARD_HOME = home;
   work = join(home, "work");
   mkdirSync(work);
   execFileSync("git", ["init", "-q", work]); // a builder slice, which registers a pull request, needs a repository
@@ -88,7 +88,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   db.close();
-  process.env.ATTN_HOME = RUN_HOME;
+  process.env.SAMEBOARD_HOME = RUN_HOME;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -416,7 +416,7 @@ describe("the developer's own answer to a slice with its lead", () => {
     expect(tellTask(db, slice, "Tabs.")).toMatchObject({ outcome: "answered", task: { state: "ready" } });
     expect(listAsksForTask(db, slice)[0]).toMatchObject({ answer: "Tabs.", answeredBy: null });
     expect(() => answerTaskForLead(db, lead, slice, "Spaces.")).toThrow(
-      `default#${slice} is ready and has no ask waiting: its ask ${slice}-1 was answered meanwhile, by the developer or by attn itself.`,
+      `default#${slice} is ready and has no ask waiting: its ask ${slice}-1 was answered meanwhile, by the developer or by sameboard itself.`,
     );
     expect(() => passToDeveloper(db, lead, slice, "x")).toThrow(NoSliceAskError);
     // Nothing is left with the lead, so it may wait; the answer alone does not wake it.
@@ -481,13 +481,13 @@ describe("Switch's own answer to a slice with its lead (the CI nudge)", () => {
     expect(getTask(db, slice).state).toBe("ready");
     doing(slice);
     askDeveloper(db, lead, "waiting", "waiting");
-    // D5 of business#195: answered by attn, it needs nothing from the lead and does not wake it.
+    // D5 of business#195: answered by sameboard, it needs nothing from the lead and does not wake it.
     expect(leadsToWake(db)).toEqual([]);
     expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
     handsBack(slice);
     askDeveloper(db, slice, "fixed", "handback");
     expect(wake(lead).map((e) => [e.kind, e.ask!.question])).toEqual([["asked", "done"], ["asked", "fixed"]]);
-    expect(listAsksForTask(db, lead)[0]!.answer).toContain("It was answered meanwhile by attn itself, so there is nothing to answer");
+    expect(listAsksForTask(db, lead)[0]!.answer).toContain("It was answered meanwhile by sameboard itself, so there is nothing to answer");
     tellTask(db, slice, "Fine.");
     expect(() => answerTaskForLead(db, lead, slice, "x")).toThrow(NoSliceAskError);
   });
@@ -756,7 +756,7 @@ describe("a lead follows its slices to the end", () => {
     expect(told.filter((e) => e.slice.id === second).map((e) => e.kind)).toEqual(["asked"]);
     expect(text).toContain("Tabs or spaces?");
     expect(text).not.toContain("resolved");
-    expect(text).toContain("It was answered meanwhile by attn itself, so there is nothing to answer");
+    expect(text).toContain("It was answered meanwhile by sameboard itself, so there is nothing to answer");
   });
 
   it("hands back once every slice is Done, its Brief passing the check", () => {
@@ -877,7 +877,7 @@ describe("what wakes a lead", () => {
       expect(wakeLead(db, lead, leadWakeAnswer)).toBeUndefined();
     });
 
-    it("for an ask attn answered itself (the CI nudge)", () => {
+    it("for an ask sameboard answered itself (the CI nudge)", () => {
       const { lead, a } = leadWithThree();
       start(a);
       const pr = registerPullRequest(db, a, "https://github.com/o/r/pull/1").pullRequest;
@@ -1064,7 +1064,7 @@ describe("a lead's conversation renewed at its limit (task 224)", () => {
   const marks = (id: number) =>
     db.prepare("SELECT conversation_tokens AS tokens, limit_told_at AS told FROM tasks WHERE id = ?").get(id) as { tokens: number | null; told: string | null };
   const systemLines = (lead: number) => listConversation(db, lead).filter((m) => m.kind === "system").map((m) => m.body);
-  /** The lead waits, a slice asks, attn wakes the lead: the claim that resumes it, and whether that run renews. */
+  /** The lead waits, a slice asks, sameboard wakes the lead: the claim that resumes it, and whether that run renews. */
   // The store's times are to the millisecond: the told stamp and a later ask must differ, as they do between runs.
   const tick = () => {
     const at = Date.now();
@@ -1141,7 +1141,7 @@ describe("a lead's conversation renewed at its limit (task 224)", () => {
     recordRenewalFailure(db, lead, renewalFailedLine("Error: No messages to compact"));
     expect(marks(lead).told).not.toBeNull();
     expect(systemLines(lead).at(-1)).toBe(
-      "Its conversation could not be renewed at this wake-up (`/compact`: Error: No messages to compact): it was woken with its events as usual, and attn tries again at its next wake-up.",
+      "Its conversation could not be renewed at this wake-up (`/compact`: Error: No messages to compact): it was woken with its events as usual, and sameboard tries again at its next wake-up.",
     );
     expect(woken(lead, slice, "Third?").renewal).toBeDefined();
   });
