@@ -42,10 +42,12 @@ export function takeKeyFromAddress(): boolean {
 
 /**
  * When the address `attn status` prints is pasted into a tab already open, take its key and
- * ask the daemon again for what was refused without it.
+ * forget everything asked without it: the screens showing ask again, with it, and the others
+ * when they show. Invalidating would not do: a screen behind the lock whose request without
+ * the key is still on its way would, shown again, wait for that request and its refusal (task 438).
  */
 export function listenForKey(queryClient: QueryClient): void {
   window.addEventListener("hashchange", () => {
-    if (takeKeyFromAddress()) void queryClient.invalidateQueries();
+    if (takeKeyFromAddress()) void queryClient.resetQueries();
   });
 }
