@@ -129,7 +129,7 @@ describe("cli", () => {
     const first = run("task", "list");
     expect(first.code).toBe(0);
     expect(first.err).toMatch(
-      new RegExp(`^Database upgraded from version 1 to 54; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
+      new RegExp(`^Database upgraded from version 1 to 55; backup: ${join(home, "backups")}/attn-v1-\\d{8}T\\d{9}Z\\.db\n$`),
     );
     expect(first.out).toMatch(/1\s+ready\s+\[🕵️ investigator\] an old task/);
     expect(run("task", "list").err).toBe("");
@@ -3609,6 +3609,7 @@ describe("config", () => {
           "notify.command           the system's notifier             default\n" +
           "ci.nudges                3                                 default\n" +
           "review.comments          on                                default\n" +
+          "review.conflicts         off                               default\n" +
           "page.conversation-order  newest                            default\n" +
           "permissions              confined                          default\n" +
           "permissions.hosts        none added                        default\n" +
@@ -3631,7 +3632,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, review.conflicts, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3816,7 +3817,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nreview.comments          on                           default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nreview.comments          on                           default\nreview.conflicts         off                          default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
     expect(run("config", "set", "merge.method", "squash", "--repo", "acme/demo")).toEqual(ok("Set merge.method to squash for repository acme/demo.\n"));
     expect(run("config", "get", "merge.method", "--repo", "acme/demo")).toEqual(ok("squash (repository acme/demo)\n"));
     expect(run("config", "set", "merge.method", "fast", "--repo", "acme/demo")).toEqual(refused("merge.method takes one of: merge, squash, rebase.\n"));

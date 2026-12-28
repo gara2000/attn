@@ -59,7 +59,7 @@ import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
 import {
   NO_ASK_PROMPT,
   RETRY_PROMPT,
-  AUTOMATIC_ANSWER_START, ciFailureAnswer, isAutomaticAnswer, resolutionAnswer,
+  AUTOMATIC_ANSWER_START, ciFailureAnswer, conflictAnswer, isAutomaticAnswer, resolutionAnswer,
   CONTEXT_MESSAGE_HEADING,
   URGENT_MESSAGE_HEADING,
   urgentMessage,
@@ -3661,6 +3661,78 @@ describe("daemon and pull requests", () => {
         );
         await rounds(8);
         expect(starts()).toHaveLength(2);
+      });
+
+      describe("with review.conflicts on (task 412)", () => {
+        const B = "b".repeat(40);
+        const withBase = (head: string, ...rollup: object[]) => ({ ...conflicting(head, "CONFLICTING", ...rollup), baseRefName: "main" });
+        const turnOn = (value = "on", at: { level: "user" } | { level: "repository"; repository: string } = { level: "user" }) => {
+          const db = openDatabase();
+          setSetting(db, "review.conflicts", value, at);
+          db.close();
+        };
+
+        it("sends the agent of a pull request not approved back to merge its base in, once per head", async () => {
+          turnOn();
+          github({ [ONE]: withBase(A) });
+          runs(
+            { pullRequests: [ONE], ask: "ready to check", askKind: "handback" },
+            { ask: "merged", askKind: "handback" },
+            { ask: "merged again", askKind: "handback" },
+          );
+          addTask("x");
+          await start();
+          await until(waitingOn("1-2"), "the agent sent back to ask again");
+          expect(said(`Task 1: acme/widgets#1 conflicts with its base at aaaaaaa: agent sent back to merge it in (ask 1-1)`)).toHaveLength(1);
+          expect(answers()).toEqual([conflictAnswer(ONE, A, "main"), null]);
+          expect(answers()[0]).toMatch(/^Automatic \(attn\), not written by the developer: .*pull\/1 conflicts with its base branch main at commit aaaaaaa\./);
+          // The same head that still conflicts is not sent twice.
+          await rounds(8);
+          expect(starts()).toHaveLength(2);
+          // A new head that conflicts again (the base moved) is sent again.
+          github({ [ONE]: withBase(B) });
+          await until(waitingOn("1-3"), "the agent sent back a second time");
+          expect(said("agent sent back to merge it in (ask 1-2)")).toHaveLength(1);
+        });
+
+        it("sends nobody back when it is on for another repository only", async () => {
+          turnOn("on", { level: "repository", repository: "acme/other" });
+          github({ [ONE]: withBase(A) });
+          runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
+          addTask("x");
+          await start();
+          await until(() => records().some((r) => r.event === "ask"), "the agent to ask");
+          await until(() => ghCalls().length > 3, "a few rounds of the check");
+          await rounds(8);
+          expect(said("sent back")).toEqual([]);
+          expect(answers()).toEqual([null]);
+        });
+
+        it("sends the CI nudge first, then the conflict once the same head is nudged", async () => {
+          turnOn();
+          github({ [ONE]: withBase(A, check("ci", "FAILURE")) });
+          runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "fixed" }, { ask: "merged" });
+          addTask("x");
+          await start();
+          await until(waitingOn("1-3"), "the agent sent back for the conflict to ask");
+          expect(said(`Task 1: CI failed on ${ONE} (ci), agent nudged (1 of 3, ask 1-1)`)).toHaveLength(1);
+          expect(said("agent sent back to merge it in (ask 1-2)")).toHaveLength(1);
+        });
+
+        it("says once and sends nobody back in a repository that merges by rebase", async () => {
+          turnOn();
+          const db = openDatabase();
+          setSetting(db, "merge.method", "rebase", { level: "repository", repository: "acme/widgets" });
+          db.close();
+          github({ [ONE]: withBase(A) });
+          runs({ pullRequests: [ONE], ask: "ready to check" }, { ask: "merged" });
+          addTask("x");
+          await start();
+          await until(says("Task 1: acme/widgets#1 conflicts with its base, and its repository merges by rebase: its agent is not sent back"), "the line");
+          await rounds(8);
+          expect(said("merges by rebase")).toHaveLength(1);
+          expect(answers()).toEqual([null]);
+        });
       });
     });
   });

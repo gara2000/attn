@@ -318,6 +318,14 @@ ${list}`;
 export const humanConflictReason = (name: string, head: string): string =>
   `${name} conflicts with its base at ${head.slice(0, 7)}, and its task is yours: merge the base in yourself, then approve again`;
 
+// The answer attn itself gives to the task's open ask when its pull request, not approved,
+// conflicts with its base and `review.conflicts` is on (task 412): merge the base in and hand back.
+export function conflictAnswer(url: string, head: string, base: string): string {
+  return `${AUTOMATIC_ANSWER_START} ${url} conflicts with its base branch ${base} at commit ${head.slice(0, 7)}.
+
+Merge the base branch into your branch: \`git fetch origin\`, then \`git merge origin/${base}\`. Resolve the conflicts keeping both sides' intent, and change nothing else. Run the repository's checks, push, wait for the pull request's checks, then hand back with \`ask\`, kind \`handback\`, saying how you resolved each conflict. If you cannot resolve it, push nothing and say so with \`ask\`.`;
+}
+
 // The answer attn itself gives to the task's open ask when its approved pull request
 // conflicts with its base at the head of its merge queue (ADR 0009, task 103): resolve
 // it as one merge commit and hand back. Its first line says the developer did not write it.

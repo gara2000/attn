@@ -57,6 +57,8 @@ import {
   checksTimeLimitMinutes,
   ciNudgeLimit,
   reviewCommentsOn,
+  conflictsSentBack,
+  sendBackForConflict,
   startChecksWait,
   openAskFor,
   pullRequestName,
@@ -140,7 +142,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -1662,6 +1664,24 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
   }
 
+  // Pull requests whose conflict was said not to be sent back, so that it is said once.
+  const conflictNotSent = new Set<number>();
+
+  // `pr`, not approved, conflicts with its base at `head`: send its agent back to merge the
+  // base in when `review.conflicts` is on for its repository, once per head (task 412).
+  function sendBackConflict(pr: PullRequest, head: string, base: string | undefined): void {
+    if (base === undefined || !conflictsSentBack(db, pr.url)) return;
+    const name = pullRequestName(pr.url);
+    // A rebase merge replays the branch without its merge commit, which would conflict again.
+    if (mergeMethod(db, pr.url) === "rebase") {
+      if (!conflictNotSent.has(pr.id)) say(`Task ${pr.taskId}: ${name} conflicts with its base, and its repository merges by rebase: its agent is not sent back`);
+      conflictNotSent.add(pr.id);
+      return;
+    }
+    const result = sendBackForConflict(db, pr.id, head, conflictAnswer(pr.url, head, base));
+    if (result.sent) say(`Task ${pr.taskId}: ${name} conflicts with its base at ${shortHash(head)}: agent sent back to merge it in (ask ${result.label})`);
+  }
+
   // What became of the resolution asked of a task's agent at this approval (ADR 0009,
   // task 104): "waiting" while its agent has not finished (running, Doing or Ready),
   // "handed back" once its task is in Attention on a hand-back (any open ask is newer
@@ -1884,11 +1904,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           }
         }
       }
-      // A conflict alone sends nobody back (ADR 0009, decision 6): only failed checks nudge.
-      if (head === undefined || failedChecks.length === 0) continue;
+      // A conflict alone sends nobody back (ADR 0009, decision 6) unless `review.conflicts` is
+      // on (task 412), and then only a pull request not approved: an approved one is resolved
+      // at the head of its queue. Failed checks nudge first: the conflict is sent when no nudge is.
+      if (head === undefined) continue;
       // An agent that has just asked may still be running: answering now would start
       // a second run on its session before the first is gone. The next round nudges.
       if (agents.has(pr.taskId)) continue;
+      const conflict = conflicting && pr.approvedHead === null;
+      if (failedChecks.length === 0) {
+        if (conflict) sendBackConflict(pr, head, base ?? pr.base ?? undefined);
+        continue;
+      }
       const limit = ciNudgeLimit(db, pr.url);
       const result = nudgeForFailedChecks(db, pr.id, head, (n) => ciFailureAnswer(pr.url, head, failedChecks, n, limit));
       const names = failedChecks.map((c) => c.name).join(", ");
@@ -1898,6 +1925,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         leftFailing.add(pr.id);
         say(`Task ${pr.taskId}: CI still failing on ${pr.url} (${names}), not nudged again (${limit === 0 ? "ci.nudges is 0" : `${limit} of ${limit}`})`);
       }
+      if (!result.nudged && conflict) sendBackConflict(pr, head, base ?? pr.base ?? undefined);
     }
     if (failure !== undefined && !ghFailing) {
       ghFailing = true;

@@ -174,12 +174,6 @@ describe("SettingsView", () => {
     await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "model", value: "opus" } }]));
     await waitFor(() => expect(within(setting("model")).queryByRole("form")).toBeNull());
 
-    click("keep-awake", "Change");
-    const toggle = within(setting("keep-awake")).getByRole("switch") as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    fireEvent.click(toggle);
-    click("keep-awake", "Save");
-    await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "keep-awake", value: "off" } }));
 
     click("page.conversation-order", "Change");
     // A choice is a segment per value (decision of #335): the one held is pressed.
@@ -333,6 +327,9 @@ describe("SettingsView", () => {
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Notifications"]);
     expect(field("notify.enabled", "read-only")).toContain("set by ATTN_NOTIFY for this daemon");
     expect(within(setting("notify.enabled")).queryByRole("button")).toBeNull();
+    // A read-only on/off option keeps its value as text, with no switch (task 412).
+    expect(within(setting("notify.enabled")).queryByRole("switch")).toBeNull();
+    expect(field("notify.enabled", "value")).toBe("off");
     expect(field("notify.events", "value")).toBe("ask,failure");
     expect(field("notify.command", "value")).toBe("the system's notifier");
     click("notify.events", "Change");
@@ -405,11 +402,21 @@ describe("SettingsView", () => {
     await renderView();
     click("page.conversation-order", "Change");
     await waitFor(() => expect(document.activeElement).toBe(within(setting("page.conversation-order")).getByRole("button", { name: "newest" })));
-    // The other kinds: the field of a text or a number, the switch of on/off.
+    // The other kinds: the field of a text or a number.
     click("model", "Change");
     await waitFor(() => expect(document.activeElement).toBe(within(setting("model")).getByRole("textbox", { name: "New value of model" })));
-    click("keep-awake", "Change");
-    await waitFor(() => expect(document.activeElement).toBe(within(setting("keep-awake")).getByRole("switch")));
+  });
+
+  it("turns an on/off option on or off with one click on its switch, at the level shown (task 412)", async () => {
+    await renderView();
+    // No Change and no editor: the row is its switch.
+    expect(within(setting("keep-awake")).queryByRole("button", { name: "Change" })).toBeNull();
+    const toggle = within(setting("keep-awake")).getByRole("switch", { name: "keep-awake at this level" }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(field("keep-awake", "value")).toBe("on");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings", body: { key: "keep-awake", value: "off" } }]));
+    expect(within(setting("keep-awake")).queryByRole("form")).toBeNull();
   });
 
   it("gives the focus back to the row's Change after Cancel and after Save, and to the warning's Cancel then the held segment", async () => {
