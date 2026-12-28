@@ -465,6 +465,8 @@ describe("marking an ask that stopped waiting", () => {
 
   it("marks a task closed", async () => {
     const id = await sentAsk();
+    // The edit is seen before its answer, which is when the mark is recorded (task 429).
+    fake.delayNextEdit(100);
     closeTask(db, id, "dropped");
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you \(task closed\)\.$/);
@@ -473,6 +475,7 @@ describe("marking an ask that stopped waiting", () => {
 
   it("marks an ask for any other way it left the developer's queue", async () => {
     const id = await sentAsk();
+    fake.delayNextEdit(100);
     db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(id);
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you\.$/);
@@ -493,6 +496,7 @@ describe("marking an ask that stopped waiting", () => {
     expect(choose(ask)).toBe(true);
     await until(() => fake.sent.length === 1);
     // The lead runs again: the ask is with it, and the phone says so.
+    fake.delayNextEdit(100);
     db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you \(with its lead again\)\.$/);
