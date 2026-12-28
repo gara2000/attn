@@ -470,6 +470,7 @@ describe("marking an ask that stopped waiting", () => {
     closeTask(db, id, "dropped");
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you \(task closed\)\.$/);
+    await until(() => phoneAskRows(db)[0]?.ended != null);
     expect(phoneAskRows(db)[0]).toMatchObject({ ended: "closed" });
   });
 
@@ -479,6 +480,7 @@ describe("marking an ask that stopped waiting", () => {
     db.prepare("UPDATE tasks SET state = 'failed' WHERE id = ?").run(id);
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you\.$/);
+    await until(() => phoneAskRows(db)[0]?.ended != null);
     expect(phoneAskRows(db)[0]).toMatchObject({ ended: "gone" });
   });
 
@@ -500,6 +502,8 @@ describe("marking an ask that stopped waiting", () => {
     db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
     await until(() => fake.edits.length === 1);
     expect(lastEdit().text).toMatch(/↩️ No longer waiting for you \(with its lead again\)\.$/);
+    // Recorded once Telegram answers the edit, not when the edit is seen.
+    await until(() => phoneAskRows(db)[0]?.ended != null);
     expect(pendingMarks(db)).toEqual([]);
     // Passed on: the developer's again, sent again.
     passToDeveloper(db, lead, slice, "Yours");
