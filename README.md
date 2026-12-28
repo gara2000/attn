@@ -694,6 +694,7 @@ Every lane and each part of Needs you lists its cards highest priority first, th
   A directory that does not exist is refused with the reason, and nothing is created.
 - **Model**, optional.
 - **Priority**: Highest, High, Medium, Low or Lowest, Medium to begin with.
+  Each level is a chip, chosen with one click (or the arrow keys), the chosen one in its level's colour.
 - **Type**, required: one of the types, each with what it hands back (`builder (hands back a pull request)`); none is chosen to begin with, and the form cannot be sent until one is.
 - **Depends on**, optional: the tasks it depends on, by number or as `project#number` (`25, default#30`), separated by commas or spaces.
   Typing suggests the open tasks whose number (`2`) or `project#number` (`def`, `default#2`) starts that way, each with its state and title; a click, or the arrow keys and Enter, fills it in the way it was being typed (`25` or `default#25`).

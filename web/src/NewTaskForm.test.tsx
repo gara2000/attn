@@ -157,16 +157,34 @@ describe("the New task form", () => {
   it("offers the five levels, Medium chosen, and sends the level chosen", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    const priority = field("Priority") as unknown as HTMLSelectElement;
-    expect(priority.value).toBe("medium");
-    expect([...priority.options].map((o) => o.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
+    const group = within(form()).getByRole("radiogroup", { name: "Priority" });
+    const levels = within(group).getAllByRole("radio");
+    expect(levels.map((o) => o.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
+    expect(levels.filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.textContent)).toEqual(["Medium"]);
     type("Description (Markdown)", "Go");
     type("Directory", "/tmp/C6");
     await chooseType();
-    type("Priority", "high");
+    fireEvent.click(within(group).getByRole("radio", { name: "High" }));
+    expect(within(group).getByRole("radio", { name: "High" }).getAttribute("aria-checked")).toBe("true");
+    expect(within(group).getByRole("radio", { name: "Medium" }).getAttribute("aria-checked")).toBe("false");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
     expect((posts[0]!.body as { priority: string }).priority).toBe("high");
+  });
+
+  it("moves the priority with the arrow keys, only the chosen chip in the tab order", () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const group = within(form()).getByRole("radiogroup", { name: "Priority" });
+    const radio = (name: string) => within(group).getByRole("radio", { name });
+    expect(within(group).getAllByRole("radio").map((o) => o.tabIndex)).toEqual([-1, -1, 0, -1, -1]);
+    fireEvent.keyDown(radio("Medium"), { key: "ArrowLeft" });
+    expect(radio("High").getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(radio("High"));
+    fireEvent.keyDown(radio("High"), { key: "ArrowRight" });
+    fireEvent.keyDown(radio("Medium"), { key: "ArrowRight" });
+    expect(radio("Low").getAttribute("aria-checked")).toBe("true");
+    expect(radio("Low").tabIndex).toBe(0);
   });
 
   it("sends the title when one is typed, trimmed", async () => {
