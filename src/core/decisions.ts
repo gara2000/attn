@@ -119,3 +119,17 @@ export function composeAnswer(decisions: readonly Decision[], picks: Picks, comm
   });
   return lines.join("\n") + (said === "" ? "" : `\n\nComment: ${said}`);
 }
+
+/**
+ * The choices read back from an answer `composeAnswer` made: each decision's chosen option by
+ * number, in order, null for a decision with no line of its own (left without a choice, or an
+ * answer written in words). Only the lines before the comment are read, each matched exactly.
+ */
+export function readPicks(decisions: readonly Decision[], answer: string): (number | null)[] {
+  const head = answer.split("\n\nComment: ")[0]!;
+  const lines = new Set(head.split("\n").map((l) => l.trim()));
+  return decisions.map((decision, i) => {
+    const index = decision.options.findIndex((option) => lines.has(`${i + 1}. ${decision.title}: ${option.label}`));
+    return index === -1 ? null : index + 1;
+  });
+}

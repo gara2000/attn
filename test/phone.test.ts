@@ -90,7 +90,7 @@ function pairedAt(chatId: number, at = T0): void {
 
 describe("the store", () => {
   it("adds the table phone_pairing as a schema step, with every column of the design", () => {
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
     const columns = (db.prepare("PRAGMA table_info(phone_pairing)").all() as { name: string }[]).map((c) => c.name);
     expect(columns).toEqual([
       "id",
@@ -116,7 +116,7 @@ describe("the store", () => {
     db.exec(BEFORE_PHONE_TROUBLE);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
     expect(phonePairing(db)).toMatchObject({ botUsername: BOT, conflictSince: null, sendsRefusedSince: null });
   });
 
@@ -124,7 +124,7 @@ describe("the store", () => {
     db.exec(BEFORE_PHONE_PAIRING);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
     expect(phonePairing(db)).toBeUndefined();
     recordBot(db, BOT);
     recordBot(db, "other_bot");

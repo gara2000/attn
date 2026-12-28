@@ -10,7 +10,7 @@ import { env, newOrOld } from "./env.js";
 import { isDaemonProcess, isZombie } from "./processes.js";
 import { versionString } from "../version.js";
 import { APPROVED } from "./approval.js";
-import { checkDecisions, composeAnswer, PicksError, type Decision, type Picks } from "./decisions.js";
+import { checkDecisions, composeAnswer, PicksError, readPicks, type Decision, type Picks } from "./decisions.js";
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, HUMAN_TYPES, isHuman, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
 import { customType, handsBackName, typeNames, typeRules, type TypeRules } from "./custom-types.js";
@@ -718,6 +718,14 @@ const MIGRATIONS: string[] = [
   // The head commit of a pull request not approved whose agent was sent back because it
   // conflicts with its base (`review.conflicts`, task 412): once per head, as `nudged_head`.
   `ALTER TABLE pull_requests ADD COLUMN conflict_sent_head TEXT`,
+  // The lead's verdict on a slice's plan or hand-back it answered (answer_task, task 430):
+  // 'approved' or 'sent_back', on the lead's answer only; NULL for every other message and
+  // for a lead's answer recorded before this step. Fixed once written: messages_fixed covers it.
+  `ALTER TABLE messages ADD COLUMN verdict TEXT
+     CHECK (verdict IS NULL OR (kind = 'developer' AND verdict IN ('approved','sent_back')));
+   DROP TRIGGER messages_fixed;
+   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by, answered_by, verdict ON messages
+   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
 ];
 
 /**
@@ -3581,14 +3589,14 @@ function storeAnswer(
   db: DatabaseSync,
   ask: { id: number; task_id: number; seq: number },
   answer: string,
-  options: { answeredBy?: number; tellLead?: boolean } = {},
+  options: { answeredBy?: number; verdict?: Verdict; tellLead?: boolean } = {},
 ): AnsweredAsk {
   const stored = db
     .prepare(
-      `INSERT INTO messages (task_id, kind, body, answers, answered_by) VALUES (?, 'developer', ?, ?, ?)
+      `INSERT INTO messages (task_id, kind, body, answers, answered_by, verdict) VALUES (?, 'developer', ?, ?, ?, ?)
        RETURNING id, body, created_at`,
     )
-    .get(ask.task_id, answer, ask.id, options.answeredBy ?? null) as { id: number; body: string; created_at: string };
+    .get(ask.task_id, answer, ask.id, options.answeredBy ?? null, options.verdict ?? null) as { id: number; body: string; created_at: string };
   if (options.tellLead) recordLeadEvent(db, ask.task_id, "answered", stored.id);
   const question = db
     .prepare(
@@ -4415,6 +4423,31 @@ export class EmptyRecommendationError extends Error {
   }
 }
 
+/** A lead's verdict on a slice's plan or hand-back it answers (answer_task, task 430). */
+export const VERDICTS = ["approved", "sent_back"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+/** answer_task on a plan or a hand-back without a verdict, or with one that is not of `VERDICTS`. */
+export class VerdictRequiredError extends Error {
+  constructor(task: { id: number; project: string }, label: string, kind: "plan" | "handback", given: string | undefined) {
+    const what = kind === "plan" ? "a plan" : "a hand-back";
+    super(
+      `Refused: ask ${label} of ${task.project}#${task.id} is ${what}, so answer_task needs the argument verdict` +
+        (given === undefined ? "" : ` (${JSON.stringify(given)} is not one of its values)`) +
+        `: "approved" when you approve it, or "sent_back" when you send it back. Call answer_task again with the same text and verdict. Nothing was changed.`,
+    );
+    this.name = "VerdictRequiredError";
+  }
+}
+
+/** answer_task with a verdict on a question, which has none. */
+export class VerdictOnQuestionError extends Error {
+  constructor(task: { id: number; project: string }, label: string) {
+    super(`Refused: ask ${label} of ${task.project}#${task.id} is a question, which takes no verdict. Call answer_task again without verdict. Nothing was changed.`);
+    this.name = "VerdictOnQuestionError";
+  }
+}
+
 // What both of a lead's tools check, inside the caller's transaction: the caller is a
 // lead at work, the task named was created by it (not filed as triage), and it waits in
 // Attention on an open ask the lead has not passed on.
@@ -4440,18 +4473,28 @@ function sliceAskOf(db: DatabaseSync, leadId: number, taskId: number, tool: Lead
 // author, the task back in Ready and resumed first, its approvals withdrawn, together
 // or not at all. Refused for a caller that is not a lead at work, a task it did not
 // create, a task with no ask waiting (the developer or attn answered meanwhile) and
-// an ask it already passed on.
+// an ask it already passed on. A plan or a hand-back takes the lead's verdict, approved or
+// sent back, recorded with the answer (task 430); a question takes none.
 export function answerTaskForLead(
   db: DatabaseSync,
   leadId: number,
   taskId: number,
   text: string,
+  verdict?: string,
 ): { task: Task; label: string; withdrawn: string[] } {
   return inTransaction(db, () => {
-    const { ask } = sliceAskOf(db, leadId, taskId, "answer_task");
+    const { task, ask } = sliceAskOf(db, leadId, taskId, "answer_task");
+    let given: Verdict | undefined;
+    if (ask.kind === "question") {
+      if (verdict !== undefined) throw new VerdictOnQuestionError(task, askLabel(ask));
+    } else {
+      const kind = ask.kind as "plan" | "handback";
+      if (!(VERDICTS as readonly string[]).includes(verdict ?? "")) throw new VerdictRequiredError(task, askLabel(ask), kind, verdict);
+      given = verdict as Verdict;
+    }
     const body = text.trim();
     if (body === "") throw new EmptyAnswerError();
-    storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { answeredBy: leadId });
+    storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { answeredBy: leadId, verdict: given });
     const withdrawn = withdrawApprovals(db, taskId, undefined, ": its lead answered its agent");
     return { task: getTask(db, taskId), label: askLabel(ask), withdrawn };
   });
@@ -6808,6 +6851,25 @@ export interface HumanTaskTimes {
 /** What `attn stats --lead` shows: every figure is made by `leadStats`, and nowhere else. */
 export interface LeadStats {
   lead: { id: number; project: string; title: string };
+  /**
+   * The lead's scoping (task 430): its own asks (kind `waiting` left out) before its first slice
+   * was created, or all of them so far when it has none, from its start to that slice, or to now.
+   */
+  scoping: {
+    /** Its own asks in that time. */
+    asks: number;
+    /** Of them, still unanswered. */
+    open: number;
+    /** From its start (else its creation) to its first slice's creation; null while it has none. */
+    toFirstSliceMs: number | null;
+    /** The part of that time, or of the time so far, during which one of its asks waited for an answer. */
+    waitingMs: number;
+  };
+  /**
+   * Over the decisions of the lead's own asks the developer answered (task 430): the option they
+   * picked was the recommended one, another one, or none (their own words); null when none had decisions.
+   */
+  recommendations: { decisions: number; recommended: number; another: number; ownWords: number } | null;
   /** The tasks it created, triage left out. */
   slices: number;
   /** Its slices' asks, of every kind. */
@@ -6835,6 +6897,8 @@ export interface LeadStats {
     open: number;
     /** Passed on, then answered by attn itself (`isAutomatic`): not counted. */
     automatic: number;
+    /** Per kind of ask, the developer's answers and those that were `APPROVED` alone (task 430); kinds with none left out. */
+    byKind: { kind: Exclude<AskKind, "waiting">; answered: number; approved: number }[];
   } | null;
   /** Per slice, the lowest number first. */
   bySlice: {
@@ -6849,7 +6913,13 @@ export interface LeadStats {
     costUsd: number | null;
   }[];
   /** The lead's usage beside its slices'; null when neither has a row in `runs`. */
-  cost: { lead: UsageTotals | null; slices: UsageTotals | null; leadShare: number } | null;
+  cost: {
+    lead: UsageTotals | null;
+    slices: UsageTotals | null;
+    leadShare: number;
+    /** The lead's cost divided by its slices' asks (task 430); null when the lead has no row in `runs` or no slice asked. */
+    perAskUsd: number | null;
+  } | null;
 }
 
 /** A task asked for the figures of a lead that is not one. */
@@ -6867,23 +6937,28 @@ export class NotALeadError extends Error {
  * `turns`, `stop`, to the earlier of `until` and `lifted_at`) is told apart. A passed ask is with the
  * developer from its passing to their answer; one attn answered (`isAutomatic`) is not counted. A
  * slice's round is one ask of a kind; the lead sent it back when it answered it and the slice asked
- * again in that phase (the store keeps no verdict: a lead approves with the same tool); the developer
- * corrected it when they answered with anything but `APPROVED`. It only reads.
+ * again in that phase; since task 430 the lead's answer records its verdict, read instead when it is
+ * there. The developer corrected it when they answered with anything but `APPROVED`. It only reads.
  */
-export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomatic?: (answer: string) => boolean } = {}): LeadStats {
+export function leadStats(
+  db: DatabaseSync,
+  leadId: number,
+  options: { isAutomatic?: (answer: string) => boolean; now?: Date } = {},
+): LeadStats {
   const isAutomatic = options.isAutomatic ?? (() => false);
+  const now = (options.now ?? new Date()).getTime();
   const lead = getTask(db, leadId);
   if (!isLead(lead.type)) throw new NotALeadError(lead);
   const slices = db
     .prepare(
-      `SELECT t.id, t.title, t.description, t.state, p.name AS project FROM tasks t JOIN projects p ON p.id = t.project_id
+      `SELECT t.id, t.title, t.description, t.state, t.created_at, p.name AS project FROM tasks t JOIN projects p ON p.id = t.project_id
        WHERE t.created_by = ? AND t.triage = 0 ORDER BY t.id`,
     )
-    .all(leadId) as unknown as { id: number; title: string | null; description: string; state: TaskState; project: string }[];
+    .all(leadId) as unknown as { id: number; title: string | null; description: string; state: TaskState; project: string; created_at: string }[];
   const asks = db
     .prepare(
       `SELECT q.task_id, COALESCE(q.ask_kind, 'question') AS kind, q.created_at, q.passed_at,
-              d.created_at AS answered_at, d.answered_by, d.body AS answer
+              d.created_at AS answered_at, d.answered_by, d.body AS answer, d.verdict
        FROM messages q JOIN tasks s ON s.id = q.task_id LEFT JOIN messages d ON d.answers = q.id
        WHERE s.created_by = ? AND s.triage = 0 AND q.kind = 'question' AND COALESCE(q.ask_kind, 'question') <> 'waiting'
        ORDER BY q.id`,
@@ -6896,6 +6971,7 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
     answered_at: string | null;
     answered_by: number | null;
     answer: string | null;
+    verdict: Verdict | null;
   }[];
   const holds = (
     db
@@ -6911,6 +6987,7 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
   let passed = 0;
   let passedOpen = 0;
   let automatic = 0;
+  const passedByKind = new Map<Exclude<AskKind, "waiting">, { answered: number; approved: number }>();
   for (const q of asks) {
     const asked = Date.parse(q.created_at);
     const leadEnd = q.passed_at ?? (q.answered_by === leadId ? q.answered_at : null);
@@ -6923,7 +7000,13 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
       passed++;
       if (q.answered_at === null) passedOpen++;
       else if (q.answer !== null && isAutomatic(q.answer)) automatic++;
-      else developerWaits.push(Math.max(0, Date.parse(q.answered_at) - Date.parse(q.passed_at)));
+      else {
+        developerWaits.push(Math.max(0, Date.parse(q.answered_at) - Date.parse(q.passed_at)));
+        const of = passedByKind.get(q.kind) ?? { answered: 0, approved: 0 };
+        of.answered++;
+        if (q.answer?.trim() === APPROVED) of.approved++;
+        passedByKind.set(q.kind, of);
+      }
     }
   }
   const days = [...new Set(dealt.map((d) => d.day))].sort();
@@ -6934,7 +7017,8 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
     const of = asks.filter((q) => q.task_id === sliceId && q.kind === kind);
     return {
       rounds: of.length,
-      sentBack: of.filter((q, i) => q.answered_by === leadId && i < of.length - 1).length,
+      // The lead's verdict where its answer recorded one; before task 430, a lead's answer followed by another round.
+      sentBack: of.filter((q, i) => q.answered_by === leadId && (q.verdict === null ? i < of.length - 1 : q.verdict === "sent_back")).length,
       corrected: of.filter(corrected).length,
     };
   };
@@ -6960,8 +7044,44 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
   const slicesUsage = sliceRows === 0 ? null : { ...sliceSums, costUsd: roundCost(sliceSums.costUsd) };
   const both = (leadUsage?.costUsd ?? 0) + (slicesUsage?.costUsd ?? 0);
 
+  // The lead's own asks: its scoping, and the decisions the developer answered.
+  const ownAsks = db
+    .prepare(
+      `SELECT q.created_at, q.decisions, d.created_at AS answered_at, d.body AS answer
+       FROM messages q LEFT JOIN messages d ON d.answers = q.id
+       WHERE q.task_id = ? AND q.kind = 'question' AND COALESCE(q.ask_kind, 'question') <> 'waiting' ORDER BY q.id`,
+    )
+    .all(leadId) as unknown as { created_at: string; decisions: string | null; answered_at: string | null; answer: string | null }[];
+  const firstSlice = slices.length === 0 ? null : Math.min(...slices.map((s) => Date.parse(s.created_at)));
+  const { started_at: startedAt } = db.prepare(`SELECT started_at FROM tasks WHERE id = ?`).get(leadId) as { started_at: string | null };
+  const scopingStart = Date.parse(startedAt ?? lead.createdAt);
+  const scopingEnd = firstSlice ?? now;
+  const scopingAsks = ownAsks.filter((q) => Date.parse(q.created_at) < scopingEnd);
+  const scopingWaits = scopingAsks.map((q): [number, number] => [
+    Math.max(scopingStart, Date.parse(q.created_at)),
+    Math.min(scopingEnd, q.answered_at === null ? now : Date.parse(q.answered_at)),
+  ]);
+  const picks = { decisions: 0, recommended: 0, another: 0, ownWords: 0 };
+  for (const q of ownAsks) {
+    const decisions = toDecisions(q.decisions);
+    if (decisions.length === 0 || q.answer === null || isAutomatic(q.answer)) continue;
+    readPicks(decisions, q.answer).forEach((pick, i) => {
+      picks.decisions++;
+      if (pick === null) picks.ownWords++;
+      else if (pick === decisions[i]!.recommended) picks.recommended++;
+      else picks.another++;
+    });
+  }
+
   return {
     lead: { id: lead.id, project: lead.project, title: taskName(lead) },
+    scoping: {
+      asks: scopingAsks.length,
+      open: scopingAsks.filter((q) => q.answered_at === null).length,
+      toFirstSliceMs: firstSlice === null ? null : Math.max(0, firstSlice - scopingStart),
+      waitingMs: coveredMs(scopingWaits),
+    },
+    recommendations: picks.decisions === 0 ? null : picks,
     slices: sliceIds.length,
     asks: asks.length,
     withLead:
@@ -6978,7 +7098,19 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
             open,
             answeredElsewhere,
           },
-    withDeveloper: passed === 0 ? null : { passed, answered: waitFigures(developerWaits), open: passedOpen, automatic },
+    withDeveloper:
+      passed === 0
+        ? null
+        : {
+            passed,
+            answered: waitFigures(developerWaits),
+            open: passedOpen,
+            automatic,
+            byKind: (["plan", "handback", "question"] as const).flatMap((kind) => {
+              const of = passedByKind.get(kind);
+              return of === undefined ? [] : [{ kind, ...of }];
+            }),
+          },
     bySlice: slices.map((s) => ({
       id: s.id,
       project: s.project,
@@ -6989,7 +7121,15 @@ export function leadStats(db: DatabaseSync, leadId: number, options: { isAutomat
       questions: asks.filter((q) => q.task_id === s.id && q.kind === "question").length,
       costUsd: sliceCosts.get(s.id) ?? null,
     })),
-    cost: leadUsage === null && slicesUsage === null ? null : { lead: leadUsage, slices: slicesUsage, leadShare: both === 0 ? 0 : (leadUsage?.costUsd ?? 0) / both },
+    cost:
+      leadUsage === null && slicesUsage === null
+        ? null
+        : {
+            lead: leadUsage,
+            slices: slicesUsage,
+            leadShare: both === 0 ? 0 : (leadUsage?.costUsd ?? 0) / both,
+            perAskUsd: leadUsage === null || asks.length === 0 ? null : roundCost(leadUsage.costUsd / asks.length),
+          },
   };
 }
 

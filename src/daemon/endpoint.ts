@@ -13,6 +13,8 @@ import { z } from "zod";
 import {
   askDeveloper,
   answerTaskForLead,
+  VerdictOnQuestionError,
+  VerdictRequiredError,
   passToDeveloper,
   waitsForLead,
   leadWaits,
@@ -503,7 +505,7 @@ function entriesText(task: Task, conversation: ReturnType<typeof listConversatio
 }
 
 export const ANSWER_TASK_DESCRIPTION =
-  "Only for a lead task: answer the open ask of a task you created, by its number, in the developer's place. text is your whole answer, written for that task's agent: it gets it marked as its lead's, not the developer's, and resumes. Use it for what the Brief settles, for a detail that stays inside the slice and is cheap to undo, to approve a plan that fits its contract, or to send a hand-back back when a criterion is unmet or unproved. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting (the developer or attn answered it meanwhile), and when you already passed the ask on. It does not reach the developer.";
+  "Only for a lead task: answer the open ask of a task you created, by its number, in the developer's place. text is your whole answer, written for that task's agent: it gets it marked as its lead's, not the developer's, and resumes. Use it for what the Brief settles, for a detail that stays inside the slice and is cheap to undo, to approve a plan that fits its contract, or to send a hand-back back when a criterion is unmet or unproved. verdict is required for a plan or a hand-back and refused for a question: \"approved\" when you approve it, \"sent_back\" when you send it back. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting (the developer or attn answered it meanwhile), and when you already passed the ask on. It does not reach the developer.";
 
 export const PASS_TO_DEVELOPER_DESCRIPTION =
   "Only for a lead task: pass the open ask of a task you created, by its number, on to the developer, instead of answering it. recommendation says what you recommend and why you did not answer yourself (for a hand-back you checked: what you checked, criterion by criterion); the developer reads it above the ask. The ask then appears in the developer's queue and they are notified; they answer the task directly, and you are told their answer with a later event. Refused when the caller is not a lead, when the task was not created by it, when it has no ask waiting, and when the ask was already passed on.";
@@ -1128,16 +1130,18 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
     err instanceof SliceApprovedError ||
     err instanceof NoAgentWorkingError ||
     err instanceof EmptyAnswerError ||
-    err instanceof EmptyRecommendationError
+    err instanceof EmptyRecommendationError ||
+    err instanceof VerdictRequiredError ||
+    err instanceof VerdictOnQuestionError
       ? err.message
       : undefined;
   server.registerTool(
     "answer_task",
-    { description: ANSWER_TASK_DESCRIPTION, inputSchema: z.object({ task: z.number().int(), text: z.string() }).strict() },
-    async ({ task: id, text }) => {
+    { description: ANSWER_TASK_DESCRIPTION, inputSchema: z.object({ task: z.number().int(), text: z.string(), verdict: z.string().optional() }).strict() },
+    async ({ task: id, text, verdict }) => {
       let answered: ReturnType<typeof answerTaskForLead>;
       try {
-        answered = answerTaskForLead(db, taskId, id, text);
+        answered = answerTaskForLead(db, taskId, id, text, verdict);
       } catch (err) {
         const refusal = leadRefusal(err);
         if (refusal === undefined) throw err;

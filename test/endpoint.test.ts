@@ -1575,6 +1575,29 @@ describe("tool endpoint", () => {
       expect(taskText(db, getTask(db, slice))).toMatch(new RegExp(`--- #\\d+ Answered by lead default#${lead}, `));
     });
 
+    it("refuses answer_task on a plan without a verdict, naming the argument and its two values, so a lead started before it recovers in the same turn", async () => {
+      const { slice, client } = await led("The plan.", "plan");
+      const missing = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "It fits the contract." } });
+      expect(missing.isError).toBe(true);
+      expect(text(missing)).toBe(
+        `Refused: ask ${slice}-1 of default#${slice} is a plan, so answer_task needs the argument verdict: "approved" when you approve it, or "sent_back" when you send it back. Call answer_task again with the same text and verdict. Nothing was changed.`,
+      );
+      const wrong = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "It fits the contract.", verdict: "yes" } });
+      expect(wrong.isError).toBe(true);
+      expect(text(wrong)).toContain(`answer_task needs the argument verdict ("yes" is not one of its values): "approved" when you approve it, or "sent_back" when you send it back.`);
+      expect(getTask(db, slice).state).toBe("attention");
+      const result = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "It fits the contract.", verdict: "approved" } });
+      expect(result.isError).toBeFalsy();
+      expect(db.prepare("SELECT verdict FROM messages WHERE answered_by IS NOT NULL").all()).toEqual([{ verdict: "approved" }]);
+    });
+
+    it("refuses a verdict on a question's answer", async () => {
+      const { slice, client } = await led();
+      const result = await client.callTool({ name: "answer_task", arguments: { task: slice, text: "Spaces.", verdict: "approved" } });
+      expect(result.isError).toBe(true);
+      expect(text(result)).toBe(`Refused: ask ${slice}-1 of default#${slice} is a question, which takes no verdict. Call answer_task again without verdict. Nothing was changed.`);
+    });
+
     it("passes an ask on with pass_to_developer: it is in the queue with the recommendation, and the daemon is told", async () => {
       const { lead, slice, client } = await led("The plan adds a table.", "plan");
       const result = await client.callTool({ name: "pass_to_developer", arguments: { task: slice, recommendation: "Approve; not foreseen by the contract." } });

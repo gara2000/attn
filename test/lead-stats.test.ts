@@ -27,6 +27,7 @@ import {
 import { APPROVED } from "../src/core/approval.js";
 import { isAutomaticAnswer, leadWakeAnswer } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
+import { BEFORE_VERDICT } from "./asks.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 const MIN = 60_000;
@@ -104,7 +105,7 @@ function store(): { lead: number; a: number; b: number } {
   waits(lead);
   asks(a, "plan", "plan 1");
   wake(lead);
-  answerTaskForLead(db, lead, a, "Add the tests the contract names.");
+  answerTaskForLead(db, lead, a, "Add the tests the contract names.", "sent_back");
   waits(lead);
   asks(a, "plan", "plan 2");
   wake(lead);
@@ -113,7 +114,7 @@ function store(): { lead: number; a: number; b: number } {
   tellTask(db, a, APPROVED);
   asks(a, "handback", "done");
   wake(lead);
-  answerTaskForLead(db, lead, a, "Criterion 2 is unproved.");
+  answerTaskForLead(db, lead, a, "Criterion 2 is unproved.", "sent_back");
   waits(lead);
   asks(a, "handback", "done again");
   wake(lead);
@@ -198,6 +199,7 @@ describe("leadStats", () => {
       answered: { asks: 2, medianMs: 25 * MIN, p90Ms: 30 * MIN, longestMs: 30 * MIN, totalMs: 50 * MIN },
       open: 1,
       automatic: 0,
+      byKind: [{ kind: "plan", answered: 2, approved: 1 }],
     });
 
     expect(s.bySlice).toEqual([
@@ -226,12 +228,25 @@ describe("leadStats", () => {
       lead: { input: 1000, output: 2000, cacheRead: 30000, cacheWrite: 400, costUsd: 3 },
       slices: { input: 2000, output: 4000, cacheRead: 60000, cacheWrite: 800, costUsd: 1.5 },
       leadShare: 2 / 3,
+      perAskUsd: 0.5,
     });
+    // It made no ask of its own: its waiting asks are not scoping.
+    expect(s.scoping).toMatchObject({ asks: 0, open: 0, waitingMs: 0 });
+    expect(s.recommendations).toBeNull();
   });
 
-  it("gives no figure for a lead with no slice, nor for slices that never asked", () => {
+  it("empty parts: gives no figure for a lead with no slice, nor for slices that never asked, its scoping still made", () => {
     const lead = createTask(db, "lead alone", work, "lead").id;
-    expect(leadStats(db, lead)).toMatchObject({ slices: 0, asks: 0, withLead: null, withDeveloper: null, bySlice: [], cost: null });
+    expect(leadStats(db, lead)).toMatchObject({
+      scoping: { asks: 0, open: 0, toFirstSliceMs: null, waitingMs: 0 },
+      recommendations: null,
+      slices: 0,
+      asks: 0,
+      withLead: null,
+      withDeveloper: null,
+      bySlice: [],
+      cost: null,
+    });
 
     doing(lead);
     const slice = createTaskForAgent(db, lead, { title: "Quiet", description: "c", type: "investigator" }).id;
@@ -263,6 +278,162 @@ describe("leadStats", () => {
     expect(leadStats(db, lead).withLead).toMatchObject({ all: null, open: 0, answeredElsewhere: 1 });
   });
 
+  it("scoping: counts the lead's own asks before its first slice, the time to that slice and the part waiting for you", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const own = (text: string, minutes: number, answered: number, answer: string) => {
+      const q = askDeveloper(db, lead, text);
+      tellTask(db, lead, answer);
+      stamp("messages", q.id, "created_at", minutes);
+      stamp("messages", asksOf(lead).find((m) => m.id === q.id)!.answer!, "created_at", answered);
+      doing(lead);
+    };
+    own("Outcome?", 5, 65, APPROVED);
+    own("Boundaries?", 70, 130, APPROVED);
+    own("Delegation?", 135, 200, "Keep plans for me.");
+    const slice = createTaskForAgent(db, lead, { title: "S", description: "c", type: "investigator" }).id;
+    stamp("tasks", lead, "started_at", 0);
+    stamp("tasks", slice, "created_at", 210);
+    own("Later, after the first slice", 300, 310, APPROVED);
+    expect(leadStats(db, lead).scoping).toEqual({ asks: 3, open: 0, toFirstSliceMs: 210 * MIN, waitingMs: 185 * MIN });
+  });
+
+  it("scoping: a lead with no slice yet gives its asks so far and their wait up to now", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const first = askDeveloper(db, lead, "Outcome?");
+    tellTask(db, lead, APPROVED);
+    stamp("messages", first.id, "created_at", 10);
+    stamp("messages", asksOf(lead)[0]!.answer!, "created_at", 40);
+    doing(lead);
+    const open = askDeveloper(db, lead, "Boundaries?");
+    stamp("messages", open.id, "created_at", 50);
+    stamp("tasks", lead, "started_at", 0);
+    const s = leadStats(db, lead, { now: new Date(BASE + 80 * MIN) });
+    expect(s.scoping).toEqual({ asks: 2, open: 1, toFirstSliceMs: null, waitingMs: 60 * MIN });
+    expect(s).toMatchObject({ slices: 0, withLead: null, withDeveloper: null, cost: null });
+  });
+
+  it("recommendations: reads each decision you answered as the recommended option, another one, or your own words", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const options = [{ label: "One" }, { label: "Two" }, { label: "Three" }];
+    askDeveloper(db, lead, "Two choices", "question", [
+      { title: "Storage", options, recommended: 1 },
+      { title: "Name", options, recommended: 2 },
+    ]);
+    tellTask(db, lead, { picks: [1, 3] });
+    doing(lead);
+    askDeveloper(db, lead, "All recommended", "question", [{ title: "Model", options, recommended: 3 }]);
+    tellTask(db, lead, { picks: "recommended", comment: "and use opus for the last" });
+    doing(lead);
+    askDeveloper(db, lead, "In words", "question", [{ title: "Order", options, recommended: 1 }, { title: "Cut", options }]);
+    tellTask(db, lead, "Neither: do it in one slice.");
+    doing(lead);
+    askDeveloper(db, lead, "One left out", "question", [{ title: "A", options, recommended: 1 }, { title: "B", options }]);
+    tellTask(db, lead, { picks: [null, 2], comment: "A: my own way" });
+    doing(lead);
+    // A confirmation has no decision: not counted.
+    askDeveloper(db, lead, "Read-back");
+    tellTask(db, lead, APPROVED);
+    doing(lead);
+    // Still open: not counted.
+    askDeveloper(db, lead, "Open", "question", [{ title: "X", options, recommended: 1 }]);
+    // 1 and 3 of the first; the recommended of the second; two own words; B picked with no recommendation, A in words.
+    expect(leadStats(db, lead).recommendations).toEqual({ decisions: 7, recommended: 2, another: 2, ownWords: 3 });
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    expect(r.stdout).toContain("Decisions: 7. The recommended option: 2. Another option: 2. Your own words: 3.\n");
+    expect(r.stdout).toContain("Asks: 6 (1 still open). Waiting for your answers so far: ");
+  });
+
+  it("passes accepted: counts, per kind, the passed asks you answered with the approval text alone", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    // One slice per ask, each claimed again once answered, so that the next ask is the next slice's.
+    const passes = (kind: AskKind, answer: string | null) => {
+      const slice = createTaskForAgent(db, lead, { title: kind, description: "c", type: "investigator" }).id;
+      waits(lead);
+      asks(slice, kind, kind);
+      wake(lead);
+      passToDeveloper(db, lead, slice, "recommend");
+      if (answer === null) return;
+      tellTask(db, slice, answer);
+      doing(slice);
+    };
+    passes("plan", ` ${APPROVED} `);
+    passes("handback", APPROVED);
+    passes("question", "Spaces.");
+    passes("plan", "Approved, but rename it.");
+    passes("handback", null);
+    expect(leadStats(db, lead).withDeveloper!.byKind).toEqual([
+      { kind: "plan", answered: 2, approved: 1 },
+      { kind: "handback", answered: 1, approved: 1 },
+      { kind: "question", answered: 1, approved: 0 },
+    ]);
+  });
+
+  it("cost per ask: the lead's cost over its slices' asks, none without a lead's cost row or an ask", () => {
+    const { lead } = store();
+    expect(leadStats(db, lead).cost!.perAskUsd).toBe(0.5);
+    db.prepare("DELETE FROM runs WHERE task_id = ?").run(lead);
+    expect(leadStats(db, lead).cost).toMatchObject({ lead: null, leadShare: 0, perAskUsd: null });
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, ATTN_HOME: home }, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toMatch(/^The lead +- +none recorded$/m);
+    expect(r.stdout).toContain("The lead's cost per slice ask: -.\n");
+  });
+
+  it("verdict recorded: the rounds sent back read the lead's verdict, not the round after it", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const slice = createTaskForAgent(db, lead, { title: "S", description: "c", type: "investigator" }).id;
+    waits(lead);
+    asks(slice, "plan", "plan 1");
+    wake(lead);
+    answerTaskForLead(db, lead, slice, "Approved; write it again with the table, as you offered.", "approved");
+    waits(lead);
+    asks(slice, "plan", "plan 2");
+    wake(lead);
+    answerTaskForLead(db, lead, slice, "Fits.", "approved");
+    waits(lead);
+    asks(slice, "handback", "done");
+    wake(lead);
+    answerTaskForLead(db, lead, slice, "Criterion 1 is unproved.", "sent_back");
+    expect(db.prepare("SELECT verdict FROM messages WHERE answered_by = ? ORDER BY id").all(lead)).toEqual([
+      { verdict: "approved" },
+      { verdict: "approved" },
+      { verdict: "sent_back" },
+    ]);
+    // Inferred, the first plan would be sent back (another followed) and the hand-back not (none followed yet).
+    expect(leadStats(db, lead).bySlice[0]).toMatchObject({ plan: { rounds: 2, sentBack: 0 }, handback: { rounds: 1, sentBack: 1 } });
+    // Fixed once written.
+    expect(() => db.prepare("UPDATE messages SET verdict = 'sent_back' WHERE answered_by = ?").run(lead)).toThrow("a message keeps its task, kind and question");
+    // Only on a lead's answer.
+    expect(() => db.prepare("UPDATE messages SET verdict = NULL").run()).toThrow();
+  });
+
+  it("is schema step 56: a store from before it is upgraded, its lead's answers kept with no verdict", () => {
+    const { lead, a } = store();
+    db.exec(BEFORE_VERDICT);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("SELECT DISTINCT verdict FROM messages").all()).toEqual([{ verdict: null }]);
+    expect(leadStats(db, lead).bySlice.find((b) => b.id === a)).toMatchObject({ plan: { sentBack: 1 }, handback: { sentBack: 1 } });
+  });
+
+  it("old answers inferred: a lead's answer recorded before the verdict keeps today's inference", () => {
+    const { lead, a } = store();
+    db.exec("DROP TRIGGER messages_fixed"); // the test makes the answers as old ones were stored
+    db.prepare("UPDATE messages SET verdict = NULL").run();
+    // Plan 1 and hand-back 1 were each followed by another round: sent back, as with their verdicts.
+    expect(leadStats(db, lead).bySlice.find((b) => b.id === a)).toMatchObject({ plan: { sentBack: 1 }, handback: { sentBack: 1 } });
+    // With its verdict back on the first plan only: approved there, the hand-back still inferred.
+    const [plan1] = asksOf(a);
+    db.prepare("UPDATE messages SET verdict = 'approved' WHERE id = ?").run(plan1!.answer);
+    expect(leadStats(db, lead).bySlice.find((b) => b.id === a)).toMatchObject({ plan: { sentBack: 0 }, handback: { sentBack: 1 } });
+  });
+
   it("refuses a task that is not a lead, and an unknown one", () => {
     const task = createTask(db, "build", work, "investigator").id;
     expect(() => leadStats(db, task)).toThrow(NotALeadError);
@@ -281,7 +452,8 @@ describe("attn stats --lead", () => {
     const r = cli("stats", "--lead", String(lead));
     expect(r.err).toBe("");
     expect(r.code).toBe(0);
-    expect(r.out).toContain(`Lead default#${lead}: lead the tags\n2 slices, 6 asks.\n`);
+    expect(r.out).toContain(`Lead default#${lead}: lead the tags\n`);
+    expect(r.out).toContain("\n2 slices, 6 asks.\n");
     expect(r.out).toMatch(/^All +6 +7 min 30 s +1 h +1 h +1 h 31 min +30 min$/m);
     expect(r.out).toMatch(/^All, holds left out +6 +7 min 30 s +30 min +30 min +1 h 1 min$/m);
     expect(r.out).toMatch(/^2 +25 min +30 min +30 min +50 min$/m);
@@ -290,12 +462,21 @@ describe("attn stats --lead", () => {
     expect(r.out).toMatch(new RegExp(`^default#${b} +ready +1 \\(0/1\\) +- +1 +≈ \\$0\\.50 +Slice B$`, "m"));
     expect(r.out).toMatch(/^The lead +≈ \$3\.00 +2k out · 1\.4k in · 30k cached$/m);
     expect(r.out).toContain("The lead's share: 67%.\n");
+    expect(r.out).toContain("The lead's cost per slice ask: ≈ $0.50.\n");
+    expect(r.out).toContain('Answered "Approved." alone: 1 of 2 plans.\n');
   });
 
-  it("says there is nothing to measure rather than printing zeros", () => {
+  it("empty parts: prints the scoping of a lead with no slice yet, and says there is nothing else to measure rather than printing zeros", () => {
     const lead = createTask(db, "lead alone", work, "lead").id;
     let r = cli("stats", "--lead", String(lead));
-    expect(r).toEqual({ out: `Lead default#${lead}: lead alone\nIt has created no slice yet: nothing to measure.\n`, err: "", code: 0 });
+    expect(r).toEqual({
+      out:
+        `Lead default#${lead}: lead alone\n\nScoping (its own asks so far, no slice yet)\n\nIt made no ask of its own.\n` +
+        "\nRecommendations (the decisions of its own asks you answered)\n\nYou have answered no decision of its asks yet.\n" +
+        "\nIt has created no slice yet: nothing else to measure.\n",
+      err: "",
+      code: 0,
+    });
 
     doing(lead);
     createTaskForAgent(db, lead, { title: "Quiet", description: "c", type: "investigator" });
@@ -304,7 +485,7 @@ describe("attn stats --lead", () => {
     expect(r.out).toContain("No slice has asked yet.\n");
     expect(r.out).toContain("The lead has passed no ask on to you.\n");
     expect(r.out).toContain("No usage recorded yet for the lead or its slices.\n");
-    expect(r.out).not.toMatch(/0 s/);
+    expect(r.out).toMatch(/^It made no ask of its own\. Start to first slice: [^,]+\.$/m);
   });
 
   it("refuses a task that is not a lead, an unknown task, a word, and --days or --project beside it", () => {
