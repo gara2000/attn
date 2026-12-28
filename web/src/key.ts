@@ -3,6 +3,8 @@
 // address `attn status` prints (`#key=…`, which the browser sends to no server), and is kept
 // in this origin's localStorage, which no page of another port reads.
 
+import type { QueryClient } from "@tanstack/react-query";
+
 /** The header the key travels in (`PAGE_KEY_HEADER` in the daemon). */
 const HEADER = "X-Attn-Key";
 const STORED = "attn.key";
@@ -36,4 +38,14 @@ export function takeKeyFromAddress(): boolean {
   }
   window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   return true;
+}
+
+/**
+ * When the address `attn status` prints is pasted into a tab already open, take its key and
+ * ask the daemon again for what was refused without it.
+ */
+export function listenForKey(queryClient: QueryClient): void {
+  window.addEventListener("hashchange", () => {
+    if (takeKeyFromAddress()) void queryClient.invalidateQueries();
+  });
 }

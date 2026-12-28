@@ -1,6 +1,7 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isNoKey, statusQuery, tellTask } from "./api.js";
-import { keyHeader, takeKeyFromAddress } from "./key.js";
+import { keyHeader, listenForKey, takeKeyFromAddress } from "./key.js";
 
 afterEach(() => {
   localStorage.clear();
@@ -43,5 +44,27 @@ describe("the page's key", () => {
     expect(isNoKey(await statusQuery.queryFn().catch((e: unknown) => e))).toBe(true);
     vi.stubGlobal("fetch", async () => Response.json({ error: "no" }, { status: 403 }));
     expect(isNoKey(await statusQuery.queryFn().catch((e: unknown) => e))).toBe(false);
+  });
+
+  it("pasted into a tab already open, is used for a screen whose request without it was still on its way (task 438)", async () => {
+    // At load the screen behind the lock asks without the key; its refusal is slow to come, and the lock shows meanwhile.
+    let refuse!: () => void;
+    const refused = new Promise<Response>((resolve) => (refuse = () => resolve(Response.json({ error: "no key" }, { status: 401 }))));
+    vi.stubGlobal("fetch", async (_path: string, init?: RequestInit) =>
+      (init!.headers as Record<string, string>)["X-Attn-Key"] === undefined ? refused : Response.json({ daemon: "up" }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
+    listenForKey(queryClient);
+    void queryClient.prefetchQuery(statusQuery);
+
+    // The address with the key arrives, then the screen shows again and asks for its data.
+    window.history.replaceState(null, "", "/#key=k1");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    const observer = new QueryObserver(queryClient, statusQuery);
+    const unsubscribe = observer.subscribe(() => {});
+    refuse();
+    await vi.waitFor(() => expect(observer.getCurrentResult().status).not.toBe("pending"));
+    unsubscribe();
+    expect(observer.getCurrentResult().data).toEqual({ daemon: "up" });
   });
 });
