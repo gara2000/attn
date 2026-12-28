@@ -19,6 +19,7 @@
 //   fake.loseNextAnswer()        the next sendMessage is accepted and recorded but never answered (the connection is cut):
 //                                the window between Telegram's answer and the daemon's record
 //   fake.delayNextAnswer(ms)     the next sendMessage is accepted and recorded at once but answered after `ms`
+//   fake.delayNextEdit(ms)       the next editMessageText / editMessageReplyMarkup is accepted and recorded at once but answered after `ms`
 //   fake.holdSend(n)             the n-th sendMessage accepted (counting from 1) is recorded but answered only when fake.release() is called
 //   fake.refuseMethod(name, status?, retryAfter?)  that method alone answers 400 (or `status`, with `retry_after` when given) from now on; fake.allowMethod(name) undoes it
 //   fake.maxButtons = n          a keyboard of more than n buttons is refused, 400 (a stand-in for a limit on a large keyboard, unverified; undefined: none)
@@ -102,6 +103,10 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
     sendTimes: [],
     delayNextAnswer(ms) {
       fake.delays.push(ms);
+    },
+    editDelays: [],
+    delayNextEdit(ms) {
+      fake.editDelays.push(ms);
     },
     refuseMethod(name, status = 400, retryAfter = undefined) {
       fake.refused.set(name, status);
@@ -213,6 +218,8 @@ export async function startFakeTelegram({ tokens = {}, firstUpdateId = 1000 } = 
       }
       fake.shown.set(params.message_id, next);
       fake.edits.push({ token, chat_id: params.chat_id, message_id: params.message_id, text: params.text, markup: params.reply_markup });
+      const editDelay = fake.editDelays.shift();
+      if (editDelay) await new Promise((r) => setTimeout(r, editDelay));
       return answer(200, { ok: true, result: true });
     }
     if (method === "answerCallbackQuery") {
