@@ -478,7 +478,6 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
   const { task, className, onReopened, onCancel } = props;
   useEscape(onCancel);
   const queryClient = useQueryClient();
-  const preview = useQuery(reopenPreviewQuery(task.id));
   const reopen = useMutation({
     mutationFn: () => reopenTask(task.id),
     onSuccess: (result) => {
@@ -488,6 +487,8 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
       return queryClient.invalidateQueries();
     },
   });
+  // Read only while no reopen is sent: a read reaching the daemon after the reopen would be refused (409, task 413).
+  const preview = useQuery({ ...reopenPreviewQuery(task.id), enabled: !reopen.isPending && !reopen.isSuccess });
   const name = `${task.project}#${task.id}`;
   const held = preview.data?.heldAgain ?? [];
   return (
@@ -501,7 +502,7 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
             Held again until {name} is Done: {heldAgainText(held)}.
           </span>
         )}
-        <button type="button" className={REOPEN} disabled={reopen.isPending || preview.isPending || preview.isError} onClick={() => reopen.mutate()}>
+        <button type="button" className={REOPEN} disabled={reopen.isPending || preview.isFetching || preview.isPending || preview.isError} onClick={() => reopen.mutate()}>
           Yes, reopen
         </button>
         <button type="button" className={PLAIN} disabled={reopen.isPending} onClick={onCancel}>
