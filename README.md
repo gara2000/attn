@@ -1589,25 +1589,26 @@ It records everything in a doc `Brief` on the task, in this order: `Outcome`, `C
 It adds a note to the task at each step it reaches and for each slice it releases.
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`).
-2. It grounds the feature as a designer does; facts nobody has yet become its unknowns (step 9).
-3. It restates the outcome, with the one demonstration that shows the feature done ("Reached when: you have …"), and asks you to confirm it.
-4. It draws the boundaries (what is in, what is out, what must not change) and asks you to confirm them.
-5. It lists the decisions and asks the critical ones in rounds, as a designer does, then records each with why and what was rejected.
-6. It cuts the slices, each with a type, a model and what it depends on.
-7. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), which it asks you now, once, naming each slice in a line.
+2. It grounds the feature as a designer does; facts nobody has yet become its unknowns (step 8).
+3. It restates the outcome, with the one demonstration that shows the feature done ("Reached when: you have …"), proposes the boundaries (what is in, what is out, what must not change), and asks you to confirm both in one ask.
+4. It lists the decisions and asks the critical ones in rounds, as a designer does, then records each with why and what was rejected.
+5. It cuts the slices, each with a type, a model and what it depends on.
+6. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), left open until step 9.
    Each acceptance criterion names the evidence that proves it: a test by name, a command and what it prints, or a picture of a named screen and state.
-8. It agrees with you what it may answer in your place; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
-9. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
-10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
-    Then it asks you to approve the Brief (a plan).
-11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
-12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+7. It writes a standard delegation, what it may answer in your place, which you confirm or correct when it reads the Brief back; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
+8. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
+9. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief.
+   The contracts' open plan decisions and the questions the Brief cannot answer come to you together, in one ask, naming each slice in a line, and none when nothing is left.
+   Then it asks you to approve the Brief (a plan).
+   With one round of decisions, that is at most 4 stops before the first slice.
+10. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
+11. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and attn wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
     Only what it must act on wakes it: an ask still with it, a failure not yet retried, a merge, close or drop that leaves a slice to release or to rethink, or its last slice ending; the rest is told at its next wake.
-13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
-14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
+12. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
+13. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
     A revision that changes what was agreed comes to you first, as a plan.
-15. It reports a failed slice to you, and asks what to do with the slices that depend on one you dropped.
-16. It hands back once every slice is Done, or earlier when you ask it to.
+14. It reports a failed slice to you, and asks what to do with the slices that depend on one you dropped.
+15. It hands back once every slice is Done, or earlier when you ask it to.
 
 ### A lead answers its slices first
 

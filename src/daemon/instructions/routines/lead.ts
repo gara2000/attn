@@ -1,12 +1,10 @@
 import { BRIEF_DOC } from "../../../core/task-types.js";
 import type { Routine } from "../assemble.js";
-import { AGREE_DELEGATION } from "../blocks/agree-delegation.js";
 import { AGREE_OUTCOME } from "../blocks/agree-outcome.js";
 import { ANSWER_SLICES } from "../blocks/answer-slices.js";
 import { ASK_ROUNDS } from "../blocks/ask-rounds.js";
 import { CREATE_AND_RELEASE } from "../blocks/create-and-release.js";
 import { CUT_BRIEF_SLICES } from "../blocks/cut-brief-slices.js";
-import { DRAW_BOUNDARIES } from "../blocks/draw-boundaries.js";
 import { FOLLOW_MERGES } from "../blocks/follow-merges.js";
 import { groundBlock } from "../blocks/ground.js";
 import { HAND_BACK_BRIEF } from "../blocks/hand-back-brief.js";
@@ -18,6 +16,7 @@ import { RECORD_REASONS } from "../blocks/record-reasons.js";
 import { REHEARSE } from "../blocks/rehearse.js";
 import { REPORT_FAILURES } from "../blocks/report-failures.js";
 import { WRITE_CONTRACTS } from "../blocks/write-contracts.js";
+import { WRITE_DELEGATION } from "../blocks/write-delegation.js";
 
 const GROUND_FEATURE = groundBlock({
   subject: "the feature",
@@ -30,10 +29,11 @@ export const BRIEF_HEADINGS =
   "`Outcome`, `Context`, `Boundaries` (in, out, must not change), `Decisions`, `Slices`, `Contracts` (one per slice: acceptance criteria, each with the evidence that proves it, Test it yourself, out of scope, plan decisions, expected questions), `Delegation`, `Unknowns and assumptions`, `In flight` (once the slices are created: the asks you passed on and not yet answered, the revisions waiting for the developer, the slices released and what each waits for, and what you mean to do next)";
 
 // The routine of a lead (the design of task 130, decisions 1, 2, 8, 14 and 15): ground
-// it, agree the outcome and the boundaries, take the decisions with their reasons, cut
-// the slices and write a contract for each, agree the delegation, list the unknowns,
-// rehearse and have the Brief approved, then create the slices and release those that
-// depend on nothing. Then it stays (decisions 3 to 15): it waits for its slices on an
+// it, agree the outcome and the boundaries in one ask, take the decisions with their
+// reasons, cut the slices and write a contract for each, write the standard delegation,
+// list the unknowns, rehearse (one ask at most for the plan decisions and the questions
+// left) and have the Brief approved, then create the slices and release those that
+// depend on nothing (task 431: at most 4 stops with one round of decisions). Then it stays (decisions 3 to 15): it waits for its slices on an
 // ask of kind `waiting`, answers each of their asks or passes it on, revises and
 // releases after each merge, reports a failed or dropped slice, and waits again; it
 // hands back once every slice is Done. In a git repository it runs in a worktree with
@@ -49,13 +49,12 @@ export const LEAD_ROUTINE: Routine = {
     READ_RULES,
     GROUND_FEATURE,
     AGREE_OUTCOME,
-    DRAW_BOUNDARIES,
     LIST_DECISIONS,
     ASK_ROUNDS,
     RECORD_REASONS,
     CUT_BRIEF_SLICES,
     WRITE_CONTRACTS,
-    AGREE_DELEGATION,
+    WRITE_DELEGATION,
     LIST_UNKNOWNS,
     REHEARSE,
     CREATE_AND_RELEASE,
