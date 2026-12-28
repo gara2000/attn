@@ -27,7 +27,7 @@ What exists today (read on `main` at c9ec44a, 28 Dec 2026), and what constrains 
 - **The last rename** (ADR 0011, 6 to 9 Dec): three slices, the package, command, variables and store with the old names read as a fallback; then the tools, the branch prefix and the instruction text; then the old variables dropped and `move-store`.
 - **What the finding of marketing#419 says about the tools.**
   Task marketing#419 ran the real `claude` (Claude Code 2.1.332, haiku, repository at c9ec44a) against a stand-in MCP server: a session started with the server keyed `attn` and resumed with `RESUME_ARGS` and the server keyed `sameboard`.
-  The resumed init listed `mcp__sameboard__ping` and no `mcp__attn__` tool in 15 of 15 runs (five scenarios of three, the confined one included), the call to the new tool succeeded each time, and a call to the old name gave `No such tool available`.
+  The resumed init listed `mcp__sameboard__ping` and no `mcp__attn__` tool in 18 of 18 resumed runs (six scenarios of three rounds, two of them confined), and the call to the new tool succeeded in 18 of 18; a call to the old name gave `No such tool available`.
   The condition: in every resumed run the model reached the tool through Claude Code's tool search (`ToolSearch`, `select:mcp__sameboard__ping`) before calling it, so that path must work for attn's real tools, about 25 of them with long descriptions, which the stand-in did not test.
   Not measured: sonnet and opus, a long resumed conversation full of earlier `mcp__attn__*` calls, and the real instruction text.
   The confined settings name no server (no line matches `attn`, `sameboard` or `mcp`).
@@ -65,7 +65,7 @@ What exists today (read on `main` at c9ec44a, 28 Dec 2026), and what constrains 
 7. **Every agent gets the new tools' names at its next launch, a resume included, proven first by an investigation.**
    The daemon writes the MCP configuration and passes the instruction text again at every launch, so after the install of the tools slice each agent's next launch has the server `sameboard`, the tools `mcp__sameboard__*` and a text naming them.
    The investigation (marketing#419) holds this, with the condition named in the context: the resumed agent reaches the new tool through Claude Code's tool search.
-   The tools slice adds to its own acceptance a resumed task on the real build calling `mcp__sameboard__<tool>`.
+   The tools slice proves the resume by a test with the fake agent; what the investigation could not cover (the real server's tools, sonnet and opus, a long conversation of old calls) is settled on the real build by the developer's second install (H2): a task started before it resumes and calls `ask` or `note`.
    How that build is installed without stranding anyone: the tools slice is merged while no other slice of this rename is at work; the developer's step is stop, `npm run install-global`, start; stopping puts agents at work back to Ready and the start resumes them.
    Only tasks of the developer's other projects and the rename's lead cross the change.
 8. **The page's names in the browser are all renamed, and nothing old is read:** `X-Sameboard-Key`, `sameboard.key`, `sameboard.nav`, the lock `sameboard-notifications`, the event `sameboard-notification-permission`.
@@ -117,7 +117,7 @@ What exists today (read on `main` at c9ec44a, 28 Dec 2026), and what constrains 
 
 - Until the last slice merges, `main` is renamed in steps and works after each merge; the running daemon and its agents keep working on the installed build until the developer installs the next one.
 - The developer's own steps are three installs and one transfer of the repository, each a `human` slice with its own check.
-- Tasks started under attn resume under the new tools' names after the second install; the condition of marketing#419 (tool search) is the one thing the tools slice proves on the real build.
+- Tasks started under attn resume under the new tools' names after the second install; the condition of marketing#419 (tool search) is settled on the real build by the developer's second install.
 - Branches and pull requests already open keep their `attn/task-<id>` and `switch/task-<id>` names, and conversations stored under `Attn` or `Automatic (Switch)` stay recognised.
 - The settings stored at the repository level under `gara2000/attn` stop applying until the developer sets them again under `sameboard/sameboard`.
 - The code that names the old `ATTN_*` variables stays after the last slice, as the `SWITCH_*` one did; only the store's fallback and `move-store` go.
