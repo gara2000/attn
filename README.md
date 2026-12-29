@@ -1388,7 +1388,7 @@ A tab that was given a notification but did not say within about 5 seconds that 
 A tab that showed one but whose word of it was lost on the way leaves `osascript` to show it as well: two banners, rare.
 A tab shows nothing older than its opening or its reconnection.
 The test's line then says `Shown by an open tab of this page: the browser confirmed it, so osascript was not used.`, or, when a tab was connected but the browser did not confirm it, that it did not and what to check, and that `osascript` was used instead.
-Under the browser's permission, a second line says whether this browser is listening to sameboard: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to attn failing with its status).
+Under the browser's permission, a second line says whether this browser is listening to sameboard: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to sameboard failing with its status).
 The line is green when something was sent (a command that exited with 0, a tab that showed it, or `osascript` that exited with 0), and red when nothing was.
 Tested with Chrome and Chromium; other browsers may differ.
 
