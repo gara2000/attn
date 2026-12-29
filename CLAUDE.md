@@ -219,6 +219,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   The fake agent emits `modelUsage` on its result lines, cumulative per session across resumes, when `FAKE_AGENT_USAGE` (or `usage` in a `FAKE_AGENT_RUNS` entry) gives a turn's growth.
 - A lead's figures (the waits of its slices' asks with it and with the developer, their time under a hold, the rounds per slice and phase, its cost beside its slices') are made by `leadStats` in `src/core/index.ts`, and nowhere else: `sameboard stats --lead <task-id>` only shows them (task 351).
   A round sent back is one the lead answered and the slice followed by another of its kind; one corrected is answered by the developer with anything but `APPROVED`.
+  Its scoping (its own asks before its first slice, or so far, and their wait), the decisions of its own asks read back by `readPicks` in `src/core/decisions.ts` as the recommended option, another or the developer's words, the passed asks answered with `APPROVED` alone per kind, and its cost per slice ask are made there too (task 430).
+  Since task 430 a round sent back is read from the verdict the lead's answer records (`messages.verdict`, schema step 56), and the inference above is kept for an answer recorded before it.
 - A run that ends on a limit of the Claude subscription (`api_error: "usage_limit_reached"`) is recognised only in `src/daemon/channel.ts` (`TurnResult.limit`), from the real lines kept in `test/fixtures/limit/` (the limit cannot be provoked, so `npm run check:claude` does not check it).
   The daemon then holds every start: the table `holds`, written and read only by `recordHold`, `activeHold`, `liftHold`, `holdTask` and `heldResumes` in `src/core/index.ts`; the wording of a hold is `heldLine` in `src/daemon/messages.ts`, and nowhere else.
   `sameboard usage --lift`, `POST /api/hold/lift` and the Status screen's button lift it.
@@ -283,6 +285,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
     It is refused for a comment whose thread already ends with sameboard's reply after it (`replyTarget` in `src/core/index.ts`).
     When its time limit runs out it says the outcome is unknown, and the comment's `reply_tried_at` stays set until the next check reads a reply ending with the footer in that thread, kept as sameboard's (`recordReviewComments`).
   - `answer_task` and `pass_to_developer` (`mcp__sameboard__answer_task`, `mcp__sameboard__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
+    `answer_task` takes `verdict`, `approved` or `sent_back` (`VERDICTS` in `src/core/index.ts`), required for a plan or a hand-back and refused for a question; the refusal names the argument and its values (`VerdictRequiredError`), so a lead started before it recovers in the same turn.
 
 ## Conventions
 

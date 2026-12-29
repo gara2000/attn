@@ -16,8 +16,13 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 56, which added the lead's `verdict` to `messages` and to the trigger `messages_fixed` (task 430). */
+export const BEFORE_VERDICT = `DROP TRIGGER messages_fixed;
+  CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by, answered_by ON messages
+  BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END;
+  ALTER TABLE messages DROP COLUMN verdict; PRAGMA user_version = 55;`;
 /** Takes a database at the current version back to before step 55, which added `conflict_sent_head` to `pull_requests` (task 412). */
-export const BEFORE_CONFLICTS_SENT = `ALTER TABLE pull_requests DROP COLUMN conflict_sent_head; PRAGMA user_version = 54;`;
+export const BEFORE_CONFLICTS_SENT = `${BEFORE_VERDICT} ALTER TABLE pull_requests DROP COLUMN conflict_sent_head; PRAGMA user_version = 54;`;
 /** Takes a database at the current version back to before step 54, which added the phone's lasting troubles to `phone_pairing` (task 359). */
 export const BEFORE_PHONE_TROUBLE = `${BEFORE_CONFLICTS_SENT} ALTER TABLE phone_pairing DROP COLUMN conflict_since; ALTER TABLE phone_pairing DROP COLUMN sends_refused_since; PRAGMA user_version = 53;`;
 /** Takes a database at the current version back to before step 53, which added the author association of a review comment and the reason `untrusted` (task 371): the table is rebuilt with the narrower CHECK and no `association`, the rows held back left out. */
