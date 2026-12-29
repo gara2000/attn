@@ -7,7 +7,7 @@ import { userInfo } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { isAlive } from "./control.js";
 import { processInfo } from "../core/processes.js";
-import { env, newOrOld } from "../core/env.js";
+import { env } from "../core/env.js";
 
 /** What a running daemon says about itself to every store's `sameboard`. */
 export interface DaemonEntry {
@@ -30,12 +30,11 @@ export interface DaemonEntry {
 /**
  * Where the files are: `SAMEBOARD_DAEMONS_DIR`, else
  * `.local/state/sameboard/daemons` in the user's home as the system records it (not `$HOME`),
- * so that every shell agrees, or the existing `.local/state/sameboard/daemons` of a build
- * from before the rename, used in place when there is no `sameboard` one, until `sameboard move-store`.
+ * so that every shell agrees.
  */
 export function daemonsDir(dir = env("DAEMONS_DIR"), home = userInfo().homedir): string {
   if (dir) return resolve(dir);
-  return join(newOrOld(join(home, ".local", "state"), "sameboard", "attn"), "daemons");
+  return join(home, ".local", "state", "sameboard", "daemons");
 }
 
 function entryPath(pid: number): string {

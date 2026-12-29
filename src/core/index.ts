@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { ciNudgeLimit, settingValue } from "./settings.js";
 import { ATTACHMENT_NEEDS_TEXT, AttachmentError, checkAttachments, type AttachmentInput, type AttachmentKind, type CheckedAttachment } from "./attachments.js";
-import { env, newOrOld } from "./env.js";
+import { env } from "./env.js";
 import { isDaemonProcess, isZombie } from "./processes.js";
 import { versionString } from "../version.js";
 import { APPROVED } from "./approval.js";
@@ -720,12 +720,9 @@ const MIGRATIONS: string[] = [
   `ALTER TABLE pull_requests ADD COLUMN conflict_sent_head TEXT`,
 ];
 
-/**
- * The data directory: SAMEBOARD_HOME, else ~/.sameboard, or an existing ~/.sameboard used in place
- * when there is no ~/.sameboard, until `sameboard move-store` moves it (src/core/old-store.ts).
- */
+/** The data directory: SAMEBOARD_HOME, else ~/.sameboard. */
 export function sameboardHome(vars: NodeJS.ProcessEnv = process.env, home = homedir()): string {
-  return env("HOME", vars) || newOrOld(home, ".sameboard", ".attn");
+  return env("HOME", vars) || join(home, ".sameboard");
 }
 
 /**
@@ -739,9 +736,9 @@ export function isAgentHome(home: string): boolean {
   return existsSync(join(home, AGENT_HOME_MARKER));
 }
 
-/** The database file in `home`: sameboard.db, or an existing sameboard.db used in place when there is no sameboard.db, until `sameboard move-store`. */
+/** The database file in `home`: sameboard.db. */
 export function databasePath(home: string): string {
-  return newOrOld(home, "sameboard.db", "attn.db");
+  return join(home, "sameboard.db");
 }
 
 export function openDatabase(): DatabaseSync {

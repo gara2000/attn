@@ -1,15 +1,15 @@
 {
   "name": "sameboard",
   "version": "0.1.0",
-  "description": "A local task workspace for you and your Claude Code agents: your tasks and theirs on one board.",
+  "description": "Sameboard is a local task workspace for you and your Claude Code agents: your tasks and theirs on one board.",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/gara2000/attn.git"
+    "url": "git+https://github.com/sameboard/sameboard.git"
   },
-  "homepage": "https://github.com/gara2000/attn#readme",
+  "homepage": "https://github.com/sameboard/sameboard#readme",
   "bugs": {
-    "url": "https://github.com/gara2000/attn/issues"
+    "url": "https://github.com/sameboard/sameboard/issues"
   },
   "keywords": [
     "claude-code",

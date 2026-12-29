@@ -27,8 +27,7 @@ Status: working.
 Core owns:
 
 - The database file and every operation on it.
-- Where the data is and how the environment is read (`src/core/env.ts`): `SAMEBOARD_X` only, and `~/.sameboard`, `sameboard.db` else an existing `~/.attn`, `attn.db` used in place.
-- The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `sameboard status`, and `sameboard move-store`, refused while a daemon runs or a task has a worktree in the old home.
+- Where the data is and how the environment is read (`src/core/env.ts`): `SAMEBOARD_X` only, and `~/.sameboard`, `sameboard.db`.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
   A type may have no routine (ADR 0018): `human`, whose entry says `developer`, has no routine, deliverable, worktree or model, and is read through that one field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES`), never its name.
   Its tasks are moved by the developer (`startTask`, `readyTask` from Doing, `closeTask` from Doing), each move a `system` line (`STARTED_LINE`, `PUT_BACK_LINE`, `closedLine`, `REOPENED_LINE`); the claim and `interruptDoingTasks` leave them out, so the daemon never starts one.
@@ -285,7 +284,7 @@ Its actions are `POST`s to the API:
 - setting and resetting any setting at a level from the Settings screen, through the same two routes
 - adding, changing and removing a custom type (`POST /api/types`, `PATCH` and `DELETE /api/types/<name>`, keyed like every `/api` route), and reading one with the instructions its agent gets (`GET /api/types/<name>`, from `previewInstructions` in `src/daemon/instructions.ts`, which `type show --instructions` calls too)
 
-Every screen but the one of a browser without the page's key sits beside a sidebar (`web/src/App.tsx`): the screens, the projects (each opening the board on it, from `GET /api/projects` and the asks' count per project) and the connection mark, collapsed or not as the browser keeps it in `localStorage` (`attn.nav`).
+Every screen but the one of a browser without the page's key sits beside a sidebar (`web/src/App.tsx`): the screens, the projects (each opening the board on it, from `GET /api/projects` and the asks' count per project) and the connection mark, collapsed or not as the browser keeps it in `localStorage` (`sameboard.nav`).
 
 Its screens:
 
