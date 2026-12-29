@@ -479,7 +479,7 @@ describe("daemon", () => {
     const configPath = args[args.indexOf("--mcp-config") + 1]!;
     expect(configPath).toBe(join(home, "runs", "task-1.mcp.json"));
     const config = JSON.parse(first!.mcpConfig!);
-    expect(config.mcpServers.attn).toMatchObject({
+    expect(config.mcpServers.sameboard).toMatchObject({
       type: "http",
       url: `http://127.0.0.1:${daemon.port}/mcp`,
       headers: { Authorization: expect.stringMatching(/^Bearer \S+$/) },
@@ -525,7 +525,7 @@ describe("daemon", () => {
     addTask("x");
     await start();
     await until(settled(1), "task 1 to fail");
-    const { url, headers } = JSON.parse(records()[0]!.mcpConfig!).mcpServers.attn;
+    const { url, headers } = JSON.parse(records()[0]!.mcpConfig!).mcpServers.sameboard;
     const r = await fetch(url, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
@@ -582,7 +582,7 @@ describe("daemon resume", () => {
   const waitingOn = (id: number, askId: number) => () =>
     lines.some((l) => l.includes(`Task ${id}: waiting for the developer (ask ${id}-${askId})`)) &&
     runsOver();
-  const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.attn;
+  const tokenOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers.sameboard;
   const listTools = async (r: AgentRecord) => {
     const { url, headers } = tokenOf(r);
     const res = await fetch(url, {
@@ -1189,10 +1189,10 @@ describe("daemon and git worktrees", () => {
     await until(settled(1), "task 1 to fail");
     const worktree = worktreeOf(1);
     expect(starts()[0]!.cwd).toBe(worktree);
-    expect(stateOf(1)).toMatchObject({ worktree, branch: "attn/task-1" });
+    expect(stateOf(1)).toMatchObject({ worktree, branch: "sameboard/task-1" });
     expect(git(worktree, "rev-parse", "HEAD")).toBe(remoteMain);
-    expect(git(worktree, "branch", "--show-current")).toBe("attn/task-1");
-    expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} on attn/task-1`))).toBe(true);
+    expect(git(worktree, "branch", "--show-current")).toBe("sameboard/task-1");
+    expect(lines.some((l) => l.endsWith(`Task 1: worktree ${worktree} on sameboard/task-1`))).toBe(true);
     // The main checkout is untouched.
     expect(git(repo, "branch", "--show-current")).toBe("feature");
     expect(git(repo, "status", "--porcelain")).toBe("");
@@ -1369,7 +1369,7 @@ describe("daemon and git worktrees", () => {
     const setSetup = (command: string) =>
       withDb((db) => setSetting(db, "worktree.setup", command, { level: "repository", repository: "acme/demo" }));
     const logOf = (id: number) => readFileSync(join(home, "logs", `task-${id}.log`), "utf8");
-    const branches = () => git(repo, "branch", "--list", "attn/*");
+    const branches = () => git(repo, "branch", "--list", "sameboard/*");
     const sessionOf = (id: number) => withDb((db) => (db.prepare("SELECT session_id FROM tasks WHERE id = ?").get(id) as { session_id: string | null }).session_id);
 
     it("runs it with sh at the top of a builder's and an investigator's new worktree before the agent starts, its output in the task's log; not where there is no repository", async () => {
@@ -1625,10 +1625,10 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions("builder", "attn/task-1"));
+    expect(text).toBe(agentInstructions("builder", "sameboard/task-1"));
     expect(text.startsWith(AGENT_INSTRUCTIONS)).toBe(true);
-    expect(text).toContain(codeRoutine("attn/task-1"));
-    expect(text).toContain("on the branch `attn/task-1`");
+    expect(text).toContain(codeRoutine("sameboard/task-1"));
+    expect(text).toContain("on the branch `sameboard/task-1`");
     expect(text).not.toContain("{branch}");
   });
 
@@ -1638,9 +1638,9 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(agentInstructions("builder", "attn/task-1"));
-    expect(text).toBe(agentInstructions("builder", "attn/task-1"));
-    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("attn/task-1")}`);
+    expect(text).toBe(agentInstructions("builder", "sameboard/task-1"));
+    expect(text).toBe(agentInstructions("builder", "sameboard/task-1"));
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("sameboard/task-1")}`);
     expect(starts()[0]!.cwd).toBe(worktreeOf(1));
   });
 
@@ -1650,7 +1650,7 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(settled(1), "task 1 to fail");
     const text = arg(starts()[0]!, "--append-system-prompt");
-    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(BUGFIX_ROUTINE, "attn/task-1")}`);
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${assembleRoutine(BUGFIX_ROUTINE, "sameboard/task-1")}`);
     expect(text).toContain("**Reproduce the bug.**");
   });
 
@@ -1693,7 +1693,7 @@ describe("daemon and git worktrees", () => {
     withDb((db) => retryTask(db, 1));
     await until(() => starts().length === 3 && settled(1)(), "the retried run to fail");
     const texts = starts().map((r) => arg(r, "--append-system-prompt"));
-    expect(texts).toEqual(Array(3).fill(agentInstructions("builder", "attn/task-1")));
+    expect(texts).toEqual(Array(3).fill(agentInstructions("builder", "sameboard/task-1")));
   });
 
   it("gives a task whose directory is not in a repository no worktree", async () => {
@@ -1736,12 +1736,12 @@ describe("daemon and git worktrees", () => {
 
   it("fails a task whose worktree cannot be created, with git's reason", async () => {
     repoWithoutRemote();
-    git(repo, "branch", "attn/task-1");
+    git(repo, "branch", "sameboard/task-1");
     addTask("x", repo);
     await start();
     await until(settled(1), "task 1 to fail");
     expect(stateOf(1).failureReason).toBe(
-      "could not create worktree: fatal: a branch named 'attn/task-1' already exists",
+      "could not create worktree: fatal: a branch named 'sameboard/task-1' already exists",
     );
     expect(stateOf(1).worktree).toBeNull();
     expect(starts()).toHaveLength(0);
@@ -1757,13 +1757,13 @@ describe("daemon and git worktrees", () => {
     await until(
       () =>
         lines.some((l) =>
-          l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed, branch attn/task-1 deleted`),
+          l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed, branch sameboard/task-1 deleted`),
         ),
       "the worktree and branch to be removed",
     );
     expect(existsSync(worktreeOf(1))).toBe(false);
     expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
-    expect(git(repo, "branch", "--list", "attn/task-1")).toBe("");
+    expect(git(repo, "branch", "--list", "sameboard/task-1")).toBe("");
     expect(git(repo, "worktree", "list")).not.toContain("task-1");
   });
 
@@ -1774,14 +1774,14 @@ describe("daemon and git worktrees", () => {
     await start();
     await until(waitingOn(1, 1), "task 1 to wait");
     commit(worktreeOf(1), "note.txt", "hi\n");
-    git(worktreeOf(1), "push", "-q", "-u", "origin", "attn/task-1");
+    git(worktreeOf(1), "push", "-q", "-u", "origin", "sameboard/task-1");
     withDb((db) => closeTask(db, 1, "done"));
     await until(
-      () => lines.some((l) => l.endsWith("branch attn/task-1 deleted")),
+      () => lines.some((l) => l.endsWith("branch sameboard/task-1 deleted")),
       "the branch to be deleted",
     );
-    expect(git(repo, "branch", "--list", "attn/task-1")).toBe("");
-    expect(git(repo, "ls-remote", "--heads", "origin", "attn/task-1")).toContain("attn/task-1");
+    expect(git(repo, "branch", "--list", "sameboard/task-1")).toBe("");
+    expect(git(repo, "ls-remote", "--heads", "origin", "sameboard/task-1")).toContain("sameboard/task-1");
   });
 
   it("removes a closed task's clean worktree but keeps a branch with unpushed commits, and says so once", async () => {
@@ -1794,15 +1794,15 @@ describe("daemon and git worktrees", () => {
     withDb((db) => closeTask(db, 1, "done"));
     const kept = () =>
       lines.filter((l) =>
-        l.includes(`Task 1: worktree ${worktreeOf(1)} removed, branch attn/task-1 kept: `),
+        l.includes(`Task 1: worktree ${worktreeOf(1)} removed, branch sameboard/task-1 kept: `),
       );
     await until(() => kept().length > 0, "the kept line");
     await new Promise((r) => setTimeout(r, 200));
     expect(kept()).toHaveLength(1);
     expect(kept()[0]).toMatch(/not fully merged/);
     expect(existsSync(worktreeOf(1))).toBe(false);
-    expect(stateOf(1)).toMatchObject({ worktree: null, branch: "attn/task-1" });
-    expect(git(repo, "log", "--format=%s", "-1", "attn/task-1")).toBe("note.txt");
+    expect(stateOf(1)).toMatchObject({ worktree: null, branch: "sameboard/task-1" });
+    expect(git(repo, "log", "--format=%s", "-1", "sameboard/task-1")).toBe("note.txt");
   });
 
   describe("a reopened task (M5 of the Brief of task-reopen#295)", () => {
@@ -1814,7 +1814,7 @@ describe("daemon and git worktrees", () => {
       await until(waitingOn(1, 1), "task 1 to wait");
       const session = stateOf(1).sessionId;
       withDb((db) => closeTask(db, 1, "dropped"));
-      await until(() => lines.some((l) => l.endsWith("branch attn/task-1 deleted")), "the worktree and branch to be removed");
+      await until(() => lines.some((l) => l.endsWith("branch sameboard/task-1 deleted")), "the worktree and branch to be removed");
       withDb((db) => reopenTask(db, 1));
       expect(stateOf(1).state).toBe("attention");
       withDb((db) => answerQuestion(db, 1, "go on"));
@@ -1823,8 +1823,8 @@ describe("daemon and git worktrees", () => {
       expect(second!.cwd).toBe(worktreeOf(1));
       expect(second!.cwd).toBe(first!.cwd);
       expect(arg(second!, "--resume")).toBe(session);
-      expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch: "attn/task-1", sessionId: session });
-      expect(git(worktreeOf(1), "branch", "--show-current")).toBe("attn/task-1");
+      expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch: "sameboard/task-1", sessionId: session });
+      expect(git(worktreeOf(1), "branch", "--show-current")).toBe("sameboard/task-1");
     });
 
     it("reuses its own branch kept at the close, with its commits, rather than failing", async () => {
@@ -1836,16 +1836,73 @@ describe("daemon and git worktrees", () => {
       const session = stateOf(1).sessionId;
       commit(worktreeOf(1), "note.txt", "hi\n");
       withDb((db) => closeTask(db, 1, "done"));
-      await until(() => lines.some((l) => l.includes("branch attn/task-1 kept: ")), "the kept line");
-      expect(stateOf(1)).toMatchObject({ worktree: null, branch: "attn/task-1" });
+      await until(() => lines.some((l) => l.includes("branch sameboard/task-1 kept: ")), "the kept line");
+      expect(stateOf(1)).toMatchObject({ worktree: null, branch: "sameboard/task-1" });
       withDb((db) => reopenTask(db, 1));
       withDb((db) => answerQuestion(db, 1, "go on"));
       await until(waitingOn(1, 2), "task 1 to ask again");
       expect(arg(starts()[1]!, "--resume")).toBe(session);
       expect(starts()[1]!.cwd).toBe(worktreeOf(1));
-      expect(git(worktreeOf(1), "branch", "--show-current")).toBe("attn/task-1");
+      expect(git(worktreeOf(1), "branch", "--show-current")).toBe("sameboard/task-1");
       expect(git(worktreeOf(1), "log", "--format=%s", "-1")).toBe("note.txt");
-      expect(stateOf(1)).toMatchObject({ state: "attention", worktree: worktreeOf(1), branch: "attn/task-1" });
+      expect(stateOf(1)).toMatchObject({ state: "attention", worktree: worktreeOf(1), branch: "sameboard/task-1" });
+    });
+  });
+
+  describe.each(["attn", "switch"])("a task whose recorded branch is %s/task-1 (rename B, criterion 3)", (old) => {
+    const branch = `${old}/task-1`;
+    // A task as the build before the rename made it: its branch is named, in git and in the store, with the old prefix.
+    const rename = () => {
+      git(repo, "branch", "-m", "sameboard/task-1", branch);
+      withDb((db) => recordWorktree(db, 1, worktreeOf(1), branch));
+    };
+
+    it("keeps its branch, the server sameboard and the current text at its next run, its worktree already there", async () => {
+      repoWithoutRemote();
+      runs({ ask: "q" }, { ask: "again" });
+      addTask("x", repo);
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait");
+      rename();
+      withDb((db) => answerQuestion(db, 1, "go on"));
+      await until(waitingOn(1, 2), "task 1 to ask again");
+      const second = starts()[1]!;
+      expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch });
+      expect(git(worktreeOf(1), "branch", "--show-current")).toBe(branch);
+      expect(Object.keys(JSON.parse(second.mcpConfig!).mcpServers)).toEqual(["sameboard"]);
+      expect(arg(second, "--append-system-prompt")).toBe(agentInstructions("builder", branch));
+    });
+
+    it("keeps its branch at a reopen", async () => {
+      repoWithoutRemote();
+      runs({ ask: "q" }, { ask: "again" });
+      addTask("x", repo);
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait");
+      commit(worktreeOf(1), "note.txt", "hi\n");
+      rename();
+      withDb((db) => closeTask(db, 1, "done"));
+      await until(() => lines.some((l) => l.includes(`branch ${branch} kept: `)), "the kept line");
+      withDb((db) => reopenTask(db, 1));
+      withDb((db) => answerQuestion(db, 1, "go on"));
+      await until(waitingOn(1, 2), "task 1 to ask again");
+      expect(git(worktreeOf(1), "branch", "--show-current")).toBe(branch);
+      expect(git(worktreeOf(1), "log", "--format=%s", "-1")).toBe("note.txt");
+      expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch });
+      expect(git(repo, "branch", "--list", "sameboard/*")).toBe("");
+    });
+
+    it("deletes it at the merge's clean-up", async () => {
+      repoWithoutRemote();
+      runs({ ask: "q" });
+      addTask("x", repo);
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait");
+      rename();
+      withDb((db) => closeTask(db, 1, "done"));
+      await until(() => lines.some((l) => l.endsWith(`Task 1: worktree ${worktreeOf(1)} removed, branch ${branch} deleted`)), "the branch to be deleted");
+      expect(git(repo, "branch", "--list", `${old}/*`)).toBe("");
+      expect(stateOf(1)).toMatchObject({ worktree: null, branch: null });
     });
   });
 
@@ -1882,7 +1939,7 @@ describe("daemon and git worktrees", () => {
     await until(settled(1), "task 1 to fail");
     expect(git(worktreeOf(1), "rev-parse", "HEAD")).toBe(head);
     expect(git(worktreeOf(1), "branch", "--show-current")).toBe("");
-    expect(git(repo, "branch", "--list", "attn/*")).toBe("");
+    expect(git(repo, "branch", "--list", "sameboard/*")).toBe("");
   });
 
   it("runs an investigation outside a repository in its directory, with the routine saying so", async () => {
@@ -1928,7 +1985,7 @@ describe("daemon and git worktrees", () => {
     expect(text).toContain("You are in the task's directory, which is the developer's own: change no file in it.");
   });
 
-  it("starts a custom pull request type's task on attn/task-<id>, its first prompt without plan.approval's sentence", async () => {
+  it("starts a custom pull request type's task on sameboard/task-<id>, its first prompt without plan.approval's sentence", async () => {
     repoWithRemote();
     withDb((db) => {
       addReleaser(db);
@@ -1937,11 +1994,11 @@ describe("daemon and git worktrees", () => {
     });
     await start();
     await until(settled(1), "task 1 to fail");
-    expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch: "attn/task-1" });
-    expect(git(worktreeOf(1), "branch", "--show-current")).toBe("attn/task-1");
+    expect(stateOf(1)).toMatchObject({ worktree: worktreeOf(1), branch: "sameboard/task-1" });
+    expect(git(worktreeOf(1), "branch", "--show-current")).toBe("sameboard/task-1");
     const text = arg(starts()[0]!, "--append-system-prompt");
     const pinned = readFileSync(join(import.meta.dirname, "fixtures", "instructions", "custom-pull-request-routine.txt"), "utf8");
-    expect(text).toBe(pinned.replaceAll("attn/task-<id>", "attn/task-1"));
+    expect(text).toBe(pinned.replaceAll("sameboard/task-<id>", "sameboard/task-1"));
     expect(records().filter((r) => r.event === "prompt").map((r) => r.text)).toEqual(["release 2.0"]);
   });
 
@@ -2008,8 +2065,8 @@ describe("agent instructions", () => {
   // The text as an agent reads it, byte for byte. A change of wording changes these files too.
   it.each([
     ["base.txt", () => agentInstructions("builder", null)],
-    ["code-routine.txt", () => agentInstructions("builder", "attn/task-1")],
-    ["bugfix-routine.txt", () => agentInstructions("fixer", "attn/task-1")],
+    ["code-routine.txt", () => agentInstructions("builder", "sameboard/task-1")],
+    ["bugfix-routine.txt", () => agentInstructions("fixer", "sameboard/task-1")],
     ["investigation-routine.txt", () => agentInstructions("investigator", null, true)],
     ["investigation-routine-directory.txt", () => agentInstructions("investigator", null, false)],
     ["design-routine.txt", () => agentInstructions("designer", null, true)],
@@ -2017,7 +2074,7 @@ describe("agent instructions", () => {
     ["lead-routine.txt", () => agentInstructions("lead", null, true)],
     ["lead-routine-directory.txt", () => agentInstructions("lead", null, false)],
     ["custom-doc-routine.txt", () => agentInstructions("reviewer", null, true, asStored("reviewer", REVIEWER))],
-    ["custom-pull-request-routine.txt", () => agentInstructions("releaser", "attn/task-<id>", true, asStored("releaser", RELEASER))],
+    ["custom-pull-request-routine.txt", () => agentInstructions("releaser", "sameboard/task-<id>", true, asStored("releaser", RELEASER))],
   ])("is exactly the text of test/fixtures/instructions/%s", (file, instructions) => {
     const expected = readFileSync(join(import.meta.dirname, "fixtures", "instructions", file));
     const text = instructions();
@@ -2073,7 +2130,7 @@ describe("agent instructions", () => {
     });
 
     it("is taken for a built-in name only when it is that type: a built-in type's text never changes", () => {
-      expect(agentInstructions("builder", "attn/task-1", true, asStored("builder", RELEASER))).toBe(agentInstructions("builder", "attn/task-1"));
+      expect(agentInstructions("builder", "sameboard/task-1", true, asStored("builder", RELEASER))).toBe(agentInstructions("builder", "sameboard/task-1"));
     });
   });
 
@@ -2133,7 +2190,7 @@ describe("agent instructions", () => {
   });
 
   it("names the note tool by its real name, says when to use it, and that it is no ask", () => {
-    expect(AGENT_INSTRUCTIONS).toContain("use `note` (`mcp__attn__note`): to acknowledge a message the developer sent while you worked");
+    expect(AGENT_INSTRUCTIONS).toContain("use `note` (`mcp__sameboard__note`): to acknowledge a message the developer sent while you worked");
     expect(AGENT_INSTRUCTIONS).toContain("for a milestone the task asked to be told about");
     expect(AGENT_INSTRUCTIONS).toContain("never use it for a question or for the final report, which go through `ask`");
   });
@@ -2144,10 +2201,10 @@ describe("agent instructions", () => {
   });
 
   it("appends the code routine with the branch filled in everywhere", () => {
-    const text = agentInstructions("builder", "attn/task-7");
-    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("attn/task-7")}`);
-    expect(text.match(/`attn\/task-7`/g)).toHaveLength(2);
-    expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__attn__pull_request`\)/);
+    const text = agentInstructions("builder", "sameboard/task-7");
+    expect(text).toBe(`${AGENT_INSTRUCTIONS}\n\n${codeRoutine("sameboard/task-7")}`);
+    expect(text.match(/`sameboard\/task-7`/g)).toHaveLength(2);
+    expect(text).toMatch(/gh pr create`, then register it with the `pull_request` tool \(`mcp__sameboard__pull_request`\)/);
     expect(text).not.toMatch(/\{branch\}|undefined|null/);
   });
 
@@ -2160,7 +2217,7 @@ describe("agent instructions", () => {
     for (const tool of ["doc_write", "doc_read", "doc_list"]) {
       expect(AGENT_INSTRUCTIONS).toContain(`\`${tool}\``);
     }
-    expect(AGENT_INSTRUCTIONS).toContain("`mcp__attn__doc_write`");
+    expect(AGENT_INSTRUCTIONS).toContain("`mcp__sameboard__doc_write`");
     expect(codeRoutine("b")).toMatch(/with `doc_write` as a doc of this task titled `Plan`[^]*ask for approval with `ask`, `kind` `plan`, in a few lines that name the doc/);
   });
 
@@ -2198,7 +2255,7 @@ describe("agent instructions", () => {
 
   it("has a worktree agent look at the open triage tasks first, add a sighting or file the problems it notices, and still not fix them", () => {
     expect(codeRoutine("b")).toContain(
-      "if you notice other problems, do not fix them. First list the open triage tasks with `triage_list` (`mcp__attn__triage_list`). When a problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to that task with `triage_seen` instead of filing it again; otherwise file it with the `file_triage` tool (`mcp__attn__file_triage`). Mention them in the pull request.",
+      "if you notice other problems, do not fix them. First list the open triage tasks with `triage_list` (`mcp__sameboard__triage_list`). When a problem is already there (the same cause, or the same symptom in the same place, not merely the same file), add what you saw to that task with `triage_seen` instead of filing it again; otherwise file it with the `file_triage` tool (`mcp__sameboard__file_triage`). Mention them in the pull request.",
     );
     expect(AGENT_INSTRUCTIONS).not.toContain("file_triage");
   });
@@ -2728,7 +2785,7 @@ describe("daemon and pull requests", () => {
         await until(() => prOf(1).head === HEAD, "the head to be recorded");
         expect(records().find((r) => r.event === "start")!.cwd).toBe(worktree);
         expect(stateOf(1)).toMatchObject({ worktree, branch: "switch/task-1" });
-        expect(git(repo, "branch", "--list", "attn/*")).toBe("");
+        expect(git(repo, "branch", "--list", "sameboard/*")).toBe("");
         await approve(1);
         github({ [ONE]: green(HEAD) });
         await until(() => stateOf(1).state === "done", "the task to be done");
@@ -4201,9 +4258,9 @@ describe("several agents at once", () => {
       join(home, "worktrees", "task-1"),
       join(home, "worktrees", "task-2"),
     ]);
-    expect(git(repo, "branch", "--list", "attn/*").split("\n").map((b) => b.trim().replace(/^\+ /, ""))).toEqual([
-      "attn/task-1",
-      "attn/task-2",
+    expect(git(repo, "branch", "--list", "sameboard/*").split("\n").map((b) => b.trim().replace(/^\+ /, ""))).toEqual([
+      "sameboard/task-1",
+      "sameboard/task-2",
     ]);
   });
 
@@ -5985,7 +6042,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
   const mcpOf = (r: AgentRecord) => JSON.parse(r.mcpConfig!).mcpServers as Record<string, unknown>;
   afterEach(() => rmSync(join(process.env.CLAUDE_CONFIG_DIR!, ".claude.json"), { force: true }));
 
-  it("gives a confined agent attn's server alone when no server is named, the developer's own ones left out", async () => {
+  it("gives a confined agent sameboard's server alone when no server is named, the developer's own ones left out", async () => {
     claudeConfig({ docs: DOCS });
     runs({ ask: "q" });
     addTask("x");
@@ -5993,10 +6050,10 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     await until(waitingOn(1, 1), "task 1 to ask");
     const [first] = starts();
     expect(first!.args).toContain("--strict-mcp-config");
-    expect(Object.keys(mcpOf(first!))).toEqual(["attn"]);
+    expect(Object.keys(mcpOf(first!))).toEqual(["sameboard"]);
   });
 
-  it("gives a confined agent the servers named at every level beside attn's, as defined in the user scope, read again at each run", async () => {
+  it("gives a confined agent the servers named at every level beside sameboard's, as defined in the user scope, read again at each run", async () => {
     claudeConfig({ docs: DOCS, tool: TOOL, other: { command: "/usr/bin/true" } });
     withDb((db) => {
       setSetting(db, "permissions.mcp-servers", "docs", { level: "user" });
@@ -6011,9 +6068,9 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     await until(waitingOn(1, 2), "task 1 to ask again");
     const [first, second] = starts();
     for (const r of [first!, second!]) expect(r.args).toContain("--strict-mcp-config");
-    expect(mcpOf(first!)).toEqual({ docs: DOCS, attn: expect.objectContaining({ type: "http" }) });
+    expect(mcpOf(first!)).toEqual({ docs: DOCS, sameboard: expect.objectContaining({ type: "http" }) });
     // Neither the unnamed server nor the local-scope one: only what was named.
-    expect(mcpOf(second!)).toEqual({ docs: DOCS, tool: TOOL, attn: expect.objectContaining({ type: "http" }) });
+    expect(mcpOf(second!)).toEqual({ docs: DOCS, tool: TOOL, sameboard: expect.objectContaining({ type: "http" }) });
   });
 
   it("fails a confined task whose named server is not in the user scope, naming it and the fix, and starts no agent", async () => {
@@ -6069,7 +6126,7 @@ describe("daemon and confinement (ADR 0013, slice C)", () => {
     await until(waitingOn(1, 1), "task 1 to ask");
     const [first] = starts();
     expect(first!.args).toEqual(fullArgs(first!));
-    expect(Object.keys(mcpOf(first!))).toEqual(["attn"]);
+    expect(Object.keys(mcpOf(first!))).toEqual(["sameboard"]);
   });
 
   it("starts an agent at full permissions exactly as before confinement", async () => {

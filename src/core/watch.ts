@@ -11,7 +11,7 @@ export interface Block {
   kind: BlockKind;
   /** What to show. An `action` is one line; a `text`, `failure` or run marker may have several. */
   text: string;
-  /** For an `action`: the tool's name, without the `mcp__attn__` prefix (`mcp__switch__` in logs from before the rename). */
+  /** For an `action`: the tool's name, without the `mcp__sameboard__` prefix (`mcp__attn__` and `mcp__switch__` in logs from before the renames). */
   tool?: string;
   /** For a `run-end`: false when the run ended in an error. An `interrupted` block is a turn our own interrupt ended. */
   ok?: boolean;
@@ -60,7 +60,7 @@ const KEYS: Record<string, string> = {
 };
 
 function shortName(name: string): string {
-  return name.replace(/^mcp__(?:attn|switch)__/, "");
+  return name.replace(/^mcp__(?:sameboard|attn|switch)__/, "");
 }
 
 function describeInput(tool: string, input: unknown): string {

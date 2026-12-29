@@ -420,7 +420,7 @@ const helpText = (types: string): string => `Usage:
                                   its opening text and phases in full
   sameboard type show <name> --instructions
                                   The instructions its agent gets, exactly, as
-                                  in a worktree (a branch written attn/task-<id>)
+                                  in a worktree (a branch written sameboard/task-<id>)
   sameboard type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
                                   Change what is given of a type of yours; the
                                   phases given replace them all
@@ -1350,7 +1350,7 @@ async function main(argv: string[]): Promise<number> {
   // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
   if (argv[0] !== "doctor" && isAgentHome(sameboardHome())) {
     process.stderr.write(
-      "This is an agent's home: agents change sameboard only through the MCP tools (mcp__attn__*), never the sameboard command.\n" +
+      "This is an agent's home: agents change sameboard only through the MCP tools (mcp__sameboard__*), never the sameboard command.\n" +
         "To try the command in a test, set SAMEBOARD_HOME to a directory of your own.\n",
     );
     return 1;
@@ -1917,7 +1917,7 @@ async function main(argv: string[]): Promise<number> {
       if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
       if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
       // sameboard's own server always; the person's own ones named for it, when any.
-      if (servers.length > 0) lines.push(`  MCP servers: attn, ${entriesText(servers)}`);
+      if (servers.length > 0) lines.push(`  MCP servers: sameboard, ${entriesText(servers)}`);
     }
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);

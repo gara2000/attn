@@ -65,5 +65,5 @@ export function previewInstructions(type: string, custom: CustomType | undefined
   const known = agentType(type);
   if (custom === undefined && known === undefined) return undefined;
   const onBranch = custom !== undefined ? custom.handsBack === "pull-request" : known!.worktree === "branch";
-  return agentInstructions(type, onBranch ? "attn/task-<id>" : null, true, custom);
+  return agentInstructions(type, onBranch ? "sameboard/task-<id>" : null, true, custom);
 }

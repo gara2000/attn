@@ -102,7 +102,7 @@ While any of these old paths is used, `sameboard status` warns: `Warning: samebo
 It moves nothing while a daemon runs on the store (`sameboard stop` first), or while a task has a worktree in `~/.attn`, which git and the agent's Claude Code session know by its path: it lists those tasks with their state.
 An open one is finished or closed first.
 A closed one's worktree is removed by starting the daemon once; one kept for its uncommitted changes is removed with `git worktree remove --force <path>` in its repository.
-Tasks begun before the rename keep their `switch/task-<id>` branch; new tasks get `attn/task-<id>`, in either home.
+Tasks begun before the rename keep their `attn/task-<id>` or `switch/task-<id>` branch; new tasks get `sameboard/task-<id>`, in either home.
 
 ## Run it
 
@@ -451,7 +451,7 @@ A type added while sameboard runs is offered by the page after a reload, and to 
 
 Its agent gets sameboard's base instruction, then sameboard's opening (where it works), your opening text, step 1 reading the repository's rules, your phases in order, each a numbered step under its title, and the steps of its hand-back.
 Your text goes in as you wrote it: only its ends are trimmed and a phase's further lines indented under its step.
-A type that hands back a pull request works on the branch `attn/task-<id>` in a git repository, opens and registers its pull request, makes it green and hands back, as a builder does, without the builder's plan step (`plan.approval` does not act on it).
+A type that hands back a pull request works on the branch `sameboard/task-<id>` in a git repository, opens and registers its pull request, makes it green and hands back, as a builder does, without the builder's plan step (`plan.approval` does not act on it).
 A type that hands back a doc works in a worktree with no branch, or in the task's directory outside a repository, cannot register a pull request, and its hand-back is refused until the task has a doc titled exactly as the type says.
 A change to a type reaches each of its tasks at its next start or resume.
 A type cannot be removed while an open task has it, and what it hands back (a doc's title included) cannot change while an open task of it has started.
@@ -1072,13 +1072,13 @@ Folders are set from the command line or by agents; editing a doc in the page ke
 ### Tasks in a git repository
 
 When a task's directory is inside a git repository, its agent never touches your checkout.
-The daemon gives the task a worktree of its own, `$SAMEBOARD_HOME/worktrees/task-<id>`, on a new branch `attn/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
-The daemon logs `Task 4: worktree <path> on attn/task-4`.
+The daemon gives the task a worktree of its own, `$SAMEBOARD_HOME/worktrees/task-<id>`, on a new branch `sameboard/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
+The daemon logs `Task 4: worktree <path> on sameboard/task-4`.
 A task begun before the rename to attn keeps its `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
 An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log attn/task-<id>` / `git checkout attn/task-<id>` (once the worktree is gone).
+To look at the work, `cd` to the worktree, or from your checkout `git log sameboard/task-<id>` / `git checkout sameboard/task-<id>` (once the worktree is gone).
 When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`).
 The pushed branch on the remote is never touched.
 A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.
@@ -1268,8 +1268,8 @@ The options:
 - `permissions.hosts`, `permissions.read`, `permissions.write` (for you, a repository or a project): lists of hosts a confined agent's commands can reach, and paths it can read and write, besides the built-in ones (see **Allowing a host or a path** under [Watching an agent](#watching-an-agent)).
   `set` adds one entry, `unset <key> <entry>` removes one, `unset <key>` empties that level's list; every level's entries add up, read at each run.
 - `permissions.mcp-servers` (for you, a repository or a project): a list of your own user-scope MCP servers, by name, that a confined agent gets beside sameboard's (see the confinement section under [Watching an agent](#watching-an-agent)).
-  `attn` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
-  Entries add up across levels like the other lists; `sameboard task show` of a confined task lists them (`MCP servers: attn, docs (user)`).
+  `sameboard` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
+  Entries add up across levels like the other lists; `sameboard task show` of a confined task lists them (`MCP servers: sameboard, docs (user)`).
 - `task.start` (for you; `ready` or `backlog`, default `ready`): the state a task you create (`sameboard task create`, the New task form) starts in unless you say; `--backlog` and `--ready` say otherwise.
 - `project.dir` (for a project; none by default): the directory the New task form fills in when that project is chosen.
   It must be an existing directory, absolute or `~/…`, when it is set, and is kept as its absolute path; a directory gone since is still shown, and a task created with it is refused.
