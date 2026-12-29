@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { type Stats, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ciNudgeLimit, settingValue } from "./settings.js";
+import { ciNudgeLimit, handBackChecked, mergeMethod, settingValue } from "./settings.js";
 import { ATTACHMENT_NEEDS_TEXT, AttachmentError, checkAttachments, type AttachmentInput, type AttachmentKind, type CheckedAttachment } from "./attachments.js";
 import { env } from "./env.js";
 import { isDaemonProcess, isZombie } from "./processes.js";
@@ -2831,6 +2831,86 @@ export class HandBackMissingError extends Error {
         `If it cannot be delivered, hand back with impossible set to why, and the developer will read it.`,
     );
     this.name = "HandBackMissingError";
+  }
+}
+
+/** What GitHub says of an open pull request at a hand-back (task 432): read by the daemon, judged by `handBackCheck`. */
+export interface HandBackFacts {
+  url: string;
+  /** The head commit, in full. */
+  head: string;
+  /** The base branch's name. */
+  base: string;
+  /** The base's tip commit, in full, when the head does not contain it; undefined when it does, or when the base was not read. */
+  missingBase?: string;
+}
+
+/** A hand-back refused by `handBackCheck`; the message says what to do, and nothing was recorded. */
+export class HandBackCheckError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "HandBackCheckError";
+  }
+}
+
+/** The pull requests of a task whose hand-back is checked at `review.handback-checks`, and whether each one's base is (task 432). */
+export interface HandBackTarget {
+  url: string;
+  checkBase: boolean;
+}
+
+/**
+ * The open pull requests the daemon must read from GitHub before this `ask` is recorded (task 432): none unless
+ * it is a hand-back without `impossible`, and then only those not approved yet (the merge queue's own
+ * resolution is never refused) of a repository whose `review.handback-checks` is on; the base is
+ * not checked in a repository merged by `rebase`, as `review.conflicts` is not.
+ * The cheap refusals come first, so that nothing waits on GitHub for an ask that is refused anyway.
+ */
+export function handBackTargets(
+  db: DatabaseSync,
+  taskId: number,
+  question: string,
+  kind: AskKind,
+  impossible?: string,
+): HandBackTarget[] {
+  if (kind !== "handback" || impossible?.trim()) return [];
+  const rows = db
+    .prepare("SELECT url FROM pull_requests WHERE task_id = ? AND state = 'open' AND approved_head IS NULL ORDER BY id")
+    .all(taskId) as { url: string }[];
+  const targets = rows
+    .filter((r) => handBackChecked(db, r.url))
+    .map((r) => ({ url: r.url, checkBase: mergeMethod(db, r.url) !== "rebase" }));
+  if (targets.length === 0) return [];
+  if (question.trim() === "") throw new EmptyQuestionError();
+  if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
+  const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as { state: TaskState } | undefined;
+  if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
+  return targets;
+}
+
+/**
+ * The hand-back rule (task 432), and nowhere else: for each pull request read, its head must contain its base's
+ * tip, and the hand-back's text must name the head commit (7 characters or more, or all 40).
+ * Throws `HandBackCheckError`, whose message says what to do.
+ */
+export function handBackCheck(question: string, facts: readonly HandBackFacts[]): void {
+  for (const f of facts) {
+    if (f.missingBase !== undefined) {
+      throw new HandBackCheckError(
+        `Not recorded: the head of ${f.url} (${f.head.slice(0, 7)}) does not contain ${f.base} at ${f.missingBase.slice(0, 7)}. ` +
+          `Merge ${f.base} into the branch, run the checks again, push, then hand back again.`,
+      );
+    }
+  }
+  const head = (sha: string) => sha.toLowerCase();
+  const words = question.match(/\b[0-9a-f]{7,40}\b/gi) ?? [];
+  for (const f of facts) {
+    if (!words.some((w) => head(f.head).startsWith(head(w)))) {
+      throw new HandBackCheckError(
+        `Not recorded: the hand-back must name the head commit of ${f.url}, which is ${f.head.slice(0, 7)}. ` +
+          `Name it, and say what ran on it (the checks and tests should be run on that commit), then hand back again.`,
+      );
+    }
   }
 }
 

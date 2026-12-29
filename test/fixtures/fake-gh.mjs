@@ -159,6 +159,22 @@ if (args[0] === "api") {
       i++;
     }
   }
+  // The comparison of a branch with its base (the hand-back check, task 432): answered from
+  // FAKE_GH_STATES' entry "compare:<owner>/<repo>", {behindBy, baseSha}, behind by nothing when absent.
+  // FAKE_GH_DELAY_MS holds the answer back, to be cut off by the caller's limit.
+  const compared = /^repos\/([^/]+\/[^/]+)\/compare\//.exec(args[1] ?? "");
+  if (compared !== null) {
+    if (process.env.FAKE_GH_DELAY_MS) await new Promise((r) => setTimeout(r, Number(process.env.FAKE_GH_DELAY_MS)));
+    let all = {};
+    try {
+      all = JSON.parse(readFileSync(process.env.FAKE_GH_STATES, "utf8"));
+    } catch {
+      // No file: nothing behind.
+    }
+    const c = all[`compare:${compared[1]}`] ?? {};
+    process.stdout.write(JSON.stringify({ behind_by: c.behindBy ?? 0, base_commit: { sha: c.baseSha ?? "1".repeat(40) } }) + "\n");
+    process.exit(0);
+  }
   if (args[1] !== "graphql" || vars.query === undefined || /mutation/.test(vars.query)) {
     process.stderr.write("fake gh: unexpected api call\nsecond line\n");
     process.exit(1);

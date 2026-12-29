@@ -90,10 +90,10 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with SAMEBOARD_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...AGENT_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "review.conflicts", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...AGENT_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "review.conflicts", "review.handback-checks", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "SAMEBOARD_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
-      if (o.key === "ci.nudges" || o.key === "review.comments" || o.key === "review.conflicts") expect(o.levels).toEqual(["user", "repository"]);
+      if (o.key === "ci.nudges" || o.key === "review.comments" || o.key === "review.conflicts" || o.key === "review.handback-checks") expect(o.levels).toEqual(["user", "repository"]);
       else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base" || o.key === "worktree.setup") expect(o.levels).toEqual(["repository"]);
       else if (o.key === "lead.conversation-limit" || o.key === "agents.tasks-per-task" || o.key === "phone.asks") expect(o.levels).toEqual(["user", "project"]);
       else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
@@ -453,6 +453,7 @@ describe("repositories", () => {
       ["ci.nudges", 3],
       ["review.comments", true],
       ["review.conflicts", false],
+      ["review.handback-checks", false],
       ["merge.checks-time-limit", 30],
       ["merge.method", "merge"],
       ["worktree.base", null],
