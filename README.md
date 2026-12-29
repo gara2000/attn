@@ -1074,7 +1074,7 @@ Folders are set from the command line or by agents; editing a doc in the page ke
 When a task's directory is inside a git repository, its agent never touches your checkout.
 The daemon gives the task a worktree of its own, `$SAMEBOARD_HOME/worktrees/task-<id>`, on a new branch `sameboard/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
 The daemon logs `Task 4: worktree <path> on sameboard/task-4`.
-A task begun before the rename to attn keeps its `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
+A task begun before the renames keeps its `attn/task-<id>` or `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
 An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
