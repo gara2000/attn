@@ -76,7 +76,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   description: "# Fruit\n\nAsk me **apples or pears**.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nA ──▶ B\n      ▲\n```\n\n<script>alert(1)</script>\n",
   dir: "/Users/me/work/fruit",
   dirChangeable: false,
-  worktree: "/Users/me/.attn/worktrees/task-12",
+  worktree: "/Users/me/.sameboard/worktrees/task-12",
   branch: "switch/task-12",
   model: "haiku", modelUsed: "haiku", modelFrom: null,
   permissions: "confined",
@@ -277,7 +277,7 @@ describe("Task", () => {
       Branch: "switch/task-12",
       Created: new Date(ago(600)).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }),
       Directory: "/Users/me/work/fruit",
-      Worktree: "/Users/me/.attn/worktrees/task-12",
+      Worktree: "/Users/me/.sameboard/worktrees/task-12",
     });
     // Each row has its icon; the hairline is above the first of the run's facts.
     expect(rows.every((dt) => dt.querySelector("svg") !== null)).toBe(true);
@@ -286,7 +286,7 @@ describe("Task", () => {
     expect(row("Model").className).not.toContain("border-t");
     // Nothing folded: the paths are visible, each keeping its end in view, the whole path on hover.
     expect(section("Details").querySelector("details")).toBeNull();
-    for (const path of ["/Users/me/work/fruit", "/Users/me/.attn/worktrees/task-12"]) {
+    for (const path of ["/Users/me/work/fruit", "/Users/me/.sameboard/worktrees/task-12"]) {
       expect(section("Details").querySelector(`[title="${path}"]`)?.getAttribute("dir")).toBe("rtl");
     }
     // Created is short, its full date on hover.
@@ -300,7 +300,7 @@ describe("Task", () => {
     for (const [what, value] of [
       ["branch", "switch/task-12"],
       ["directory", "/Users/me/work/fruit"],
-      ["worktree", "/Users/me/.attn/worktrees/task-12"],
+      ["worktree", "/Users/me/.sameboard/worktrees/task-12"],
     ] as const) {
       fireEvent.click(screen.getByRole("button", { name: `Copy the ${what}` }));
       expect(writeText).toHaveBeenLastCalledWith(value);
@@ -580,7 +580,7 @@ describe("the callout", () => {
     firstInConversation(block);
     const box = within(block).getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
-    // The only box is the panel's; attn's line stays in the conversation.
+    // The only box is the panel's; sameboard's line stays in the conversation.
     expect(screen.getAllByRole("form", { name: "Message to demo#12" })).toHaveLength(1);
     expect(within(section("Conversation")).getByRole("list", { name: "Messages" }).textContent).toContain("Paused by you");
   });
@@ -688,14 +688,14 @@ describe("the conversation", () => {
     expect(at.getAttribute("datetime")).toBe(ago(88));
     expect(at.textContent).toBe(new Date(ago(88)).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
     expect(context!.querySelector("strong")?.textContent).toBe("pears");
-    // A note is a card of the agent's, attn's line plainer still, and neither has anything to answer.
+    // A note is a card of the agent's, sameboard's line plainer still, and neither has anything to answer.
     expect(theNote!.textContent).toContain("Agentnoted");
     expect(theNote!.querySelector("em")?.textContent).toBe("pears");
     expect(paused!.textContent).toContain("Paused by you");
     for (const li of [theNote!, paused!]) expect(li.querySelector("[data-waiting], button, form")).toBeNull();
   });
 
-  it("heads an answer attn wrote itself \"Attn\", not \"You\"", () => {
+  it("heads an answer sameboard wrote itself \"Sameboard\", not \"You\"", () => {
     renderTask(
       bare({
         state: "doing",
@@ -705,7 +705,7 @@ describe("the conversation", () => {
     );
     const [auto] = entries() as HTMLElement[];
     expect(auto!.hasAttribute("data-automatic")).toBe(true);
-    expect(auto!.textContent).toContain("Attnwrote answer to ask 12-1");
+    expect(auto!.textContent).toContain("Sameboardwrote answer to ask 12-1");
     expect(auto!.textContent).not.toContain("You");
   });
 
@@ -789,7 +789,7 @@ describe("the conversation", () => {
       expect(first()).toBe("12-1");
     });
 
-    it("follows the stored value when it changes, as after attn config unset", async () => {
+    it("follows the stored value when it changes, as after sameboard config unset", async () => {
       const { state, client } = daemon("oldest");
       await screen.findByRole("button", { name: "Oldest first ↑" });
       state.value = null;

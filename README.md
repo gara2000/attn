@@ -751,7 +751,7 @@ The view follows the latest line while you are at the bottom of the page; scroll
 On a task that waits for you (a question, a pause, a failure, a lead waiting for its slices), Activity shows what waits as one line, with the same words as the panel's heading on Conversation and a link **Open in Conversation**, so that the run starts right under it; the question, its decisions and its answer box are on Conversation, and a draft typed there is kept.
 It only reads: while the agent works the message box, with **Pause** and **Send now**, stays above it, and a message sent from there shows the agent's reaction in it.
 It asks the daemon for news only while it is chosen and the browser tab is shown, and carries on from where it was when you come back.
-The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
+The browser tab's title names the task too: `(2) demo#12 Fruit · Sameboard` (the number of asks waiting stays in front; other screens say `Sameboard`).
 Below 1024px there is one column: the left one first, full width, its details closed under **Details** until opened, then the right column, its switch first.
 
 The details are rows of an icon, a name and a value, those that can change first, then a hairline and the facts of the run:
@@ -808,7 +808,7 @@ A task's page shows its whole conversation, newest first (**Newest first ↓** a
 - the agent's questions, headed "Agent asked 3-1" with their kind as a small label; the open one is in the panel headed "Waiting for you", under the switch; one the task left without an answer says "Never answered";
 - the agent's notes, headed "Agent noted", with nothing to answer (a sighting is headed "Seen again by other#7");
 - your messages, tinted and set apart from the agent's cards: headed "You answered ask 3-1" when one answered a question, "You wrote" otherwise, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as sameboard knows only that the run carrying it has started);
-- an automatic answer of sameboard's, headed "Attn wrote", and an answer your task's lead wrote, headed "Answered by lead demo#9";
+- an automatic answer of sameboard's, headed "Sameboard wrote", and an answer your task's lead wrote, headed "Answered by lead demo#9";
 - sameboard's lines, such as "Paused by you", centred between two rules.
 
 The latest question is shown in full; older answered ones are folded to their header and the question's first line, their answers folded with them: **Show** at the right of the header opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
@@ -922,7 +922,7 @@ The agent gets the same plain sentences as from `sameboard task tell --pick` (`1
 If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
 
 After any of these the ask leaves the queue and the next one is in place, without reloading.
-The sidebar shows how many asks and paused tasks wait on every screen, in a pill beside Attention, and the browser tab's title starts with it, `(2) attn`, so a tab left in the background says when it is your turn.
+The sidebar shows how many asks and paused tasks wait on every screen, in a pill beside Attention, and the browser tab's title starts with it, `(2) Sameboard`, so a tab left in the background says when it is your turn.
 A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
@@ -1388,7 +1388,7 @@ A tab that was given a notification but did not say within about 5 seconds that 
 A tab that showed one but whose word of it was lost on the way leaves `osascript` to show it as well: two banners, rare.
 A tab shows nothing older than its opening or its reconnection.
 The test's line then says `Shown by an open tab of this page: the browser confirmed it, so osascript was not used.`, or, when a tab was connected but the browser did not confirm it, that it did not and what to check, and that `osascript` was used instead.
-Under the browser's permission, a second line says whether this browser is listening to attn: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to attn failing with its status).
+Under the browser's permission, a second line says whether this browser is listening to sameboard: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to sameboard failing with its status).
 The line is green when something was sent (a command that exited with 0, a tab that showed it, or `osascript` that exited with 0), and red when nothing was.
 Tested with Chrome and Chromium; other browsers may differ.
 

@@ -62,7 +62,7 @@ export function TaskRow({
     <li {...{ [handle]: task.id }} className="group/row relative flex min-h-8 items-center gap-2 rounded-(--radius-control) px-2 text-[13px] hover:bg-sunken/70">
       <StateIcon state={task.state} />
       <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        {/* The link is the id, so its name stays "attn#3"; it is stretched over the row, whose title and state are beside it. */}
+        {/* The link is the id, so its name stays "sameboard#3"; it is stretched over the row, whose title and state are beside it. */}
         <Link
           to={{ pathname: `/tasks/${task.id}`, search }}
           title={task.title}

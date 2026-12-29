@@ -1,11 +1,11 @@
 // The page's key: what says to the daemon that a request comes from a browser the developer
 // opened the page in, and not from another program of this machine. It arrives once, in the
-// address `attn status` prints (`#key=…`, which the browser sends to no server), and is kept
+// address `sameboard status` prints (`#key=…`, which the browser sends to no server), and is kept
 // in this origin's localStorage, which no page of another port reads.
 
 /** The header the key travels in (`PAGE_KEY_HEADER` in the daemon). */
-const HEADER = "X-Attn-Key";
-const STORED = "attn.key";
+const HEADER = "X-Sameboard-Key";
+const STORED = "sameboard.key";
 
 /** The key this browser was given; undefined when it was given none. */
 function pageKey(): string | undefined {

@@ -20,7 +20,7 @@ test.afterAll(() => daemon.stop());
 test("on a wide window the rail stays in view at the left of the main column, scrolled to the end", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`${daemon.url}/tasks/${id}`);
-  await expect(page).toHaveTitle(`default#${id} Long task · Attn`);
+  await expect(page).toHaveTitle(`default#${id} Long task · Sameboard`);
   await expect(page.locator("header [data-field=title]")).toHaveText("Long task");
   const rail = page.getByRole("complementary", { name: "Task rail" });
   const description = page.getByRole("region", { name: "Description" });

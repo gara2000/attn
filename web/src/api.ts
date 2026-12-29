@@ -219,7 +219,7 @@ export const allProjectsQuery = {
 
 const projectPath = (name: string, action: string) => `/api/projects/${encodeURIComponent(name)}/${action}`;
 
-/** Add an empty project, as `attn project add` does. */
+/** Add an empty project, as `sameboard project add` does. */
 export const addProject = (name: string) => postJson<ProjectDetail>("/api/projects", { name } satisfies NewProjectRequest);
 
 /** Give a project a new name; its tasks and docs stay with it. */
@@ -334,7 +334,7 @@ export function dirsQuery(project: string) {
   };
 }
 
-/** Create a task, as `attn task create` does. */
+/** Create a task, as `sameboard task create` does. */
 export const createTask = (request: CreateRequest) => postJson<TaskChanged>("/api/tasks", request);
 
 /** Release a Backlog task: it goes to Ready. */
@@ -367,7 +367,7 @@ export function reopenPreviewQuery(id: number) {
 export const moveTask = (id: number, project: string) =>
   postJson<TaskChanged>(`/api/tasks/${id}/move`, { project } satisfies MoveRequest);
 
-/** Change an open task's model (null: the default), its title (null: none), its description, or several, as `attn task edit` does. */
+/** Change an open task's model (null: the default), its title (null: none), its description, or several, as `sameboard task edit` does. */
 export const editTask = (id: number, changes: EditTaskRequest) =>
   postJson<TaskChanged>(`/api/tasks/${id}/edit`, changes satisfies EditTaskRequest);
 
@@ -418,7 +418,7 @@ export interface SettingLevel {
   project?: string;
 }
 
-/** The settings of a level, as `attn config list` shows them; the user's with no level. */
+/** The settings of a level, as `sameboard config list` shows them; the user's with no level. */
 export function levelSettingsQuery(level: SettingLevel = {}) {
   const query = level.repo !== undefined ? `?repo=${encodeURIComponent(level.repo)}` : level.project !== undefined ? `?project=${encodeURIComponent(level.project)}` : "";
   return {
@@ -428,20 +428,20 @@ export function levelSettingsQuery(level: SettingLevel = {}) {
   };
 }
 
-/** The user's settings, as `attn config list` shows them. */
+/** The user's settings, as `sameboard config list` shows them. */
 export const settingsQuery = levelSettingsQuery();
 
-/** The repositories attn has seen, for the Settings screen's level picker. */
+/** The repositories sameboard has seen, for the Settings screen's level picker. */
 export const repositoriesQuery = {
   queryKey: ["repositories"],
   queryFn: () => getJson<string[]>("/api/repositories"),
 };
 
-/** Set a setting at a level (the user's by default), as `attn config set` does; `confirmed` once its warning was confirmed. */
+/** Set a setting at a level (the user's by default), as `sameboard config set` does; `confirmed` once its warning was confirmed. */
 export const setSetting = (key: string, value: string, level: SettingLevel = {}, confirmed?: boolean) =>
   postJson<SettingRow>("/api/settings", { key, value, ...level, ...(confirmed === true ? { confirmed } : {}) } satisfies SetSettingRequest);
 
-/** Remove a setting's value at a level (the user's by default), as `attn config unset` does; for a list, `entry` removes that one entry. */
+/** Remove a setting's value at a level (the user's by default), as `sameboard config unset` does; for a list, `entry` removes that one entry. */
 export const resetSetting = (key: string, level: SettingLevel = {}, entry?: string) =>
   postJson<SettingRow>("/api/settings/reset", { key, ...level, ...(entry !== undefined ? { entry } : {}) } satisfies ResetSettingRequest);
 

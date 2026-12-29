@@ -10,9 +10,9 @@ let made: number;
 beforeEach(() => {
   fetched = [];
   made = 0;
-  localStorage.setItem("attn.key", "the-key");
+  localStorage.setItem("sameboard.key", "the-key");
   vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
-    fetched.push({ path, key: new Headers(init.headers).get("X-Attn-Key") });
+    fetched.push({ path, key: new Headers(init.headers).get("X-Sameboard-Key") });
     if (path.endsWith("/9")) return Response.json({ error: "The file of gone.png is missing." }, { status: 404 });
     return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": path.endsWith("/2") ? "application/pdf" : "image/png" } });
   });

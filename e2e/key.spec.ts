@@ -20,7 +20,7 @@ test("a browser without the key sees nothing of the store; the address sameboard
   // The plain address: one screen, and no task.
   await page.goto(daemon.url);
   await expect(page.getByText(LOCKED)).toBeVisible();
-  await expect(page.getByText("attn status")).toBeVisible();
+  await expect(page.getByText("sameboard status")).toBeVisible();
   await expect(page.getByText("Kept from other programs")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Board" })).toHaveCount(0);
   const refused = await page.request.get(`${daemon.url}/api/tasks`);

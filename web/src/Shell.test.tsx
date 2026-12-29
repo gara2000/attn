@@ -105,7 +105,7 @@ describe("the sidebar", () => {
     open("/");
     await waitFor(() => expect(entry("demo")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Collapse the sidebar" }));
-    expect(localStorage.getItem("attn.nav")).toBe("collapsed");
+    expect(localStorage.getItem("sameboard.nav")).toBe("collapsed");
     const board = screen.getByRole("link", { name: "Board" });
     expect(board.getAttribute("title")).toBe("Board");
     expect(board.querySelector(".sr-only")?.textContent).toBe("Board");
@@ -121,7 +121,7 @@ describe("the sidebar", () => {
     open("/");
     expect(screen.getByRole("button", { name: "Expand the sidebar" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Expand the sidebar" }));
-    expect(localStorage.getItem("attn.nav")).toBe("open");
+    expect(localStorage.getItem("sameboard.nav")).toBe("open");
     expect(screen.getByRole("link", { name: "Board" }).getAttribute("title")).toBeNull();
     cleanup();
     open("/");

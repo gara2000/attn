@@ -125,7 +125,7 @@ function Details({ task }: { task: TaskDetail }) {
     }]),
   ];
   const rest: Fact[] = [
-    // The level its agent runs or would start at, as `attn task show` says it.
+    // The level its agent runs or would start at, as `sameboard task show` says it.
     ...(task.developer ? [] : [{ name: "Permissions", icon: Shield, value: <span data-field="permissions">{task.permissions}</span> }]),
     ...(task.branch !== null ? [{ name: "Branch", icon: GitBranch, value: task.branch, path: task.branch, copy: task.branch }] : []),
     ...(task.usage !== null && !task.developer
@@ -294,7 +294,7 @@ function who(m: Exclude<ConversationMessage, { kind: "system" }>): { name: React
             tone: "text-ink-muted",
           };
     case "developer":
-      if (m.automatic) return { name: "Attn", icon: Zap, tone: "text-warn-ink" };
+      if (m.automatic) return { name: "Sameboard", icon: Zap, tone: "text-warn-ink" };
       // An answer the task's lead wrote (ADR 0010) is headed with the lead, in the lead's colour, never as the developer's.
       if (m.answeredBy !== null) {
         return {
@@ -348,7 +348,7 @@ function verb(m: Exclude<ConversationMessage, { kind: "system" }>, human: boolea
 
 /**
  * One entry of the conversation as a comment card: a header bar (icon, who, what, when) over the text and its attachments.
- * The developer's own are tinted and indented from the left, the agent's and attn's from the right; attn's lines sit centred
+ * The developer's own are tinted and indented from the left, the agent's and sameboard's from the right; sameboard's lines sit centred
  * between rules. An older answered ask folds to its header with Show / Fold and its first line under it.
  */
 function CommentCard({
@@ -508,7 +508,7 @@ function QuestionTitle({ task }: { task: TaskDetail }) {
 function WhatWaits({ task, now, draft, hidden }: { task: TaskDetail; now: number; draft: Draft; hidden: boolean }) {
   const question = waitingQuestion(task);
   if (question !== undefined && task.leadWaiting) {
-    // A lead's `waiting` ask (ADR 0010): attn answers it when a slice needs the lead; nothing is asked of the developer.
+    // A lead's `waiting` ask (ADR 0010): sameboard answers it when a slice needs the lead; nothing is asked of the developer.
     return (
       <div data-callout="leading" hidden={hidden} className="ask-panel ask-lead">
         <PanelHeader>
@@ -822,7 +822,7 @@ const PR_LOOK = {
 
 /**
  * Whether the page opens on the description: while the task is in Backlog or Ready and nothing has
- * been said yet (no ask, no pause: attn's only line is "Paused by you"), it is the subject of the page; once there is a conversation,
+ * been said yet (no ask, no pause: sameboard's only line is "Paused by you"), it is the subject of the page; once there is a conversation,
  * or in any other state, the page opens on the conversation.
  */
 export const descriptionOpenByDefault = (task: TaskDetail) =>
@@ -832,7 +832,7 @@ export const descriptionOpenByDefault = (task: TaskDetail) =>
 
 /**
  * The task's name under its heading, with a ✎ while the task is open: a box holding its title
- * (empty when it has none and is named by its description), saved as `attn task edit --title`
+ * (empty when it has none and is named by its description), saved as `sameboard task edit --title`
  * does, or `--no-title` when emptied. A refusal is shown as the daemon said it, and what was typed is kept.
  */
 function Title({ task }: { task: TaskDetail }) {
@@ -910,7 +910,7 @@ function Title({ task }: { task: TaskDetail }) {
 
 /**
  * The Description view: the whole description, never clipped, with Edit at its top right while the task is open: a text box
- * holding the whole text, saved as `attn task edit --description` does. A refusal is shown as the daemon said it, and what
+ * holding the whole text, saved as `sameboard task edit --description` does. A refusal is shown as the daemon said it, and what
  * was typed is kept. Its heading is for screen readers: the switch names it on screen.
  */
 function Description({ task }: { task: TaskDetail }) {
@@ -1145,7 +1145,7 @@ function PullRequests({ task }: { task: TaskDetail }) {
 
 /**
  * The field that links a pull request of the developer's to their own task (slice F of human-tasks#362), by its address:
- * attn then follows it as an agent's. The core checks the address; its refusal is said under the field.
+ * sameboard then follows it as an agent's. The core checks the address; its refusal is said under the field.
  */
 function LinkPullRequest({ task }: { task: TaskDetail }) {
   const queryClient = useQueryClient();

@@ -4409,7 +4409,7 @@ describe("notifications", () => {
     const post = async (daemon: Daemon) => {
       const reply = await fetch(`${daemon.pageUrl}/api/notify/test`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Attn-Key": pageKey() },
+        headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Sameboard-Key": pageKey() },
         body: "{}",
       });
       return (await reply.json()) as { sent: boolean; message: string };

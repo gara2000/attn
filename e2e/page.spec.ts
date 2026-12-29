@@ -19,7 +19,7 @@ test("the page shows the board and the status, and follows changes made from the
 
   // The board is the first screen.
   await page.goto(url);
-  await expect(page.getByText("Attn", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sameboard", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Board" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveText("Connected");
   await expect(page.getByText("No open tasks.")).toBeVisible();

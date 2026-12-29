@@ -80,7 +80,7 @@ export function daemonLogPath(home = sameboardHome()): string {
 }
 
 /** The header a request to the page's API carries the page's key in. */
-export const PAGE_KEY_HEADER = "X-Attn-Key";
+export const PAGE_KEY_HEADER = "X-Sameboard-Key";
 
 /** The file of the page's key, in the home, where a confined agent reads nothing. */
 export function pageKeyPath(home = sameboardHome()): string {

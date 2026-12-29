@@ -410,7 +410,7 @@ describe("the routes", () => {
     const keyless = await fetch(`${url}/api/attachments/1`);
     expect(keyless.status).toBe(401);
     expect(await keyless.json()).toEqual({ error: expect.stringContaining("does not have the page's key") });
-    expect((await fetch(`${url}/api/attachments/1`, { headers: { "X-Attn-Key": "another" } })).status).toBe(401);
+    expect((await fetch(`${url}/api/attachments/1`, { headers: { "X-Sameboard-Key": "another" } })).status).toBe(401);
     // No such attachment.
     for (const path of ["3", "0", "x", "1.png"]) expect((await keyedFetch(`${url}/api/attachments/${path}`)).status).toBe(404);
   });
