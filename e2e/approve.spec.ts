@@ -45,6 +45,14 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   // The ask in the list, and whole in the pane once picked.
   const picked = page.locator(`[data-pane][data-open-ask="${id}-1"]`);
   await expect(entry).toContainText("check it", { timeout: 30_000 });
+  // A hand-back with an open pull request is a kind of its own (task 440): a pull request, under Pull requests, not Hand-backs.
+  await expect(entry.locator("[data-field=ask-kind]")).toHaveText("Pull request");
+  await page.getByRole("button", { name: "Handback (0)" }).click();
+  await expect(page).toHaveURL(/\/attention\?kind=handback$/);
+  await expect(entry).toHaveCount(0);
+  await page.getByRole("button", { name: "Pull request (1)" }).click();
+  await expect(page).toHaveURL(new RegExp(`/attention\\?kind=pull-request&ask=${id}-1$`));
+  await expect(entry).toBeVisible();
 
   // The daemon asks GitHub as soon as the agent registers its pull request (task 396), not at its next
   // timed round: the head is known, and Approve offered, with no restart.
