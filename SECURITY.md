@@ -3,7 +3,7 @@
 ## Reporting a vulnerability
 
 Report it privately, not in a public issue.
-Open the repository's Security tab and choose "Report a vulnerability" (GitHub's private vulnerability reporting): <https://github.com/gara2000/attn/security/advisories/new>.
+Open the repository's Security tab and choose "Report a vulnerability" (GitHub's private vulnerability reporting): <https://github.com/sameboard/sameboard/security/advisories/new>.
 Say which version (`sameboard --version`), what you did and what happened.
 You will get an answer from the maintainer; please keep the report private until a fix is out.
 

@@ -1920,7 +1920,7 @@ async function main(only) {
         const minutes = { "Theme: light and dark, the header and the shared marks": 185, "Notify on new asks": 42, "Dev server port": 95, "Doc list header scrolls away": 12, "Attachment storage": 1440, "Why the daemon restarts at night": 30, "Board: drag a card to Ready": 64 };
         const rank = { highest: 5, high: 4, medium: 3, low: 2, lowest: 1 };
         const findings = {
-          ...base, label: "42-1", taskId: 42, project: "attn", title: "Why the daemon restarts at night", kind: "handback", priority: "medium",
+          ...base, label: "42-1", taskId: 42, project: "sameboard", title: "Why the daemon restarts at night", kind: "handback", priority: "medium",
           question: "Done: the restarts come from the Mac's sleep, not the daemon. The doc `Findings` says why and what to change.",
           decisions: [], attachments: [], passedBy: null, recommendation: null, dismissal: null, pullRequests: [], docs: [
             { id: 901, title: "Findings", writtenBy: "agent", updatedAt: ago(30), body: "# Findings\n\nThe daemon is stopped by sleep.\n" },
@@ -1929,7 +1929,7 @@ async function main(only) {
         const prTwo = {
           ...handback, label: "43-1", taskId: 43, title: "Board: drag a card to Ready", priority: "high", docs: [],
           question: "Done: a card dragged from the Backlog to Ready makes it Ready. Pull request #270 is open; `npm run verify` passes.",
-          pullRequests: [{ url: "https://github.com/gara2000/attn/pull/270", number: 270, state: "open", head: "a1b2c3d4", approvedHead: null, approvedAt: null, queue: null }],
+          pullRequests: [{ url: "https://github.com/sameboard/sameboard/pull/270", number: 270, state: "open", head: "a1b2c3d4", approvedHead: null, approvedAt: null, queue: null }],
         };
         let asks = [...real, decide, handback, findings, prTwo];
         for (const a of asks) if (minutes[a.title] !== undefined) {

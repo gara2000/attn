@@ -94,14 +94,7 @@ To restore a backup: stop the daemon, copy the backup over `sameboard.db` in the
 Sameboard was called attn.
 The old variables (`ATTN_HOME`, `ATTN_MODEL`, …) are no longer read: each one set prints `ATTN_X is ignored; use SAMEBOARD_X.` on stderr, so rename them in your shell profile.
 `ATTN_HOME` set without `SAMEBOARD_HOME` is refused by every command that opens the store, which says the store it would use instead and to set `SAMEBOARD_HOME` to the same value; `sameboard doctor`, `--version`, `--help` and `sameboard status --all` still run.
-With no `SAMEBOARD_HOME`, the data directory is `~/.sameboard`, else an existing `~/.attn` used in place.
-In it, the database is `sameboard.db`, else an existing `attn.db`, and backups named `attn-v…` before the rename count among the five kept.
-The list of running daemons is in `~/.local/state/sameboard/daemons`, else an existing `~/.local/state/attn/daemons`.
-While any of these old paths is used, `sameboard status` warns: `Warning: sameboard still uses paths from when it was called attn: …`.
-`sameboard move-store` moves them to the new names: the home, the database (with its `-wal` and `-shm`) and the list of daemons, leaving no `daemon.json` of the stopped daemon behind.
-It moves nothing while a daemon runs on the store (`sameboard stop` first), or while a task has a worktree in `~/.attn`, which git and the agent's Claude Code session know by its path: it lists those tasks with their state.
-An open one is finished or closed first.
-A closed one's worktree is removed by starting the daemon once; one kept for its uncommitted changes is removed with `git worktree remove --force <path>` in its repository.
+Backups named `attn-v…` before the rename count among the five kept.
 Tasks begun before the rename keep their `attn/task-<id>` or `switch/task-<id>` branch; new tasks get `sameboard/task-<id>`, in either home.
 
 ## Run it
@@ -848,7 +841,7 @@ The box refuses a file of a wrong kind, over its limit, or a sixth, with the rea
 They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
 A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 10 MB, a sixth file, or files with no text, each with the reason and nothing sent.
 In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
-The files are kept in `$SAMEBOARD_HOME/attachments/` (`~/.sameboard/attachments`), one per attachment, named by its number; they are never removed, and `sameboard move-store` carries them with the home.
+The files are kept in `$SAMEBOARD_HOME/attachments/` (`~/.sameboard/attachments`), one per attachment, named by its number; they are never removed.
 The agent sees what you attach: a picture goes to it in the message itself, after your text, so it sees it at once.
 A PDF is copied into the agent's own home (`runs/task-<n>.home/attachments/`), and your text, as the agent gets it, ends with a line naming it and the path its Read tool opens it at; a confined agent's file tools are opened on that directory alone.
 A path named in an earlier run still opens in a later run of the task, as every PDF you attached in its conversation is copied again at each run's start; if one can no longer be copied, the run's first message tells the agent its path no longer opens.

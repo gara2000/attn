@@ -47,11 +47,6 @@ describe("the list of running daemons", () => {
     expect(daemonsDir("/x")).toBe("/x");
     const user = mkdtempSync(join(tmpdir(), "sameboard-user-"));
     expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "sameboard", "daemons"));
-    // The list of a build from before the rename is used in place, until there is a sameboard one.
-    mkdirSync(join(user, ".local", "state", "attn", "daemons"), { recursive: true });
-    expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "attn", "daemons"));
-    mkdirSync(join(user, ".local", "state", "sameboard"));
-    expect(daemonsDir("", user)).toBe(join(user, ".local", "state", "sameboard", "daemons"));
     rmSync(user, { recursive: true, force: true });
   });
 

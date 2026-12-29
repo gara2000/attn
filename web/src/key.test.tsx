@@ -51,7 +51,7 @@ describe("the page's key", () => {
     let refuse!: () => void;
     const refused = new Promise<Response>((resolve) => (refuse = () => resolve(Response.json({ error: "no key" }, { status: 401 }))));
     vi.stubGlobal("fetch", async (_path: string, init?: RequestInit) =>
-      (init!.headers as Record<string, string>)["X-Attn-Key"] === undefined ? refused : Response.json({ daemon: "up" }),
+      (init!.headers as Record<string, string>)["X-Sameboard-Key"] === undefined ? refused : Response.json({ daemon: "up" }),
     );
     const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
     listenForKey(queryClient);

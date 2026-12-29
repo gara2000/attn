@@ -214,7 +214,6 @@ import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env, ignoredOldVariables } from "./core/env.js";
-import { moveStore, MoveStoreRefusedError, oldPaths, oldPathsWarning } from "./core/old-store.js";
 import { confirmByTyping } from "./confirm.js";
 import {
   addCustomType,
@@ -472,12 +471,6 @@ const helpText = (types: string): string => `Usage:
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
-  sameboard move-store          Move the data from the paths of when sameboard was
-                                  called attn (~/.attn, attn.db,
-                                  ~/.local/state/attn) to the new ones, which
-                                  sameboard status warns about. Refused while the
-                                  daemon runs (sameboard stop first) or while a task
-                                  has a worktree in ~/.attn: nothing is moved
   sameboard status --all        Every sameboard daemon of yours running on this
                                   machine, one line each: its pid, when it
                                   started, its version, its store, its page and
@@ -1131,8 +1124,7 @@ function showStatus(): number {
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`) +
-      oldPathsWarning(oldPaths()),
+        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`),
   );
   if (db === undefined) return 0;
   const counts = countOpenTasks(db);
@@ -2580,27 +2572,6 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
-  }
-
-  if (command === "move-store") {
-    if (rest.length > 0) {
-      process.stderr.write("Usage: sameboard move-store\n");
-      return 1;
-    }
-    let moved;
-    try {
-      moved = moveStore();
-    } catch (err) {
-      if (!(err instanceof MoveStoreRefusedError)) throw err;
-      process.stderr.write(`${err.message}\n`);
-      return 1;
-    }
-    process.stdout.write(
-      moved.length === 0
-        ? `Nothing to move: sameboard uses ${sameboardHome()}.\n`
-        : moved.map((p) => `Moved ${p.from} to ${p.to}.\n`).join(""),
-    );
-    return 0;
   }
 
   if (command === "try") {

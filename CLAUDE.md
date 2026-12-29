@@ -96,7 +96,6 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `restart`
   - `stop`
   - `status`
-  - `move-store`
   - `daemon`
 - A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
@@ -247,7 +246,6 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `SAMEBOARD_X` only; each old `ATTN_X` set is named on stderr as ignored (`ignoredOldVariables`).
     `ATTN_HOME` without `SAMEBOARD_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
-    The home, the database file and the list of daemons fall back to an existing `~/.attn`, `attn.db` and `~/.local/state/attn` used in place, until `sameboard move-store` moves them (`src/core/old-store.ts`); `sameboard status` warns while one is used.
   - `SAMEBOARD_HOME` (data directory, default `~/.sameboard`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.sameboard`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
   - An agent's `SAMEBOARD_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.sameboard-agent-home` and removed when the run ends (the daemon's `launch`).
     The CLI refuses to work in it: agents change sameboard only through the MCP tools, and set a `SAMEBOARD_HOME` of their own to try the CLI.

@@ -41,7 +41,7 @@ export function takeKeyFromAddress(): boolean {
 }
 
 /**
- * When the address `attn status` prints is pasted into a tab already open, take its key and
+ * When the address `sameboard status` prints is pasted into a tab already open, take its key and
  * forget everything asked without it: the screens showing ask again, with it, and the others
  * when they show. Invalidating would not do: a screen behind the lock whose request without
  * the key is still on its way would, shown again, wait for that request and its refusal (task 438).

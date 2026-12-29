@@ -1,7 +1,7 @@
 name: dco
 
 # Fails when a commit of a pull request from a fork lacks `Signed-off-by:` (CONTRIBUTING.md), naming the commit.
-# Pull requests from this repository's own branches (attn's agents, the owner) are not checked.
+# Pull requests from this repository's own branches (sameboard's agents, the owner) are not checked.
 # Runs on every pull request, and by hand (`gh workflow run dco -f pr=<number>`).
 # Read-only token and no secret, so a fork's pull request gets neither; never `pull_request_target`.
 on:
