@@ -95,7 +95,7 @@ Sameboard was called attn.
 The old variables (`ATTN_HOME`, `ATTN_MODEL`, …) are no longer read: each one set prints `ATTN_X is ignored; use SAMEBOARD_X.` on stderr, so rename them in your shell profile.
 `ATTN_HOME` set without `SAMEBOARD_HOME` is refused by every command that opens the store, which says the store it would use instead and to set `SAMEBOARD_HOME` to the same value; `sameboard doctor`, `--version`, `--help` and `sameboard status --all` still run.
 Backups named `attn-v…` before the rename count among the five kept.
-Tasks begun before the rename keep their `attn/task-<id>` or `switch/task-<id>` branch; new tasks get `sameboard/task-<id>`, in either home.
+Tasks begun before the rename keep their `attn/task-<id>` or `switch/task-<id>` branch; new tasks get `sameboard/task-<id>`.
 
 ## Run it
 
