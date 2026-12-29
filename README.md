@@ -876,7 +876,8 @@ A click on a doc reads it in the pane in place of the question, with who last wr
 The doc read is in the address (`/attention?ask=12-1&read=4`) and is dropped when you pick another entry or change the kind.
 **Open in the viewer** opens the same doc in the viewer over the queue, as on a task page (see Docs in the page, below).
 An empty queue says "Nothing is waiting for you."
-Above the queue, a line counts what waits (`5 waiting for you: 2 questions, 2 plans, 1 hand-back`), and four choices narrow it to one kind of ask, each with how many wait: **All 5**, **Questions 2**, **Plans 2**, **Hand-backs 1** (read out as "All (5)", "Question (2)", "Plan (2)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
+Above the queue, a line counts what waits (`6 waiting for you: 2 questions, 2 plans, 1 pull request, 1 hand-back`), and five choices narrow it to one kind of ask, each with how many wait: **All 6**, **Questions 2**, **Plans 2**, **Pull requests 1**, **Hand-backs 1** (read out as "All (6)", "Question (2)", "Plan (2)", "Pull request (1)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
+A hand-back whose task has an open pull request is a **Pull request** in the queue, its row and pane marked so, and is kept apart from the other hand-backs (`/attention?kind=pull-request`); **Hand-backs** keeps the rest (a doc, findings, a task whose pull requests are all merged or closed), and the ask itself stays a `handback` everywhere else.
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
 Changing the kind picks the first entry of that kind.
 The count in the sidebar is always of the whole queue.
