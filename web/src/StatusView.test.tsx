@@ -10,13 +10,13 @@ afterEach(() => {
 });
 
 const status: StatusResponse = {
-  home: "/Users/me/.attn",
-  build: "attn 0.1.0 (abc1234)",
-  installed: "attn 0.1.0 (abc1234)",
+  home: "/Users/me/.sameboard",
+  build: "sameboard 0.1.0 (abc1234)",
+  installed: "sameboard 0.1.0 (abc1234)",
   startedAt: "2026-11-27T09:30:00.000Z",
   maxAgents: 2,
   awake: { holding: true, agents: 1, mode: "agents" },
-  phone: { lines: ["Nothing is set up: run attn phone pair."], warning: false },
+  phone: { lines: ["Nothing is set up: run sameboard phone pair."], warning: false },
   counts: [
     { state: "backlog", count: 3 },
     { state: "doing", count: 1 },
@@ -27,8 +27,8 @@ const status: StatusResponse = {
 describe("Status", () => {
   it("shows the home, the build, since when the daemon runs, and the open tasks per state", () => {
     render(<Status status={status} />);
-    expect(screen.getByText("Home").nextElementSibling?.textContent).toBe("/Users/me/.attn");
-    expect(screen.getByText("attn 0.1.0 (abc1234)")).toBeTruthy();
+    expect(screen.getByText("Home").nextElementSibling?.textContent).toBe("/Users/me/.sameboard");
+    expect(screen.getByText("sameboard 0.1.0 (abc1234)")).toBeTruthy();
     expect(document.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-27T09:30:00.000Z");
     expect(screen.getByText(/up to 2 agents/)).toBeTruthy();
     const items = within(screen.getByRole("list", { name: "Open tasks" })).getAllByRole("listitem");
@@ -39,9 +39,9 @@ describe("Status", () => {
   it("shows the phone's state, line by line, marked when a line warns", () => {
     const { rerender } = render(<Status status={status} />);
     let list = screen.getByRole("list", { name: "Phone" });
-    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Nothing is set up: run attn phone pair."]);
+    expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Nothing is set up: run sameboard phone pair."]);
     expect(list.dataset.warning).toBeUndefined();
-    const lines = ["Paired with the Telegram chat of Firas (@bot) since 19 Dec 2026 15:53.", "Another program reads this bot's updates (Telegram answers 409) since 19 Dec 2026 16:00: the phone's answers may not reach attn."];
+    const lines = ["Paired with the Telegram chat of Firas (@bot) since 19 Dec 2026 15:53.", "Another program reads this bot's updates (Telegram answers 409) since 19 Dec 2026 16:00: the phone's answers may not reach sameboard."];
     rerender(<Status status={{ ...status, phone: { lines, warning: true } }} />);
     list = screen.getByRole("list", { name: "Phone" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(lines);
@@ -60,7 +60,7 @@ describe("Status", () => {
     rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, mode: "agents" } }} />);
     expect(screen.getByText("Not kept awake (no agent is working)")).toBeTruthy();
     rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, mode: "off", unavailable: "off" } }} />);
-    expect(screen.getByText(/ATTN_KEEP_AWAKE=off/)).toBeTruthy();
+    expect(screen.getByText(/SAMEBOARD_KEEP_AWAKE=off/)).toBeTruthy();
     rerender(<Status status={{ ...status, awake: { holding: true, agents: 0, mode: "adapter" } }} />);
     expect(screen.getByText("Kept awake, always on the power adapter")).toBeTruthy();
     rerender(<Status status={{ ...status, awake: { holding: true, agents: 2, mode: "always" } }} />);
@@ -70,8 +70,8 @@ describe("Status", () => {
   it("says to restart when the installed build is not the running one, and nothing when it is", () => {
     const { rerender } = render(<Status status={status} />);
     expect(screen.queryByText("Installed")).toBeNull();
-    rerender(<Status status={{ ...status, installed: "attn 0.2.0 (def5678)" }} />);
-    expect(screen.getByText("Installed").nextElementSibling?.textContent).toBe("attn 0.2.0 (def5678). Run: attn restart");
+    rerender(<Status status={{ ...status, installed: "sameboard 0.2.0 (def5678)" }} />);
+    expect(screen.getByText("Installed").nextElementSibling?.textContent).toBe("sameboard 0.2.0 (def5678). Run: sameboard restart");
   });
 
   it("says when there are no open tasks", () => {
@@ -133,7 +133,7 @@ describe("StatusView", () => {
         <StatusView />
       </QueryClientProvider>,
     );
-    expect(await screen.findByText("attn 0.1.0 (abc1234)")).toBeTruthy();
+    expect(await screen.findByText("sameboard 0.1.0 (abc1234)")).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/status", expect.anything());
     expect(await screen.findByRole("heading", { name: "Claude usage" })).toBeTruthy();
     expect(fetch).toHaveBeenCalledWith("/api/usage", expect.anything());

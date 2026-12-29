@@ -24,7 +24,7 @@ function levelOf(params: URLSearchParams): SettingLevel {
   return {};
 }
 
-/** Where a value comes from, said against the level shown: `set here`, `from User`, `from Project demo`, `set by ATTN_MODEL for this daemon`, `default`. */
+/** Where a value comes from, said against the level shown: `set here`, `from User`, `from Project demo`, `set by SAMEBOARD_MODEL for this daemon`, `default`. */
 export function originWords(from: SettingOrigin, level: SettingLevel): string {
   switch (from.kind) {
     case "user":
@@ -42,7 +42,7 @@ export function originWords(from: SettingOrigin, level: SettingLevel): string {
   }
 }
 
-/** The value as the field starts with it, typed as `attn config set` takes it. */
+/** The value as the field starts with it, typed as `sameboard config set` takes it. */
 function typedValue(row: SettingRow): string {
   const { value } = row;
   if (Array.isArray(value) && (row.kind === "multichoice" || row.kind === "levels")) return value.join(",");
@@ -110,7 +110,7 @@ function Editor({ row, level, onClose }: { row: SettingRow; level: SettingLevel;
       </div>
     );
   else if (row.kind === "levels") {
-    // One field per level, the value typed as `attn config set` takes it: the numbers comma-separated.
+    // One field per level, the value typed as `sameboard config set` takes it: the numbers comma-separated.
     const parts = row.parts ?? [];
     const numbers = typed.split(",");
     const change = (i: number, n: string) => setTyped(parts.map((_, j) => (j === i ? n : (numbers[j] ?? ""))).join(","));
@@ -258,7 +258,7 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
 }
 
 const PERMISSION_WORDS: Record<PermissionState, string> = {
-  allowed: "Allowed: an open tab of this page shows attn's notifications, and a click on one opens its task.",
+  allowed: "Allowed: an open tab of this page shows sameboard's notifications, and a click on one opens its task.",
   blocked: "Blocked: allow notifications for this page in the browser's site settings to have them shown here.",
   "not asked": "Not asked yet.",
   "not supported": "This browser cannot show notifications.",
@@ -268,22 +268,22 @@ const PERMISSION_WORDS: Record<PermissionState, string> = {
 export function listeningWords(l: Listening): { ok: boolean; text: string } {
   switch (l.state) {
     case "listening":
-      return { ok: true, text: "Listening: this tab is connected to attn and shows its notifications." };
+      return { ok: true, text: "Listening: this tab is connected to sameboard and shows its notifications." };
     case "other tab":
-      return { ok: true, text: "Listening: another tab of this page in this browser is connected to attn and shows its notifications." };
+      return { ok: true, text: "Listening: another tab of this page in this browser is connected to sameboard and shows its notifications." };
     case "not allowed":
       return { ok: false, text: "Not listening: notifications are not allowed for this page in this browser." };
     case "not supported":
       return { ok: false, text: "Not listening: this browser cannot show notifications." };
     case "no key":
-      return { ok: false, text: "Not listening: this tab has no page key. Open the address `attn status` prints, which carries it." };
+      return { ok: false, text: "Not listening: this tab has no page key. Open the address `sameboard status` prints, which carries it." };
     case "failing":
       return {
         ok: false,
-        text: `Not listening: the request to attn fails (${l.status !== undefined ? `status ${l.status}` : l.reason}); it is tried again every few seconds.`,
+        text: `Not listening: the request to sameboard fails (${l.status !== undefined ? `status ${l.status}` : l.reason}); it is tried again every few seconds.`,
       };
     case "starting":
-      return { ok: false, text: "Not listening yet: connecting to attn…" };
+      return { ok: false, text: "Not listening yet: connecting to sameboard…" };
   }
 }
 
@@ -424,7 +424,7 @@ export function SettingsView() {
               aria-pressed={kind === "repo"}
               className="segment disabled:opacity-55"
               disabled={repos.length === 0}
-              title={repos.length === 0 ? "No repository seen yet: attn learns one when a task runs in it" : undefined}
+              title={repos.length === 0 ? "No repository seen yet: sameboard learns one when a task runs in it" : undefined}
               onClick={() => kind !== "repo" && repos[0] !== undefined && onLevel({ repo: repos[0] })}
             >
               <GitBranch aria-hidden="true" className="size-3.5" />

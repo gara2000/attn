@@ -167,7 +167,7 @@ export function Activity({ taskId, doing, shown }: { taskId: number; doing: bool
   if (!loaded) {
     return (
       <p role="status" className="rounded-(--radius-card) border border-dashed border-line-strong px-4 py-5 text-sm text-ink-muted">
-        {failing ? "Could not reach attn: trying again." : "Reading the activity…"}
+        {failing ? "Could not reach sameboard: trying again." : "Reading the activity…"}
       </p>
     );
   }
@@ -187,7 +187,7 @@ export function Activity({ taskId, doing, shown }: { taskId: number; doing: bool
       </ol>
       {failing && (
         <p role="status" className="mt-2 text-xs text-danger-ink">
-          Lost the connection to attn: trying again.
+          Lost the connection to sameboard: trying again.
         </p>
       )}
       {!atBottom && (

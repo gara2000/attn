@@ -19,7 +19,7 @@ test("the sidebar opens the Board on a project picked from Status, and stays col
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("demo");
 
   await page.getByRole("button", { name: "Collapse the sidebar" }).click();
-  expect(await page.evaluate(() => localStorage.getItem("attn.nav"))).toBe("collapsed");
+  expect(await page.evaluate(() => localStorage.getItem("sameboard.nav"))).toBe("collapsed");
   await expect(page.getByRole("link", { name: "Board" })).toHaveAttribute("title", "Board");
   await page.reload();
   await expect(page.getByRole("button", { name: "Expand the sidebar" })).toBeVisible();

@@ -51,7 +51,7 @@ function perform(name: string, request: Request): Promise<unknown> {
   }
 }
 
-/** One project's request, each the same as a `attn project` command; every screen that offers projects reads again after it. */
+/** One project's request, each the same as a `sameboard project` command; every screen that offers projects reads again after it. */
 function useProjectAction(name: string, done?: () => void) {
   const queryClient = useQueryClient();
   return useMutation({

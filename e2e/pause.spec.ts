@@ -30,7 +30,7 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   await expect(entry).toBeVisible({ timeout: 30_000 });
   await expect(entry).toContainText("Paused by you");
   await expect(entry).toContainText("Long work");
-  await expect(page).toHaveTitle("(1) Attn");
+  await expect(page).toHaveTitle("(1) Sameboard");
   expect(sw("ask", "list")).toContain(`default#${id}: Paused by you`);
 
   // Picked, it fills the pane, its box at the foot.

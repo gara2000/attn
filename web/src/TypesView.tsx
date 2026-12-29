@@ -81,7 +81,7 @@ export function TypesView() {
       <div className="mb-6 flex items-end gap-4">
         <div className="min-w-0 flex-1">
           <h1 className="text-2xl font-semibold tracking-tight text-ink-strong">Types</h1>
-          <p className="mt-0.5 text-sm text-ink-muted">{types.data ? `${builtIn.length} built into attn, ${own.length} of your own` : "The types a task can have"}</p>
+          <p className="mt-0.5 text-sm text-ink-muted">{types.data ? `${builtIn.length} built into sameboard, ${own.length} of your own` : "The types a task can have"}</p>
         </div>
         <Link className="btn btn-primary shrink-0" to="/types/new">
           <Plus aria-hidden="true" className="size-4" />
@@ -93,8 +93,8 @@ export function TypesView() {
         <SectionHeading count={own.length} about="their phases and texts are yours; each opens its form">Your own</SectionHeading>
         <TypeTable label="Your own types" rows={own} custom empty={types.isSuccess && own.length === 0 ? "None yet. Add a type, at the top, gives tasks a routine of your own." : undefined} />
       </section>
-      <section aria-label="Built into attn">
-        <SectionHeading count={builtIn.length} about="read only">Built into attn</SectionHeading>
+      <section aria-label="Built into sameboard">
+        <SectionHeading count={builtIn.length} about="read only">Built into sameboard</SectionHeading>
         <TypeTable label="Built-in types" rows={builtIn} custom={false} />
       </section>
     </div>
@@ -389,7 +389,7 @@ function Instructions({ type }: { type: TypeDefinition }) {
   return (
     <div>
       <p className="mb-2 text-xs text-ink-muted">
-        As saved: what <code className="rounded bg-sunken px-1 font-mono">attn type show {type.name} --instructions</code> prints.
+        As saved: what <code className="rounded bg-sunken px-1 font-mono">sameboard type show {type.name} --instructions</code> prints.
       </p>
       {/* A box that scrolls is a Tab stop in Chromium; it is made one everywhere, a named region, so its text scrolls by the keyboard and its name is read. */}
       <pre

@@ -35,11 +35,11 @@ function Locked() {
       <div className="card px-7 py-6">
         <h1 className="flex items-center gap-2 text-lg font-bold text-ink-strong">
           <KeyRound aria-hidden="true" className="size-5 text-accent" strokeWidth={2} />
-          Attn
+          Sameboard
         </h1>
         <p className="mt-4">This browser does not have the page's key.</p>
         <p className="mt-2 text-ink-muted">
-          Run <code className="rounded bg-sunken px-1 font-mono text-ink">attn status</code> in a terminal and open the address it prints, which ends in{" "}
+          Run <code className="rounded bg-sunken px-1 font-mono text-ink">sameboard status</code> in a terminal and open the address it prints, which ends in{" "}
           <code className="rounded bg-sunken px-1 font-mono text-ink">#key=…</code>. It is needed once per browser.
         </p>
       </div>
@@ -59,7 +59,7 @@ const SCREENS: { to: string; name: string; icon: LucideIcon }[] = [
 ];
 
 /** Where this browser keeps whether the sidebar is collapsed: `collapsed` or `open`; a browser that never chose starts open. */
-const NAV_KEY = "attn.nav";
+const NAV_KEY = "sameboard.nav";
 
 function storedCollapsed(): boolean {
   try {
@@ -121,9 +121,9 @@ function Sidebar(props: { connection: Connection; waiting: { project: string }[]
       <aside className={`sticky top-0 flex h-screen flex-col ${collapsed ? "items-center" : ""}`} data-nav={collapsed ? "collapsed" : "open"}>
         <div className={`flex h-14 shrink-0 items-center gap-2.5 ${collapsed ? "justify-center" : "px-4"}`}>
           <span className="logo-mark" aria-hidden="true">
-            a
+            s
           </span>
-          {collapsed ? <span className="sr-only">Attn</span> : <span className="text-[15px] font-semibold tracking-tight text-ink-strong">Attn</span>}
+          {collapsed ? <span className="sr-only">Sameboard</span> : <span className="text-[15px] font-semibold tracking-tight text-ink-strong">Sameboard</span>}
         </div>
         <nav aria-label="Screens" className={`flex w-full shrink-0 flex-col gap-px px-2 pt-1 ${collapsed ? "items-center" : ""}`}>
           {SCREENS.map(({ to, name, icon: Icon }) => (
@@ -216,10 +216,10 @@ export function App() {
   // How many asks and paused tasks wait, on every screen: beside "Attention" in the sidebar and at the start of the tab's title.
   const asks = useQuery(asksQuery);
   const waiting = asks.data?.length ?? 0;
-  // On a task's page the title names the task: `(2) demo#12 Fruit · Attn`; elsewhere `Attn`.
+  // On a task's page the title names the task: `(2) demo#12 Fruit · Sameboard`; elsewhere `Sameboard`.
   const taskId = useMatch("/tasks/:id")?.params.id;
   const task = useQuery({ ...taskQuery(taskId ?? ""), enabled: taskId !== undefined }).data;
-  const what = taskId !== undefined && task !== undefined ? `${task.project}#${task.id} ${task.title} · Attn` : "Attn";
+  const what = taskId !== undefined && task !== undefined ? `${task.project}#${task.id} ${task.title} · Sameboard` : "Sameboard";
   useEffect(() => {
     document.title = waiting > 0 ? `(${waiting}) ${what}` : what;
   }, [waiting, what]);

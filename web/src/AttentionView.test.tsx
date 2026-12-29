@@ -122,7 +122,7 @@ beforeEach(() => {
   refuseNext = undefined;
   release = undefined;
   FakeEventSource.all = [];
-  document.title = "Attn";
+  document.title = "Sameboard";
   vi.stubGlobal("EventSource", FakeEventSource);
   vi.stubGlobal(
     "fetch",
@@ -413,7 +413,7 @@ describe("the Attention screen", () => {
     expect(within(box("paused-8")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Send"]);
     expect(box("paused-8").querySelector("[data-field=hint]")?.textContent).toBe("Resumes the paused agent");
     // Counted with what waits, and under no kind.
-    expect(document.title).toBe("(2) Attn");
+    expect(document.title).toBe("(2) Sameboard");
     expect(screen.getByRole("button", { name: "All (2)" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Question (1)" }));
     expect(document.querySelector("[data-paused]")).toBeNull();
@@ -425,7 +425,7 @@ describe("the Attention screen", () => {
     fireEvent.click(resume().getByRole("button", { name: "Send" }));
     await waitFor(() => expect(document.querySelector("[data-paused]")).toBeNull());
     expect(posts).toMatchObject([{ path: "/api/tasks/8/messages", body: { text: "go on" } }]);
-    expect(document.title).toBe("(1) Attn");
+    expect(document.title).toBe("(1) Sameboard");
   });
 
   const doc = (id: number, title: string, body: string, minutesAgo: number, writtenBy: "agent" | "developer" = "agent") => ({
@@ -749,8 +749,8 @@ describe("the number of asks waiting", () => {
       open(address);
       await waitFor(() => expect(count(), address).toBe("2"));
       // On a task's page the title names the task, the waiting count staying in front.
-      if (address === "/tasks/3") await waitFor(() => expect(document.title).toMatch(/^\(2\) \S+#3 .+ · Attn$/));
-      else expect(document.title, address).toBe("(2) Attn");
+      if (address === "/tasks/3") await waitFor(() => expect(document.title).toMatch(/^\(2\) \S+#3 .+ · Sameboard$/));
+      else expect(document.title, address).toBe("(2) Sameboard");
       expect(entry().getAttribute("href")).toBe("/attention");
       cleanup();
     }
@@ -761,22 +761,22 @@ describe("the number of asks waiting", () => {
     await screen.findByText("No open tasks.");
     expect(count()).toBeNull();
     expect(entry().textContent).toBe("Attention");
-    expect(document.title).toBe("Attn");
+    expect(document.title).toBe("Sameboard");
   });
 
   it("goes down as asks are answered and back up when one arrives, without a reload", async () => {
     asks = [ask(3), ask(7)];
     open();
-    await waitFor(() => expect(document.title).toBe("(2) Attn"));
+    await waitFor(() => expect(document.title).toBe("(2) Sameboard"));
     press("3-1", "Approve");
-    await waitFor(() => expect(document.title).toBe("(1) Attn"));
+    await waitFor(() => expect(document.title).toBe("(1) Sameboard"));
     expect(count()).toBe("1");
     press("7-1", "Approve");
-    await waitFor(() => expect(document.title).toBe("Attn"));
+    await waitFor(() => expect(document.title).toBe("Sameboard"));
     expect(count()).toBeNull();
     asks = [ask(9)];
     changed();
-    await waitFor(() => expect(document.title).toBe("(1) Attn"));
+    await waitFor(() => expect(document.title).toBe("(1) Sameboard"));
   });
 });
 
@@ -841,7 +841,7 @@ describe("the Attention screen's choice of kind", () => {
     expect(pressed()).toEqual(["Plan (1)"]);
     await waitFor(() => expect(address).toBe("/attention?kind=plan&ask=6-1"));
     expect(screen.getByRole("link", { name: /^Attention/ }).querySelector("[data-field=waiting]")?.textContent).toBe("3");
-    expect(document.title).toBe("(3) Attn");
+    expect(document.title).toBe("(3) Sameboard");
     // The last plan answered: the kind is empty, the rest still waits.
     press("6-1", "Approve");
     expect(await screen.findByText("No plan is waiting for you.")).toBeTruthy();
@@ -1014,7 +1014,7 @@ describe("the task page's answer box", () => {
     await waitFor(() => expect(next().querySelector("[data-field=hint]")?.textContent).toBe("Kept until the agent next runs"));
     expect(next().closest("[data-callout]")).toBeNull();
     expect((within(next()).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
-    expect(document.title).toMatch(/^\S+#3 .+ · Attn$/);
+    expect(document.title).toMatch(/^\S+#3 .+ · Sameboard$/);
   });
 
   it("approves and closes from the task page too", async () => {
@@ -1038,7 +1038,7 @@ describe("an ask with decisions", () => {
   const DECISIONS: OpenAskSummary["decisions"] = [
     {
       title: "How the agent is nudged",
-      options: [{ label: "Attn answers the ask itself", detail: "No schema change.\nReuses the answer path." }, { label: "A new nudge concept" }],
+      options: [{ label: "Sameboard answers the ask itself", detail: "No schema change.\nReuses the answer path." }, { label: "A new nudge concept" }],
       recommended: 1,
     },
     { title: "When CI counts as failed", options: [{ label: "Any check fails" }, { label: "All are done" }, { label: "Never" }], recommended: 2 },
@@ -1109,7 +1109,7 @@ describe("an ask with decisions", () => {
   it("sends the choices and the comment with Cmd+Enter", async () => {
     asks = [ask(3, { decisions: DECISIONS })];
     await ready();
-    fireEvent.click(radio("3-1", 1, "Attn answers the ask itself"));
+    fireEvent.click(radio("3-1", 1, "Sameboard answers the ask itself"));
     fireEvent.click(radio("3-1", 2, "Never"));
     type("3-1", "and also this");
     fireEvent.keyDown(within(box("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });

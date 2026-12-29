@@ -280,7 +280,7 @@ describe("SettingsView", () => {
     const requestPermission = vi.fn(async () => (permission = "granted"));
     vi.stubGlobal("Notification", { get permission() { return permission; }, requestPermission });
     const told = vi.fn();
-    window.addEventListener("attn-notification-permission", told);
+    window.addEventListener("sameboard-notification-permission", told);
     await renderView();
     expect(screen.getByTestId("notify-browser").textContent).toContain("not asked");
     expect(requestPermission).not.toHaveBeenCalled();
@@ -289,10 +289,10 @@ describe("SettingsView", () => {
     expect(requestPermission).toHaveBeenCalledTimes(1);
     expect(told).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Allow notifications in this browser" })).toBeNull();
-    window.removeEventListener("attn-notification-permission", told);
+    window.removeEventListener("sameboard-notification-permission", told);
   });
 
-  it("says whether this browser is listening to attn, and when not, why", async () => {
+  it("says whether this browser is listening to sameboard, and when not, why", async () => {
     answers[""] = [row("notify.command", { group: "Notifications" })];
     await renderView();
     const line = () => screen.getByTestId("notify-listening").textContent;
@@ -319,13 +319,13 @@ describe("SettingsView", () => {
   it("shows the notify options, edits the events by their checkboxes, sent as one comma-separated line, and leaves a variable's row read only", async () => {
     const notify = (key: string, more: Partial<SettingRow>) => row(key, { group: "Notifications", ...more });
     answers[""] = [
-      notify("notify.enabled", { kind: "onoff", value: false, shown: "off", origin: "set by ATTN_NOTIFY for this daemon", from: { kind: "variable", name: "ATTN_NOTIFY" }, readOnly: true }),
+      notify("notify.enabled", { kind: "onoff", value: false, shown: "off", origin: "set by SAMEBOARD_NOTIFY for this daemon", from: { kind: "variable", name: "SAMEBOARD_NOTIFY" }, readOnly: true }),
       notify("notify.events", { kind: "multichoice", choices: ["ask", "failure", "dismissal"], value: ["ask", "failure"], shown: "ask,failure" }),
       notify("notify.command", { shown: "the system's notifier" }),
     ];
     await renderView();
     expect(screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["Notifications"]);
-    expect(field("notify.enabled", "read-only")).toContain("set by ATTN_NOTIFY for this daemon");
+    expect(field("notify.enabled", "read-only")).toContain("set by SAMEBOARD_NOTIFY for this daemon");
     expect(within(setting("notify.enabled")).queryByRole("button")).toBeNull();
     // A read-only on/off option keeps its value as text, with no switch (task 412).
     expect(within(setting("notify.enabled")).queryByRole("switch")).toBeNull();
@@ -393,7 +393,7 @@ describe("SettingsView", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Project" })).toBeTruthy());
     const repo = screen.getByRole("button", { name: "Repository" }) as HTMLButtonElement;
     expect(repo.disabled).toBe(true);
-    expect(repo.title).toBe("No repository seen yet: attn learns one when a task runs in it");
+    expect(repo.title).toBe("No repository seen yet: sameboard learns one when a task runs in it");
     expect(screen.queryByRole("combobox")).toBeNull();
     expect(screen.getByRole("button", { name: "User" }).getAttribute("aria-pressed")).toBe("true");
   });

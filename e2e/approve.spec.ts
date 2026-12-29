@@ -65,7 +65,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
 
   await page.goto(`${daemon.url}/attention`);
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
-  await expect(page).toHaveTitle("Attn");
+  await expect(page).toHaveTitle("Sameboard");
   await page.goto(daemon.url);
   await expect(page.locator(`[data-state=merging] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
   await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toHaveCount(0);
@@ -78,7 +78,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await entry.getByRole("button").click({ timeout: 30_000 });
   await expect(picked.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 30_000 });
   await expect(picked.locator("[data-message]")).toContainText("check it");
-  await expect(page).toHaveTitle("(1) Attn");
+  await expect(page).toHaveTitle("(1) Sameboard");
   expect(sw("ask", "list")).toContain(reason);
   await page.goto(daemon.url);
   await expect(page.locator(`[data-task="${id}"]`)).toBeVisible();

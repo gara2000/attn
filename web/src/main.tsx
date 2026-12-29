@@ -13,7 +13,7 @@ const queryClient = new QueryClient({
   defaultOptions: { queries: { staleTime: Infinity, refetchOnWindowFocus: false, retry: (failures, error) => !isNoKey(error) && failures < 3 } },
 });
 
-// The address `attn status` prints carries the key: at load, and when it is pasted into a tab already open.
+// The address `sameboard status` prints carries the key: at load, and when it is pasted into a tab already open.
 takeKeyFromAddress();
 window.addEventListener("hashchange", () => {
   if (takeKeyFromAddress()) void queryClient.invalidateQueries();
