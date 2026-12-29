@@ -3,6 +3,8 @@
 // address `sameboard status` prints (`#key=…`, which the browser sends to no server), and is kept
 // in this origin's localStorage, which no page of another port reads.
 
+import type { QueryClient } from "@tanstack/react-query";
+
 /** The header the key travels in (`PAGE_KEY_HEADER` in the daemon). */
 const HEADER = "X-Sameboard-Key";
 const STORED = "sameboard.key";
@@ -36,4 +38,16 @@ export function takeKeyFromAddress(): boolean {
   }
   window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
   return true;
+}
+
+/**
+ * When the address `attn status` prints is pasted into a tab already open, take its key and
+ * forget everything asked without it: the screens showing ask again, with it, and the others
+ * when they show. Invalidating would not do: a screen behind the lock whose request without
+ * the key is still on its way would, shown again, wait for that request and its refusal (task 438).
+ */
+export function listenForKey(queryClient: QueryClient): void {
+  window.addEventListener("hashchange", () => {
+    if (takeKeyFromAddress()) void queryClient.resetQueries();
+  });
 }
