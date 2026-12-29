@@ -214,6 +214,7 @@ import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env, ignoredOldVariables } from "./core/env.js";
+import { APPROVED } from "./core/approval.js";
 import { confirmByTyping } from "./confirm.js";
 import {
   addCustomType,
@@ -760,8 +761,17 @@ function roundsCell(r: PhaseRounds): string {
 function leadStatsText(s: LeadStats): string {
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   let text = `Lead ${label(s.lead)}: ${oneLine(s.lead.title)}\n`;
-  if (s.slices === 0) return `${text}It has created no slice yet: nothing to measure.\n`;
-  text += `${plural(s.slices, "slice")}, ${plural(s.asks, "ask")}.\n\n`;
+  const sc = s.scoping;
+  text += s.slices === 0 ? "\nScoping (its own asks so far, no slice yet)\n\n" : "\nScoping (its own asks before its first slice)\n\n";
+  const asked = sc.asks === 0 ? "It made no ask of its own." : `Asks: ${sc.asks}${sc.open > 0 ? ` (${sc.open} still open)` : ""}.`;
+  if (sc.toFirstSliceMs !== null) {
+    text += `${asked} Start to first slice: ${duration(sc.toFirstSliceMs)}${sc.asks === 0 ? "" : `, of which waiting for your answers: ${duration(sc.waitingMs)}`}.\n`;
+  } else text += sc.asks === 0 ? `${asked}\n` : `${asked} Waiting for your answers so far: ${duration(sc.waitingMs)}.\n`;
+  text += "\nRecommendations (the decisions of its own asks you answered)\n\n";
+  const r = s.recommendations;
+  text += r === null ? "You have answered no decision of its asks yet.\n" : `Decisions: ${r.decisions}. The recommended option: ${r.recommended}. Another option: ${r.another}. Your own words: ${r.ownWords}.\n`;
+  if (s.slices === 0) return `${text}\nIt has created no slice yet: nothing else to measure.\n`;
+  text += `\n${plural(s.slices, "slice")}, ${plural(s.asks, "ask")}.\n\n`;
   const head = ["Asks", "Median", "90th percentile", "Longest", "Total"];
   text += "With the lead (from a slice's ask to the lead's answer or its passing on)\n\n";
   const w = s.withLead;
@@ -793,6 +803,9 @@ function leadStatsText(s: LeadStats): string {
       d.automatic > 0 ? `Answered by sameboard, not counted: ${d.automatic}.` : "",
     ].filter((l) => l !== "");
     text += `${lines.join(" ")}\n`;
+    if (d.byKind.length > 0) {
+      text += `Answered "${APPROVED}" alone: ${d.byKind.map((k) => `${k.approved} of ${k.answered} ${k.kind === "handback" ? "hand-back" : k.kind}${k.answered === 1 ? "" : "s"}`).join(", ")}.\n`;
+    }
   }
   text += "\nRounds per slice (asks, in brackets: sent back by the lead / corrected by you)\n\n";
   text += table([
@@ -814,6 +827,7 @@ function leadStatsText(s: LeadStats): string {
     const row = (who: string, u: UsageTotals | null) => [who, u === null ? "-" : costText(u.costUsd), u === null ? "none recorded" : tokensText(u)];
     text += table([["Who", "Cost", "Tokens"], row("The lead", c.lead), row(plural(s.slices, "slice"), c.slices)]);
     text += `The lead's share: ${Math.round(c.leadShare * 100)}%.\n`;
+    text += c.perAskUsd === null ? "The lead's cost per slice ask: -.\n" : `The lead's cost per slice ask: ${costText(c.perAskUsd)}.\n`;
   }
   return text;
 }

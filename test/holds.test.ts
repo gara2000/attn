@@ -63,7 +63,7 @@ describe("the table holds", () => {
     db.exec(BEFORE_HOLDS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
     expect(getTask(db, 1).description).toBe("kept");
     expect(rows()).toEqual([]);
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
@@ -76,7 +76,7 @@ describe("the kind of a hold", () => {
     db.exec(BEFORE_HOLD_KIND);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
     expect(db.prepare("SELECT kind, limit_key FROM holds").all()).toEqual([{ kind: "limit", limit_key: "five_hour" }]);
     expect(activeHold(db, NOW)).toMatchObject({ kind: "limit", key: "five_hour" });
   });
@@ -423,7 +423,7 @@ describe("the levels 2 and 3 of a window's thresholds", () => {
     expect(() => db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES ('stop', 'five_hour', ?, ?)").run(NOW.toISOString(), NOW.toISOString())).toThrow(/CHECK/);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 55 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
     expect(db.prepare("SELECT kind, limit_key FROM holds").all()).toEqual([{ kind: "limit", limit_key: "five_hour" }]);
     for (const kind of ["turns", "stop"]) {
       db.prepare("INSERT INTO holds (kind, limit_key, since, until) VALUES (?, 'five_hour', ?, ?)").run(kind, NOW.toISOString(), NOW.toISOString());
