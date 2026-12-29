@@ -125,9 +125,9 @@ describe("TypesView", () => {
   it("shows a refusal of the core as it was said and keeps what was typed", async () => {
     renderAt("/types/new");
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "builder" } });
-    refuseNext = { status: 400, error: '"builder" is built into attn: choose another name.' };
+    refuseNext = { status: 400, error: '"builder" is built into sameboard: choose another name.' };
     fireEvent.click(screen.getByRole("button", { name: "Add the type" }));
-    expect((await screen.findByRole("alert")).textContent).toBe('"builder" is built into attn: choose another name.');
+    expect((await screen.findByRole("alert")).textContent).toBe('"builder" is built into sameboard: choose another name.');
     expect((screen.getByLabelText(/^Name/) as HTMLInputElement).value).toBe("builder");
   });
 
@@ -199,7 +199,7 @@ describe("TypesView", () => {
   it("shows a refusal inside the form's pinned bar, with the form's buttons", async () => {
     renderAt("/types/new");
     fireEvent.change(await screen.findByLabelText(/^Name/), { target: { value: "builder" } });
-    refuseNext = { status: 400, error: '"builder" is built into attn: choose another name.' };
+    refuseNext = { status: 400, error: '"builder" is built into sameboard: choose another name.' };
     screen.getByRole("button", { name: "Add the type" }).focus();
     fireEvent.click(screen.getByRole("button", { name: "Add the type" }));
     const alert = await screen.findByRole("alert");

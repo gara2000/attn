@@ -18,7 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Dismissal, KIND_TITLE, MessageBox } from "./MessageBox.js";
-import { asksQuery, type AskKind, type TaskDocSummary, type WaitingSummary } from "./api.js";
+import { asksQuery, type TaskDocSummary, type WaitingSummary } from "./api.js";
 import { Recommendation } from "./TaskView.js";
 import { age, useNow } from "./BoardView.js";
 import { Markdown } from "./Markdown.js";
@@ -32,11 +32,19 @@ import { DocLink, DocViewer } from "./DocViewer.js";
 const FADE_REM = 1.5;
 
 /** What an entry of the queue is: its ask's kind (a lead's `waiting` never reaches the queue; drawn as a question), or a pause. */
-type Look = "question" | "plan" | "handback" | "paused";
-const lookOf = (w: WaitingSummary): Look => (w.label === null ? "paused" : w.kind === "waiting" ? "question" : w.kind);
+type Look = "question" | "plan" | "pull-request" | "handback" | "paused";
+const lookOf = (w: WaitingSummary): Look =>
+  w.label === null
+    ? "paused"
+    : w.kind === "waiting"
+      ? "question"
+      : w.kind === "handback" && w.pullRequests.some((pr) => pr.state === "open")
+        ? "pull-request"
+        : w.kind;
 const LOOK: Record<Look, { name: string; plural: string; icon: LucideIcon; tone: string }> = {
   question: { name: "Question", plural: "questions", icon: MessageCircleQuestion, tone: "text-state-attention" },
   plan: { name: "Plan", plural: "plans", icon: ClipboardCheck, tone: "text-lead" },
+  "pull-request": { name: "Pull request", plural: "pull requests", icon: GitPullRequest, tone: "text-link" },
   handback: { name: "Hand-back", plural: "hand-backs", icon: PackageCheck, tone: "text-ok" },
   paused: { name: "Paused", plural: "paused", icon: CirclePause, tone: "text-ink-muted" },
 };
@@ -114,9 +122,11 @@ function Carries({ w }: { w: WaitingSummary }) {
 }
 
 /** The kinds the queue narrows to, with their names on the screen; `today` is the word of the accessible name, kept. */
-const KINDS: readonly { kind: Exclude<AskKind, "waiting">; name: string; today: string; none: string }[] = [
+type ShownKind = Exclude<Look, "paused">;
+const KINDS: readonly { kind: ShownKind; name: string; today: string; none: string }[] = [
   { kind: "question", name: "Questions", today: "Question", none: "No question is waiting for you." },
   { kind: "plan", name: "Plans", today: "Plan", none: "No plan is waiting for you." },
+  { kind: "pull-request", name: "Pull requests", today: "Pull request", none: "No pull request is waiting for you." },
   { kind: "handback", name: "Hand-backs", today: "Handback", none: "No handback is waiting for you." },
 ];
 
@@ -144,7 +154,7 @@ export function AttentionView() {
       return to;
     }, how);
   const all = asks.data ?? [];
-  const shown = kind === undefined ? all : all.filter((w) => w.label !== null && w.kind === kind);
+  const shown = kind === undefined ? all : all.filter((w) => lookOf(w) === kind);
   // Nothing left to pick: the address names none, so that it is never stale.
   const stale = asks.data !== undefined && shown.length === 0 && params.has("ask");
   useEffect(() => {
@@ -176,9 +186,9 @@ export function AttentionView() {
 }
 
 /** The title, the line of counts, and the choice of kind as segments, each with its count. */
-function Header({ asks, kind, onKind }: { asks: readonly WaitingSummary[]; kind: AskKind | undefined; onKind: (kind: AskKind | undefined) => void }) {
+function Header({ asks, kind, onKind }: { asks: readonly WaitingSummary[]; kind: ShownKind | undefined; onKind: (kind: ShownKind | undefined) => void }) {
   const count = (l: Look) => asks.filter((w) => lookOf(w) === l).length;
-  const parts = (["question", "plan", "handback"] as const)
+  const parts = (["question", "plan", "pull-request", "handback"] as const)
     .filter((l) => count(l) > 0)
     .map((l) => `${count(l)} ${count(l) === 1 ? LOOK[l].name.toLowerCase() : LOOK[l].plural}`);
   if (count("paused") > 0) parts.push(`${count("paused")} paused`);

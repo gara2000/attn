@@ -45,6 +45,14 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   // The ask in the list, and whole in the pane once picked.
   const picked = page.locator(`[data-pane][data-open-ask="${id}-1"]`);
   await expect(entry).toContainText("check it", { timeout: 30_000 });
+  // A hand-back with an open pull request is a kind of its own (task 440): a pull request, under Pull requests, not Hand-backs.
+  await expect(entry.locator("[data-field=ask-kind]")).toHaveText("Pull request");
+  await page.getByRole("button", { name: "Handback (0)" }).click();
+  await expect(page).toHaveURL(/\/attention\?kind=handback$/);
+  await expect(entry).toHaveCount(0);
+  await page.getByRole("button", { name: "Pull request (1)" }).click();
+  await expect(page).toHaveURL(new RegExp(`/attention\\?kind=pull-request&ask=${id}-1$`));
+  await expect(entry).toBeVisible();
 
   // The daemon asks GitHub as soon as the agent registers its pull request (task 396), not at its next
   // timed round: the head is known, and Approve offered, with no restart.
@@ -65,7 +73,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
 
   await page.goto(`${daemon.url}/attention`);
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
-  await expect(page).toHaveTitle("Attn");
+  await expect(page).toHaveTitle("Sameboard");
   await page.goto(daemon.url);
   await expect(page.locator(`[data-state=merging] [data-task="${id}"] [data-field=approved]`)).toHaveText("✓ Approved");
   await expect(page.locator(`[data-state=attention] [data-task="${id}"]`)).toHaveCount(0);
@@ -78,7 +86,7 @@ test("a pull request is approved on the task page, leaves the Attention screen, 
   await entry.getByRole("button").click({ timeout: 30_000 });
   await expect(picked.locator("[data-field=dismissal]")).toHaveText(reason, { timeout: 30_000 });
   await expect(picked.locator("[data-message]")).toContainText("check it");
-  await expect(page).toHaveTitle("(1) Attn");
+  await expect(page).toHaveTitle("(1) Sameboard");
   expect(sw("ask", "list")).toContain(reason);
   await page.goto(daemon.url);
   await expect(page.locator(`[data-task="${id}"]`)).toBeVisible();

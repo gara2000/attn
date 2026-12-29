@@ -19,8 +19,8 @@ const THINKING = `{"type":"assistant","message":{"model":"claude-sonnet-5-5","ro
 const TEXT = `{"type":"assistant","message":{"model":"claude-sonnet-5-5","role":"assistant","content":[{"type":"text","text":"Small, clear change.\\nImplementing directly."}],"usage":{"input_tokens":2,"output_tokens":45}},"session_id":"s1"}`;
 const BASH = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"npm run build 2>&1 | tail -3","description":"Build"}}]},"session_id":"s1"}`;
 const READ = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/work/src/cli.ts","limit":50}}]}}`;
-const ASK = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_3","name":"mcp__attn__ask","input":{"question":"Approve the plan?"}}]}}`;
-const DOC = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_4","name":"mcp__attn__doc_write","input":{"title":"Plan","body":"long body"}}]}}`;
+const ASK = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_3","name":"mcp__sameboard__ask","input":{"question":"Approve the plan?"}}]}}`;
+const DOC = `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_4","name":"mcp__sameboard__doc_write","input":{"title":"Plan","body":"long body"}}]}}`;
 const OK_RESULT = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"file contents"}]}}`;
 const FAILED = `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"<tool_use_error>Blocked: sleep 60</tool_use_error>\\nl2\\nl3\\nl4\\nl5\\nl6\\nl7","is_error":true,"tool_use_id":"toolu_1"}]}}`;
 const SUCCESS = `{"type":"result","subtype":"success","is_error":false,"duration_ms":152580,"num_turns":13,"result":"All done.","total_cost_usd":0.6219116,"usage":{"input_tokens":22}}`;
@@ -61,9 +61,11 @@ describe("renderer", () => {
     ]);
   });
 
-  it("names sameboard's tools without their prefix, the old mcp__switch__ one of logs from before the rename too", () => {
-    const old = ASK.replace("mcp__attn__ask", "mcp__switch__ask");
-    expect(render(ASK, old).map((b) => [b.tool, b.text])).toEqual([
+  it("names sameboard's tools without their prefix, the old mcp__attn__ and mcp__switch__ ones of logs from before the renames too", () => {
+    const attn = ASK.replace("mcp__sameboard__ask", "mcp__attn__ask");
+    const old = ASK.replace("mcp__sameboard__ask", "mcp__switch__ask");
+    expect(render(ASK, attn, old).map((b) => [b.tool, b.text])).toEqual([
+      ["ask", "ask Approve the plan?"],
       ["ask", "ask Approve the plan?"],
       ["ask", "ask Approve the plan?"],
     ]);

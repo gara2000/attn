@@ -7,7 +7,7 @@ import { setSetting, settingsQuery } from "./api.js";
  * same in every browser. `value` is the choice made on this visit, else the stored value, else
  * `fallback` (while it loads, or when the daemon has no such option). `choose` takes effect at
  * once and writes without waiting; a failed write is in `error` and the choice stays for the
- * visit, until the stored value changes (here or with `attn config`), which the page follows.
+ * visit, until the stored value changes (here or with `sameboard config`), which the page follows.
  * A new preference is an entry in SETTING_OPTIONS and a call of this hook.
  */
 export function usePageSetting(key: string, fallback: string) {

@@ -3727,8 +3727,8 @@ describe("config", () => {
             "A named server runs outside the confinement, with your full access, for every confined agent it is given to.\n",
         ),
       );
-      expect(run("task", "show", "1").out).toContain("\nPermissions: confined\n  MCP servers: attn, docs (user)\n");
-      expect(run("config", "set", "permissions.mcp-servers", "attn")).toEqual(refused("permissions.mcp-servers cannot hold attn: it is attn's own server, which every agent gets.\n"));
+      expect(run("task", "show", "1").out).toContain("\nPermissions: confined\n  MCP servers: sameboard, docs (user)\n");
+      expect(run("config", "set", "permissions.mcp-servers", "sameboard")).toEqual(refused("permissions.mcp-servers cannot hold sameboard: it is sameboard's own server, which every agent gets.\n"));
       expect(run("config", "set", "permissions.mcp-servers", "gone").err).toMatch(/^permissions\.mcp-servers cannot hold gone: no user-scope server of that name in .+\.claude\.json \(add it with claude mcp add --scope user, then set it again\)\.\n$/);
       run("config", "set", "permissions", "full", "--yes");
       expect(run("task", "show", "1").out).not.toContain("MCP servers");

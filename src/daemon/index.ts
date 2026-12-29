@@ -600,7 +600,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         return undefined;
       }
       worktree = join(home, "worktrees", `task-${task.id}`);
-      branch = type?.worktree === "detached" ? null : `attn/task-${task.id}`;
+      branch = type?.worktree === "detached" ? null : (task.branch ?? `sameboard/task-${task.id}`);
       // A reopened task's own branch, still recorded because its delete failed after the
       // close, carries its work: the worktree is added on it, and it is never deleted here.
       let kept = false;
@@ -1096,7 +1096,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         mcpServers: {
           // Confined: the named servers beside sameboard's, and nothing else (--strict-mcp-config).
           ...(confinement?.servers ?? {}),
-          attn: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
+          sameboard: { type: "http", url, headers: { Authorization: `Bearer ${token}` } },
         },
       }),
       { mode: 0o600 },

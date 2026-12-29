@@ -1,4 +1,4 @@
-# gitleaks' configuration: its default rules, and the fake secrets of attn's tests allowed by name.
+# gitleaks' configuration: its default rules, and the fake secrets of sameboard's tests allowed by name.
 # Run by `npm run check:secrets` (scripts/check-secrets.mjs) and by .github/workflows/secrets.yml.
 # Add a fake secret here by its exact text, never a path: a real secret beside it must still fail.
 # test/secrets-allowlist.test.ts fails when a fake Telegram token of test/ is not named here.

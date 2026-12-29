@@ -94,15 +94,8 @@ To restore a backup: stop the daemon, copy the backup over `sameboard.db` in the
 Sameboard was called attn.
 The old variables (`ATTN_HOME`, `ATTN_MODEL`, …) are no longer read: each one set prints `ATTN_X is ignored; use SAMEBOARD_X.` on stderr, so rename them in your shell profile.
 `ATTN_HOME` set without `SAMEBOARD_HOME` is refused by every command that opens the store, which says the store it would use instead and to set `SAMEBOARD_HOME` to the same value; `sameboard doctor`, `--version`, `--help` and `sameboard status --all` still run.
-With no `SAMEBOARD_HOME`, the data directory is `~/.sameboard`, else an existing `~/.attn` used in place.
-In it, the database is `sameboard.db`, else an existing `attn.db`, and backups named `attn-v…` before the rename count among the five kept.
-The list of running daemons is in `~/.local/state/sameboard/daemons`, else an existing `~/.local/state/attn/daemons`.
-While any of these old paths is used, `sameboard status` warns: `Warning: sameboard still uses paths from when it was called attn: …`.
-`sameboard move-store` moves them to the new names: the home, the database (with its `-wal` and `-shm`) and the list of daemons, leaving no `daemon.json` of the stopped daemon behind.
-It moves nothing while a daemon runs on the store (`sameboard stop` first), or while a task has a worktree in `~/.attn`, which git and the agent's Claude Code session know by its path: it lists those tasks with their state.
-An open one is finished or closed first.
-A closed one's worktree is removed by starting the daemon once; one kept for its uncommitted changes is removed with `git worktree remove --force <path>` in its repository.
-Tasks begun before the rename keep their `switch/task-<id>` branch; new tasks get `attn/task-<id>`, in either home.
+Backups named `attn-v…` before the rename count among the five kept.
+Tasks begun before the rename keep their `attn/task-<id>` or `switch/task-<id>` branch; new tasks get `sameboard/task-<id>`, in either home.
 
 ## Run it
 
@@ -451,7 +444,7 @@ A type added while sameboard runs is offered by the page after a reload, and to 
 
 Its agent gets sameboard's base instruction, then sameboard's opening (where it works), your opening text, step 1 reading the repository's rules, your phases in order, each a numbered step under its title, and the steps of its hand-back.
 Your text goes in as you wrote it: only its ends are trimmed and a phase's further lines indented under its step.
-A type that hands back a pull request works on the branch `attn/task-<id>` in a git repository, opens and registers its pull request, makes it green and hands back, as a builder does, without the builder's plan step (`plan.approval` does not act on it).
+A type that hands back a pull request works on the branch `sameboard/task-<id>` in a git repository, opens and registers its pull request, makes it green and hands back, as a builder does, without the builder's plan step (`plan.approval` does not act on it).
 A type that hands back a doc works in a worktree with no branch, or in the task's directory outside a repository, cannot register a pull request, and its hand-back is refused until the task has a doc titled exactly as the type says.
 A change to a type reaches each of its tasks at its next start or resume.
 A type cannot be removed while an open task has it, and what it hands back (a doc's title included) cannot change while an open task of it has started.
@@ -751,7 +744,7 @@ The view follows the latest line while you are at the bottom of the page; scroll
 On a task that waits for you (a question, a pause, a failure, a lead waiting for its slices), Activity shows what waits as one line, with the same words as the panel's heading on Conversation and a link **Open in Conversation**, so that the run starts right under it; the question, its decisions and its answer box are on Conversation, and a draft typed there is kept.
 It only reads: while the agent works the message box, with **Pause** and **Send now**, stays above it, and a message sent from there shows the agent's reaction in it.
 It asks the daemon for news only while it is chosen and the browser tab is shown, and carries on from where it was when you come back.
-The browser tab's title names the task too: `(2) demo#12 Fruit · attn` (the number of asks waiting stays in front; other screens say `attn`).
+The browser tab's title names the task too: `(2) demo#12 Fruit · Sameboard` (the number of asks waiting stays in front; other screens say `Sameboard`).
 Below 1024px there is one column: the left one first, full width, its details closed under **Details** until opened, then the right column, its switch first.
 
 The details are rows of an icon, a name and a value, those that can change first, then a hairline and the facts of the run:
@@ -808,7 +801,7 @@ A task's page shows its whole conversation, newest first (**Newest first ↓** a
 - the agent's questions, headed "Agent asked 3-1" with their kind as a small label; the open one is in the panel headed "Waiting for you", under the switch; one the task left without an answer says "Never answered";
 - the agent's notes, headed "Agent noted", with nothing to answer (a sighting is headed "Seen again by other#7");
 - your messages, tinted and set apart from the agent's cards: headed "You answered ask 3-1" when one answered a question, "You wrote" otherwise, "sent now" when it cut in, and whether the agent has it: "not handed over yet", or "handed over at 14:02" (an answer says "handed over" with no time, as sameboard knows only that the run carrying it has started);
-- an automatic answer of sameboard's, headed "Attn wrote", and an answer your task's lead wrote, headed "Answered by lead demo#9";
+- an automatic answer of sameboard's, headed "Sameboard wrote", and an answer your task's lead wrote, headed "Answered by lead demo#9";
 - sameboard's lines, such as "Paused by you", centred between two rules.
 
 The latest question is shown in full; older answered ones are folded to their header and the question's first line, their answers folded with them: **Show** at the right of the header opens one (**Fold** closes it again), **Expand all** opens them all and **Collapse** folds them again.
@@ -848,7 +841,7 @@ The box refuses a file of a wrong kind, over its limit, or a sixth, with the rea
 They go with Send, Send now, and an answer by choices (Accept all recommended included); Approve sends its answer alone.
 A file is judged by its content, not its name: anything else (an SVG, a text file named `.png`) is refused, as is a picture over 5 MB, a PDF over 10 MB, a sixth file, or files with no text, each with the reason and nothing sent.
 In the conversation, a picture shows under its message's text and a PDF is a link, named by its file, that opens it in a new tab; a file gone from the disk is said to be missing.
-The files are kept in `$SAMEBOARD_HOME/attachments/` (`~/.sameboard/attachments`), one per attachment, named by its number; they are never removed, and `sameboard move-store` carries them with the home.
+The files are kept in `$SAMEBOARD_HOME/attachments/` (`~/.sameboard/attachments`), one per attachment, named by its number; they are never removed.
 The agent sees what you attach: a picture goes to it in the message itself, after your text, so it sees it at once.
 A PDF is copied into the agent's own home (`runs/task-<n>.home/attachments/`), and your text, as the agent gets it, ends with a line naming it and the path its Read tool opens it at; a confined agent's file tools are opened on that directory alone.
 A path named in an earlier run still opens in a later run of the task, as every PDF you attached in its conversation is copied again at each run's start; if one can no longer be copied, the run's first message tells the agent its path no longer opens.
@@ -883,7 +876,8 @@ A click on a doc reads it in the pane in place of the question, with who last wr
 The doc read is in the address (`/attention?ask=12-1&read=4`) and is dropped when you pick another entry or change the kind.
 **Open in the viewer** opens the same doc in the viewer over the queue, as on a task page (see Docs in the page, below).
 An empty queue says "Nothing is waiting for you."
-Above the queue, a line counts what waits (`5 waiting for you: 2 questions, 2 plans, 1 hand-back`), and four choices narrow it to one kind of ask, each with how many wait: **All 5**, **Questions 2**, **Plans 2**, **Hand-backs 1** (read out as "All (5)", "Question (2)", "Plan (2)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
+Above the queue, a line counts what waits (`6 waiting for you: 2 questions, 2 plans, 1 pull request, 1 hand-back`), and five choices narrow it to one kind of ask, each with how many wait: **All 6**, **Questions 2**, **Plans 2**, **Pull requests 1**, **Hand-backs 1** (read out as "All (6)", "Question (2)", "Plan (2)", "Pull request (1)", "Handback (1)"), so you can take the quick ones in a row (every plan approval, say).
+A hand-back whose task has an open pull request is a **Pull request** in the queue, its row and pane marked so, and is kept apart from the other hand-backs (`/attention?kind=pull-request`); **Hand-backs** keeps the rest (a doc, findings, a task whose pull requests are all merged or closed), and the ask itself stays a `handback` everywhere else.
 The queue stays oldest first, the choice is kept in the address (`/attention?kind=plan`), and a kind with nothing waiting says so ("No plan is waiting for you.").
 Changing the kind picks the first entry of that kind.
 The count in the sidebar is always of the whole queue.
@@ -922,7 +916,7 @@ The agent gets the same plain sentences as from `sameboard task tell --pick` (`1
 If the task has asked something else since your screen was drawn, the choices are refused and nothing is sent.
 
 After any of these the ask leaves the queue and the next one is in place, without reloading.
-The sidebar shows how many asks and paused tasks wait on every screen, in a pill beside Attention, and the browser tab's title starts with it, `(2) attn`, so a tab left in the background says when it is your turn.
+The sidebar shows how many asks and paused tasks wait on every screen, in a pill beside Attention, and the browser tab's title starts with it, `(2) Sameboard`, so a tab left in the background says when it is your turn.
 A new ask appears within a few seconds; an ask answered from the command line disappears by itself.
 
 When the daemon refuses, the page says why under the box, in the words of the command line (`Ask 3-1 is already answered.`, `An agent is working on task 3; it can be closed once the agent hands it back.`), and what you typed stays.
@@ -1072,13 +1066,13 @@ Folders are set from the command line or by agents; editing a doc in the page ke
 ### Tasks in a git repository
 
 When a task's directory is inside a git repository, its agent never touches your checkout.
-The daemon gives the task a worktree of its own, `$SAMEBOARD_HOME/worktrees/task-<id>`, on a new branch `attn/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
-The daemon logs `Task 4: worktree <path> on attn/task-4`.
-A task begun before the rename to attn keeps its `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
+The daemon gives the task a worktree of its own, `$SAMEBOARD_HOME/worktrees/task-<id>`, on a new branch `sameboard/task-<id>` started from the remote's default branch (after a `git fetch`), or from your checkout's `HEAD` when there is no remote.
+The daemon logs `Task 4: worktree <path> on sameboard/task-4`.
+A task begun before the renames keeps its `attn/task-<id>` or `switch/task-<id>` branch and worktree, and its pull requests are still watched and merged.
 An `investigator` gets its worktree at the same commit but with no branch (`git worktree list` shows it `(detached HEAD)`; the daemon logs `Task 4: worktree <path> with no branch`).
 A task created in a subdirectory of the repository starts in the same subdirectory of the worktree.
 
-To look at the work, `cd` to the worktree, or from your checkout `git log attn/task-<id>` / `git checkout attn/task-<id>` (once the worktree is gone).
+To look at the work, `cd` to the worktree, or from your checkout `git log sameboard/task-<id>` / `git checkout sameboard/task-<id>` (once the worktree is gone).
 When the task is closed, the daemon removes the worktree if it has no uncommitted changes, then deletes the local branch if nothing on it would be lost: every commit is pushed (or already in your checkout's `HEAD`).
 The pushed branch on the remote is never touched.
 A worktree with changes, or a branch with unpushed commits, is kept, and the daemon says so.
@@ -1268,8 +1262,8 @@ The options:
 - `permissions.hosts`, `permissions.read`, `permissions.write` (for you, a repository or a project): lists of hosts a confined agent's commands can reach, and paths it can read and write, besides the built-in ones (see **Allowing a host or a path** under [Watching an agent](#watching-an-agent)).
   `set` adds one entry, `unset <key> <entry>` removes one, `unset <key>` empties that level's list; every level's entries add up, read at each run.
 - `permissions.mcp-servers` (for you, a repository or a project): a list of your own user-scope MCP servers, by name, that a confined agent gets beside sameboard's (see the confinement section under [Watching an agent](#watching-an-agent)).
-  `attn` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
-  Entries add up across levels like the other lists; `sameboard task show` of a confined task lists them (`MCP servers: attn, docs (user)`).
+  `sameboard` is refused, and so is a name not among the user-scope servers of your Claude Code configuration; setting one prints a line saying it runs outside the confinement, with your full access; no confirmation is asked.
+  Entries add up across levels like the other lists; `sameboard task show` of a confined task lists them (`MCP servers: sameboard, docs (user)`).
 - `task.start` (for you; `ready` or `backlog`, default `ready`): the state a task you create (`sameboard task create`, the New task form) starts in unless you say; `--backlog` and `--ready` say otherwise.
 - `project.dir` (for a project; none by default): the directory the New task form fills in when that project is chosen.
   It must be an existing directory, absolute or `~/…`, when it is set, and is kept as its absolute path; a directory gone since is still shown, and a task created with it is refused.
@@ -1388,7 +1382,7 @@ A tab that was given a notification but did not say within about 5 seconds that 
 A tab that showed one but whose word of it was lost on the way leaves `osascript` to show it as well: two banners, rare.
 A tab shows nothing older than its opening or its reconnection.
 The test's line then says `Shown by an open tab of this page: the browser confirmed it, so osascript was not used.`, or, when a tab was connected but the browser did not confirm it, that it did not and what to check, and that `osascript` was used instead.
-Under the browser's permission, a second line says whether this browser is listening to attn: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to attn failing with its status).
+Under the browser's permission, a second line says whether this browser is listening to sameboard: this tab is connected and shows the notifications, another tab of this browser does, or why none does (notifications not allowed, no page key, the request to sameboard failing with its status).
 The line is green when something was sent (a command that exited with 0, a tab that showed it, or `osascript` that exited with 0), and red when nothing was.
 Tested with Chrome and Chromium; other browsers may differ.
 
@@ -1589,25 +1583,26 @@ It records everything in a doc `Brief` on the task, in this order: `Outcome`, `C
 It adds a note to the task at each step it reaches and for each slice it releases.
 
 1. It reads the repository's `CLAUDE.md` (or `README.md`).
-2. It grounds the feature as a designer does; facts nobody has yet become its unknowns (step 9).
-3. It restates the outcome, with the one demonstration that shows the feature done ("Reached when: you have …"), and asks you to confirm it.
-4. It draws the boundaries (what is in, what is out, what must not change) and asks you to confirm them.
-5. It lists the decisions and asks the critical ones in rounds, as a designer does, then records each with why and what was rejected.
-6. It cuts the slices, each with a type, a model and what it depends on.
-7. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), which it asks you now, once, naming each slice in a line.
+2. It grounds the feature as a designer does; facts nobody has yet become its unknowns (step 8).
+3. It restates the outcome, with the one demonstration that shows the feature done ("Reached when: you have …"), proposes the boundaries (what is in, what is out, what must not change), and asks you to confirm both in one ask.
+4. It lists the decisions and asks the critical ones in rounds, as a designer does, then records each with why and what was rejected.
+5. It cuts the slices, each with a type, a model and what it depends on.
+6. It writes a contract per slice: acceptance criteria, "Test it yourself", out of scope, and the decisions its plan would need your approval for (a schema step, a dependency, a name you type or see, …), left open until step 9.
    Each acceptance criterion names the evidence that proves it: a test by name, a command and what it prints, or a picture of a named screen and state.
-8. It agrees with you what it may answer in your place; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
-9. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
-10. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief; those it cannot answer it asks you now.
-    Then it asks you to approve the Brief (a plan).
-11. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
-12. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and sameboard wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
+7. It writes a standard delegation, what it may answer in your place, which you confirm or correct when it reads the Brief back; whatever is agreed, it never approves a pull request, closes a slice, widens the scope or reverses a recorded decision.
+8. It lists the unknowns; a blocking one becomes an `investigator` slice that runs first, the slices it blocks depending on it.
+9. It rehearses: under each contract, the questions that slice's agent is expected to ask, answered from the Brief.
+   The contracts' open plan decisions and the questions the Brief cannot answer come to you together, in one ask, naming each slice in a line, and none when nothing is left.
+   Then it asks you to approve the Brief (a plan).
+   With one round of decisions, that is at most 4 stops before the first slice.
+10. Once you approve, it creates the slices, each description being its contract and naming the doc `Brief`, and makes Ready those that depend on nothing.
+11. It waits for its slices, on an ask of kind `waiting` that is never in your queue, and sameboard wakes it when a slice's agent asks, or a slice is merged, fails, or is closed or dropped by you.
     Only what it must act on wakes it: an ask still with it, a failure not yet retried, a merge, close or drop that leaves a slice to release or to rethink, or its last slice ending; the rest is told at its next wake.
-13. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
-14. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
+12. It answers each ask, or passes it on to you, with one note per answer saying what it rests on, then waits again.
+13. After a merge it reads what was merged, revises the contracts of the slices that depend on it, and releases those whose dependencies are all Done.
     A revision that changes what was agreed comes to you first, as a plan.
-15. It reports a failed slice to you, and asks what to do with the slices that depend on one you dropped.
-16. It hands back once every slice is Done, or earlier when you ask it to.
+14. It reports a failed slice to you, and asks what to do with the slices that depend on one you dropped.
+15. It hands back once every slice is Done, or earlier when you ask it to.
 
 ### A lead answers its slices first
 

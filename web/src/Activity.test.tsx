@@ -232,7 +232,7 @@ describe("following a Doing task", () => {
   it("says the connection was lost in the view while it retries", async () => {
     fakeRoute([answer(5, 2, [START, SAID], true), { fail: true }]);
     render(<Activity taskId={12} doing shown />);
-    expect((await screen.findByText("Lost the connection to attn: trying again.")).getAttribute("role")).toBe("status");
+    expect((await screen.findByText("Lost the connection to sameboard: trying again.")).getAttribute("role")).toBe("status");
     expect(kinds()).toEqual(["run-start", "text"]);
   });
 

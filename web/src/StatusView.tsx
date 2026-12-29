@@ -13,7 +13,7 @@ function awakeText(a: StatusResponse["awake"]): string {
   if (a.holding && a.mode === "always") return "Kept awake, always";
   // A daemon of an older build says no mode: it held only for agents.
   if (a.holding) return `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"}`;
-  if (a.unavailable === "off") return `Not kept awake (${a.offBy ?? "ATTN_KEEP_AWAKE=off"})`;
+  if (a.unavailable === "off") return `Not kept awake (${a.offBy ?? "SAMEBOARD_KEEP_AWAKE=off"})`;
   if (a.unavailable === "unavailable") return "Not kept awake (not available here)";
   return "Not kept awake (no agent is working)";
 }
@@ -56,7 +56,7 @@ function Row({ label, icon: Icon, children }: { label: string; icon: typeof Box;
   );
 }
 
-/** What `attn status` shows, from the data given: the daemon's facts as rows, then the open tasks per state. */
+/** What `sameboard status` shows, from the data given: the daemon's facts as rows, then the open tasks per state. */
 export function Status({ status }: { status: StatusResponse }) {
   // countOpenTasks counts each open task once ("with lead" and "approved" are left out of "attention"), so the sum is the open tasks.
   const total = status.counts.reduce((n, c) => n + c.count, 0);
@@ -72,7 +72,7 @@ export function Status({ status }: { status: StatusResponse }) {
         </Row>
         {status.installed !== status.build ? (
           <Row label="Installed" icon={Box}>
-            <span className="font-mono text-[13px]">{status.installed}</span>. Run: <code className="rounded bg-sunken px-1 font-mono text-[13px]">attn restart</code>
+            <span className="font-mono text-[13px]">{status.installed}</span>. Run: <code className="rounded bg-sunken px-1 font-mono text-[13px]">sameboard restart</code>
           </Row>
         ) : null}
         <Row label="Running since" icon={CalendarClock}>
@@ -120,7 +120,7 @@ export function Status({ status }: { status: StatusResponse }) {
 const meterTone = (percent: number) => (percent >= 90 ? "bg-danger" : percent >= 70 ? "bg-warn" : "bg-accent");
 const HEAD = "h-8 px-4 text-left text-xs font-medium text-ink-muted";
 
-/** What `attn usage` shows, from the data given: each limit of the Claude subscription, its share used, when it resets, when it was last seen. */
+/** What `sameboard usage` shows, from the data given: each limit of the Claude subscription, its share used, when it resets, when it was last seen. */
 export function Usage({ usage }: { usage: UsageResponse }) {
   if (usage.every((l) => l.seenAt === null)) {
     return (

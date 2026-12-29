@@ -1,5 +1,5 @@
 /**
- * The type of a task, as `attn task list` shows it: its emoji (from `GET /api/types`), larger than the
+ * The type of a task, as `sameboard task list` shows it: its emoji (from `GET /api/types`), larger than the
  * text so it reads at a glance, then its name. Unboxed and muted, so it
  * is never read as a state's colour.
  */

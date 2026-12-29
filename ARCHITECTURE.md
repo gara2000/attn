@@ -27,8 +27,7 @@ Status: working.
 Core owns:
 
 - The database file and every operation on it.
-- Where the data is and how the environment is read (`src/core/env.ts`): `SAMEBOARD_X` only, and `~/.sameboard`, `sameboard.db` else an existing `~/.attn`, `attn.db` used in place.
-- The old paths and their move (`src/core/old-store.ts`): which are in use, the warning of `sameboard status`, and `sameboard move-store`, refused while a daemon runs or a task has a worktree in the old home.
+- Where the data is and how the environment is read (`src/core/env.ts`): `SAMEBOARD_X` only, and `~/.sameboard`, `sameboard.db`.
 - The types a task can have (`src/core/task-types.ts`: each one's name, routine, deliverable and kind of worktree).
   A type may have no routine (ADR 0018): `human`, whose entry says `developer`, has no routine, deliverable, worktree or model, and is read through that one field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES`), never its name.
   Its tasks are moved by the developer (`startTask`, `readyTask` from Doing, `closeTask` from Doing), each move a `system` line (`STARTED_LINE`, `PUT_BACK_LINE`, `closedLine`, `REOPENED_LINE`); the claim and `interruptDoingTasks` leave them out, so the daemon never starts one.
@@ -210,7 +209,7 @@ The daemon owns:
 - The time limit on a head of queue's checks (task 104): the time it first waited for its checks alone is kept on the pull request's row (`startChecksWait` in the core), and checks still running the repository's `merge.checks-time-limit` minutes (default 30) after it dismiss the approval.
 - The system notifications (an ask recorded, a task failed, an approval dismissed, and, when chosen, a pull request seen merged and all quiet), and the test notification the Settings screen asks for.
 - The page listener (`src/daemon/page.ts`: Hono on 127.0.0.1, port 4747 or `SAMEBOARD_PORT`), serving:
-  Every route under `/api` but `/api/events` answers only a request that carries the page's key in `X-Attn-Key` (`protection` there; task 215): a random key per home, made by the daemon and kept in `page.key` (`ensurePageKey` in `src/daemon/control.ts`), which the CLI prints after `#key=` in the page's address and the page keeps in `localStorage` (`web/src/key.ts`).
+  Every route under `/api` but `/api/events` answers only a request that carries the page's key in `X-Sameboard-Key` (`protection` there; task 215): a random key per home, made by the daemon and kept in `page.key` (`ensurePageKey` in `src/daemon/control.ts`), which the CLI prints after `#key=` in the page's address and the page keeps in `localStorage` (`web/src/key.ts`).
   It is what tells the developer's browser from another program of the machine, such as a confined agent's command, which reaches 127.0.0.1 but reads nothing of the home.
   The confined settings name `page.key` in the sandbox's `denyRead` (`src/daemon/confinement.ts`), so it is hidden from commands in a store outside the home too.
   They name the whole data directory in `denyRead` too, as written and as resolved, and in `allowRead` only the run's working directory, `agent-cache` and the agent's own `runs/task-<n>.home` of it (`Machine.store` and `Machine.workingDirectory`, task 239), so the store is hidden from commands wherever it lies; no list of `permissions.read` or `.write` opens the store itself or `page.key` again.
@@ -285,7 +284,7 @@ Its actions are `POST`s to the API:
 - setting and resetting any setting at a level from the Settings screen, through the same two routes
 - adding, changing and removing a custom type (`POST /api/types`, `PATCH` and `DELETE /api/types/<name>`, keyed like every `/api` route), and reading one with the instructions its agent gets (`GET /api/types/<name>`, from `previewInstructions` in `src/daemon/instructions.ts`, which `type show --instructions` calls too)
 
-Every screen but the one of a browser without the page's key sits beside a sidebar (`web/src/App.tsx`): the screens, the projects (each opening the board on it, from `GET /api/projects` and the asks' count per project) and the connection mark, collapsed or not as the browser keeps it in `localStorage` (`attn.nav`).
+Every screen but the one of a browser without the page's key sits beside a sidebar (`web/src/App.tsx`): the screens, the projects (each opening the board on it, from `GET /api/projects` and the asks' count per project) and the connection mark, collapsed or not as the browser keeps it in `localStorage` (`sameboard.nav`).
 
 Its screens:
 
@@ -320,7 +319,8 @@ Its screens:
 - `Daemon → gh` (pull request state, head, base branch and checks, read, and two calls that write, the merge of an approved pull request at the approved commit and a reply in a review comment's thread posted for `reply_comment`, all through `src/daemon/github.ts`)
 - `Daemon → notifier program` (through `src/daemon/notify.ts`, given a title and a message as arguments and, to a `notify.command`, the event, the task, its name, the kind of ask and the task page's link as `SAMEBOARD_NOTIFY_*` variables, never the page's key)
 - `Page → Daemon → notifier program` (the Settings screen's button posts `POST /api/notify/test`, keyed like every `/api` route; the page listener calls back into the daemon, which sends one notification through `sendTest` in `src/daemon/notify.ts` and waits for the notifier's exit, with a time limit, to answer with what happened; the CLI makes no such request)
-- `Page → Daemon` for notifications (`POST /api/notify/next`, keyed like every `/api` route): the one tab of a browser that holds the Web Lock `attn-notifications` and whose browser allows notifications holds this request open, saying which notifications it showed, and is answered with what to show next (`web/src/notifications.ts`); the daemon keeps the tabs and the last 20 notifications in memory only (`BrowserNotices` in `src/daemon/browser-notices.ts`), and `/api/events` is not used for it.
+- `Page → Daemon` for notifications (`POST /api/notify/next`, keyed like every `/api` route): the one tab of a browser that holds the Web Lock `sameboard-notifications` and whose browser allows notifications holds this request open, saying which notifications it showed, and is answered with what to show next (`web/src/notifications.ts`).
+  The daemon keeps the tabs and the last 20 notifications in memory only (`BrowserNotices` in `src/daemon/browser-notices.ts`), and `/api/events` is not used for it.
 - `Page → Daemon` for a task's activity (`GET /api/tasks/<number>/activity`, keyed like every `/api` route): while the Activity view is chosen and the tab shown, the page asks for what follows the position of its last answer, held by the daemon while the task is Doing, with `fetch` as `web/src/notifications.ts` does (`useActivity` in `web/src/Activity.tsx`; task 384).
   A task not Doing is asked again only while answers bring blocks and once after the answer that says it left Doing; a run not started yet is asked again after a pause, and a failed request after a pause from the same position.
   `/api/events` and its refetch never restart it; the task's own `state` does.

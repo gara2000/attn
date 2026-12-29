@@ -96,7 +96,6 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `restart`
   - `stop`
   - `status`
-  - `move-store`
   - `daemon`
 - A task can have a title (`task create --title "<title>"`; `task edit <task-id> --title "<title>"` or `--no-title`, at any time while it is open).
   The limit is `MAX_TASK_TITLE` in `src/core/index.ts`, and the same number in the store's CHECK.
@@ -249,7 +248,6 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Environment variables:
   - Each is read through `env` in `src/core/env.ts`, and nowhere else: `SAMEBOARD_X` only; each old `ATTN_X` set is named on stderr as ignored (`ignoredOldVariables`).
     `ATTN_HOME` without `SAMEBOARD_HOME` is refused by every command that opens the store (`main` in `src/cli.ts`).
-    The home, the database file and the list of daemons fall back to an existing `~/.attn`, `attn.db` and `~/.local/state/attn` used in place, until `sameboard move-store` moves them (`src/core/old-store.ts`); `sameboard status` warns while one is used.
   - `SAMEBOARD_HOME` (data directory, default `~/.sameboard`; `vitest.config.ts` points it at a throwaway directory for every test run, removed when the run ends, so a test that sets no home never reaches `~/.sameboard`, and a test that sets its own puts back `RUN_HOME` from `test/run-home.ts`, never deletes the variable)
   - An agent's `SAMEBOARD_HOME` is a directory of its own, `runs/task-<id>.home`, holding `.sameboard-agent-home` and removed when the run ends (the daemon's `launch`).
     The CLI refuses to work in it: agents change sameboard only through the MCP tools, and set a `SAMEBOARD_HOME` of their own to try the CLI.
@@ -265,28 +263,28 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `SAMEBOARD_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; it takes `agents`, `adapter`, `always` and `on`, the old name of `agents`, too; `vitest.config.ts` sets it for every test run; `SAMEBOARD_KEEP_AWAKE_CMD` replaces `caffeinate`, given the same arguments, tests point it at `test/fixtures/fake-keep-awake.mjs`)
   - `SAMEBOARD_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `SAMEBOARD_NOTIFY_EVENT`, `SAMEBOARD_NOTIFY_TASK`, `SAMEBOARD_NOTIFY_TASK_NAME`, `SAMEBOARD_NOTIFY_KIND` and `SAMEBOARD_NOTIFY_URL` in its environment, set for it only and not read by sameboard; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
-  - `ask` (`mcp__attn__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which sameboard answers itself when a slice asks)
+  - `ask` (`mcp__sameboard__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which sameboard answers itself when a slice asks)
     Its `attachments`, as `note`'s, is a list of paths to pictures and PDFs inside the run's working directory, copied into the store with the entry (`readAttachments` in `src/daemon/endpoint.ts`, then the core's `checkAttachments`); one refused refuses the whole call, and a `waiting` ask takes none.
-  - `pull_request` (`mcp__attn__pull_request`, registers a pull request link on the calling task)
-  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__attn__doc_*`, reaching the calling task's project)
-  - `doc_edit` (`mcp__attn__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
-  - `create_task` (`mcp__attn__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
+  - `pull_request` (`mcp__sameboard__pull_request`, registers a pull request link on the calling task)
+  - the docs tools `doc_write`, `doc_read`, `doc_list` (`mcp__sameboard__doc_*`, reaching the calling task's project)
+  - `doc_edit` (`mcp__sameboard__doc_edit`, replaces one exact text of a doc of the calling task, or of the project with `scope: project`; refused when the text is absent, found more than once, unchanged by it, or the result is over `doc_write`'s limit)
+  - `create_task` (`mcp__sameboard__create_task`, creates a Backlog task recording the calling task as its creator; `title` names it, required; `depends_on` lists the numbers of the tasks it depends on, `type` its type, required)
     How many tasks one task may create, with `file_triage` counted, is the setting `agents.tasks-per-task`, read for the creating task at each call by `taskCreationLimit` in `src/core/index.ts`, and nowhere else.
   - `priority` on `create_task`, `file_triage` and `edit_task` is a level's name in lower case (`PRIORITIES` in `src/core/priority.ts`), optional.
     Left out, a task `create_task` makes from a task whose type leads (`isLead`) has its creator's priority at that moment, and any other task, a triage task included, is Medium.
     A priority given wins, and a lead's later change does not reach its slices (`createTaskForAgent` in `src/core/index.ts`).
-  - `file_triage` (`mcp__attn__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
-  - `triage_list`, `triage_read` and `triage_seen` (`mcp__attn__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
-  - `task_list` and `task_read` (`mcp__attn__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state, each conversation entry numbered; `task_read` with `part: "ask"` gives its heading and open ask alone, with `after: <entry number>` its heading and only the later entries; nothing is stored about what a caller read)
-  - `edit_task` (`mcp__attn__edit_task`, changes an open task of the calling task's project: its description, title, model, type, priority and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
-  - `ready_task` and `close_task` (`mcp__attn__ready_task`, `mcp__attn__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
-  - `note` (`mcp__attn__note`, adds a line to the calling task's conversation without stopping the agent)
+  - `file_triage` (`mcp__sameboard__file_triage`, files a Backlog task marked triage from a title, a description and a type, required; when the description is close to an open triage task it files nothing and names it, unless `confirm` is true)
+  - `triage_list`, `triage_read` and `triage_seen` (`mcp__sameboard__triage_*`: the open triage tasks of every project, one in full, and a sighting added to one, a note in its conversation recording the calling task, from which the count of sightings is worked out)
+  - `task_list` and `task_read` (`mcp__sameboard__task_*`: the tasks of the calling task's project, open ones or with `closed` all, and one in full, in any state, each conversation entry numbered; `task_read` with `part: "ask"` gives its heading and open ask alone, with `after: <entry number>` its heading and only the later entries; nothing is stored about what a caller read)
+  - `edit_task` (`mcp__sameboard__edit_task`, changes an open task of the calling task's project: its description, title, model, type, priority and dependencies, under the rules of `task edit`; `null` clears a field, `depends_on: []` the list)
+  - `ready_task` and `close_task` (`mcp__sameboard__ready_task`, `mcp__sameboard__close_task`: a Backlog task of the calling task's project made Ready, and a task of it closed as Done or, with `drop`, Dropped, under the rules of `task ready` and `task close`, never the calling task itself; each description says to use it only when the developer asked)
+  - `note` (`mcp__sameboard__note`, adds a line to the calling task's conversation without stopping the agent)
     It takes `attachments` as `ask` does.
-  - `check_log` (`mcp__attn__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
-  - `reply_comment` (`mcp__attn__reply_comment`: a reply in the thread of a comment on a line or a file that sameboard sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
+  - `check_log` (`mcp__sameboard__check_log`: the failed checks of the calling task's open pull requests, or of the one `url` names, each with its log fetched by the daemon, `failedCheckLog` in `src/daemon/github.ts`, and cut by `cutLog` in `src/daemon/endpoint.ts`; told of by the CI nudge and the green step)
+  - `reply_comment` (`mcp__sameboard__reply_comment`: a reply in the thread of a comment on a line or a file that sameboard sent to the calling task, posted by the daemon, `replyToComment` in `src/daemon/github.ts`, with the line `🤖 AI generated` added; refused for an empty text, one over `MAX_REPLY` characters, or a comment not sent to that task)
     It is refused for a comment whose thread already ends with sameboard's reply after it (`replyTarget` in `src/core/index.ts`).
     When its time limit runs out it says the outcome is unknown, and the comment's `reply_tried_at` stays set until the next check reads a reply ending with the footer in that thread, kept as sameboard's (`recordReviewComments`).
-  - `answer_task` and `pass_to_developer` (`mcp__attn__answer_task`, `mcp__attn__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
+  - `answer_task` and `pass_to_developer` (`mcp__sameboard__answer_task`, `mcp__sameboard__pass_to_developer`: a lead answers the open ask of a task it created, so that its agent resumes, or passes it on to the developer with a recommendation; both refused unless the calling task is a `lead` and the task named was created by it)
     `answer_task` takes `verdict`, `approved` or `sent_back` (`VERDICTS` in `src/core/index.ts`), required for a plan or a hand-back and refused for a question; the refusal names the argument and its values (`VerdictRequiredError`), so a lead started before it recovers in the same turn.
 
 ## Conventions
@@ -309,7 +307,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Its right column's panel of what waits is `ask-panel` (edged in Attention's colour, with `ask-failed`, `ask-held` or `ask-lead` for another edge).
   Attention's choice of kind uses `segmented` and `segment` with a `count-pill` in each, and the rule `.segment[aria-pressed="true"] .count-pill` keeps the pressed segment's count on `surface`.
   Screens and marks name its tokens (`bg-surface`, `text-ink-muted`, `bg-state-done`, …) and never a colour, a font or a shadow of their own; one the theme lacks is added there.
-- Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Attn-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.
+- Every route under `/api` of the page listener answers only a request carrying the page's key (`X-Sameboard-Key`, checked by `protection` in `src/daemon/page.ts`), `/api/events` alone left out, so it must never carry data.
   The key reaches a browser only through the home (`page.key`, `ensurePageKey` in `src/daemon/control.ts`) and the address the CLI prints (`keyedAddress`): never serve it, log it or write it to `daemon.json`.
   A confined run is refused the file by name (`hidden` of `readMachine`, `denyRead` in `src/daemon/confinement.ts`), since the read block hides only the home and the common mount points; a copy of the key anywhere else would not be.
   A test's requests carry it through `test/page-key.ts`; the browser flows through `e2e/playwright.config.ts`, `e2e/key.spec.ts` alone going the way a browser gets it.

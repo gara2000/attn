@@ -758,7 +758,7 @@ describe("sameboard phone pair, with a daemon", () => {
     const { pageUrl } = JSON.parse(info) as { pageUrl: string };
     const key = readFileSync(join(home, "page.key"), "utf8").trim();
     for (const route of ["/api/settings", "/api/status", "/api/asks", "/api/tasks", "/api/projects"]) {
-      const body = await (await fetch(pageUrl + route, { headers: { "X-Attn-Key": key } })).text();
+      const body = await (await fetch(pageUrl + route, { headers: { "X-Sameboard-Key": key } })).text();
       expect(body).not.toContain(TOKEN);
     }
   });

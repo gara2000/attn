@@ -215,7 +215,6 @@ import { versionString } from "./version.js";
 import { checkPrerequisites, line as checkLine, type Check } from "./daemon/prerequisites.js";
 import { env, ignoredOldVariables } from "./core/env.js";
 import { APPROVED } from "./core/approval.js";
-import { moveStore, MoveStoreRefusedError, oldPaths, oldPathsWarning } from "./core/old-store.js";
 import { confirmByTyping } from "./confirm.js";
 import {
   addCustomType,
@@ -421,7 +420,7 @@ const helpText = (types: string): string => `Usage:
                                   its opening text and phases in full
   sameboard type show <name> --instructions
                                   The instructions its agent gets, exactly, as
-                                  in a worktree (a branch written attn/task-<id>)
+                                  in a worktree (a branch written sameboard/task-<id>)
   sameboard type edit <name> [--instructions <file>] [--phase "<title>" <file> …] [--hands-back pull-request|doc] [--doc-title "<title>"] [--summary "<line>"] [--icon <emoji>]
                                   Change what is given of a type of yours; the
                                   phases given replace them all
@@ -473,12 +472,6 @@ const helpText = (types: string): string => `Usage:
                                   task create puts a task), whether its daemon
                                   runs, its version, the web page's address,
                                   and how many open tasks are in each state
-  sameboard move-store          Move the data from the paths of when sameboard was
-                                  called attn (~/.attn, attn.db,
-                                  ~/.local/state/attn) to the new ones, which
-                                  sameboard status warns about. Refused while the
-                                  daemon runs (sameboard stop first) or while a task
-                                  has a worktree in ~/.attn: nothing is moved
   sameboard status --all        Every sameboard daemon of yours running on this
                                   machine, one line each: its pid, when it
                                   started, its version, its store, its page and
@@ -1145,8 +1138,7 @@ function showStatus(): number {
       ? "Not running.\n"
       : `Running (pid ${running.pid}) since ${localMinute(running.startedAt)}, ${running.version}${
           limit === undefined ? "" : `, up to ${limit} agent${limit === 1 ? "" : "s"}`
-        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`) +
-      oldPathsWarning(oldPaths()),
+        }\n${installedLine(running.version, versionString())}${pageLine(running)}${awakeLine(running.awake)}`),
   );
   if (db === undefined) return 0;
   const counts = countOpenTasks(db);
@@ -1364,7 +1356,7 @@ async function main(argv: string[]): Promise<number> {
   // `doctor` opens no store and reads nothing of the home, so it works in an agent's home too.
   if (argv[0] !== "doctor" && isAgentHome(sameboardHome())) {
     process.stderr.write(
-      "This is an agent's home: agents change sameboard only through the MCP tools (mcp__attn__*), never the sameboard command.\n" +
+      "This is an agent's home: agents change sameboard only through the MCP tools (mcp__sameboard__*), never the sameboard command.\n" +
         "To try the command in a test, set SAMEBOARD_HOME to a directory of your own.\n",
     );
     return 1;
@@ -1931,7 +1923,7 @@ async function main(argv: string[]): Promise<number> {
       if (added.read.length > 0) lines.push(`  Readable added: ${entriesText(added.read)}`);
       if (added.write.length > 0) lines.push(`  Writable added: ${entriesText(added.write)}`);
       // sameboard's own server always; the person's own ones named for it, when any.
-      if (servers.length > 0) lines.push(`  MCP servers: attn, ${entriesText(servers)}`);
+      if (servers.length > 0) lines.push(`  MCP servers: sameboard, ${entriesText(servers)}`);
     }
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
@@ -2594,27 +2586,6 @@ async function main(argv: string[]): Promise<number> {
     } finally {
       db.close();
     }
-  }
-
-  if (command === "move-store") {
-    if (rest.length > 0) {
-      process.stderr.write("Usage: sameboard move-store\n");
-      return 1;
-    }
-    let moved;
-    try {
-      moved = moveStore();
-    } catch (err) {
-      if (!(err instanceof MoveStoreRefusedError)) throw err;
-      process.stderr.write(`${err.message}\n`);
-      return 1;
-    }
-    process.stdout.write(
-      moved.length === 0
-        ? `Nothing to move: sameboard uses ${sameboardHome()}.\n`
-        : moved.map((p) => `Moved ${p.from} to ${p.to}.\n`).join(""),
-    );
-    return 0;
   }
 
   if (command === "try") {

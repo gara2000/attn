@@ -7,7 +7,7 @@ import { makeRunDir } from "./test/daemons.js";
 
 // Every test and every CLI process or daemon a test starts lands in this directory: `home` is the data directory
 // unless the test names its own, `tmp` is where tmpdir() puts those. test/global-setup.ts removes it when the run
-// ends. Never the developer's real ~/.sameboard or ~/.attn.
+// ends. Never the developer's real ~/.sameboard.
 // The config is evaluated more than once in a run (in the main process and in its children), so the first
 // evaluation names the directory in the environment and the others reuse it.
 const runDir = (process.env.SAMEBOARD_RUN_HOME ??= makeRunDir());

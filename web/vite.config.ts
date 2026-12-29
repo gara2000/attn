@@ -5,7 +5,7 @@ import { defineConfig } from "vite";
 import { env } from "../src/core/env.js";
 import { thirdPartyNotices } from "../scripts/third-party-notices.mjs";
 
-// `npm run dev:web` forwards /api to a running daemon, on ATTN_PORT like the daemon.
+// `npm run dev:web` forwards /api to a running daemon, on SAMEBOARD_PORT like the daemon.
 const daemon = `http://127.0.0.1:${env("PORT") || 4747}`;
 
 export default defineConfig({

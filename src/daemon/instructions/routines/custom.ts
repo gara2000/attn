@@ -7,7 +7,7 @@ import { PULL_REQUEST } from "../blocks/pull-request.js";
 import { READ_RULES } from "../blocks/read-rules.js";
 import { CODE_CLOSING } from "./code.js";
 
-// The routine of a custom type (ADR 0016, decision 3): attn's frame around the
+// The routine of a custom type (ADR 0016, decision 3): sameboard's frame around the
 // developer's text. The opening says where the agent works, then the type's opening
 // text; step 1 reads the repository's rules; then the type's phases, in order; then the
 // steps of its hand-back: for a pull request the code routine's last three, for a doc

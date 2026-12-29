@@ -266,6 +266,41 @@ describe("RailActions", () => {
     expect(status.textContent).toBe("Reopened demo#7. Held again until it is Done: demo#9 Next step.");
   });
 
+  it("confirms a reopen only once the preview is read again, never sending the reopen while it is on its way (task 413)", async () => {
+    // Every request in order, and the preview's answer held while `held` is set.
+    const order: string[] = [];
+    let held: (() => void) | undefined;
+    const stub = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      order.push(`${init?.method ?? "GET"} ${path}`);
+      if (path === "/api/tasks/7/reopen-preview" && init?.method !== "POST") {
+        await new Promise<void>((resolve) => (held = resolve));
+      }
+      return stub(path, init);
+    });
+    renderRail("done");
+    click("Reopen");
+    held!();
+    const first = await screen.findByRole("group", { name: "Confirm reopen" });
+    await waitFor(() => expect(within(first).getByText(/demo#9 Next step/)).toBeTruthy());
+    click("Cancel");
+    held = undefined;
+    click("Reopen");
+    // Opened again, the preview kept from the first opening is read again: until it answers, the reopen waits.
+    await waitFor(() => expect(held).toBeDefined());
+    const yes = screen.getByRole("button", { name: "Yes, reopen" }) as HTMLButtonElement;
+    expect(yes.disabled).toBe(true);
+    click("Yes, reopen");
+    expect(posts).toEqual([]);
+    held!();
+    await waitFor(() => expect(yes.disabled).toBe(false));
+    click("Yes, reopen");
+    await screen.findByRole("status");
+    const sent = order.indexOf("POST /api/tasks/7/reopen");
+    expect(sent).toBeGreaterThan(-1);
+    expect(order.slice(sent).filter((r) => r.includes("reopen-preview"))).toEqual([]);
+  });
+
   it("offers no Reopen on an open task", () => {
     renderRail("attention");
     expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();

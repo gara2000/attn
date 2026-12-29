@@ -793,11 +793,12 @@ describe("the MCP servers named for confined agents (ADR 0013, decision 4; busin
     expect(settingValue(db, SERVERS, USER)).toEqual({ value: [], origin: { kind: "default" } });
   });
 
-  it("takes the name of a user-scope server of Claude Code's configuration, never attn's own, and nothing else", () => {
-    config({ docs: { type: "http", url: "https://x.dev/mcp" }, ATTN: { command: "x" } });
+  it("takes the name of a user-scope server of Claude Code's configuration, never sameboard's own, and nothing else", () => {
+    config({ docs: { type: "http", url: "https://x.dev/mcp" }, SAMEBOARD: { command: "x" }, attn: { command: "x" } });
     expect(setSetting(db, SERVERS, " docs ", USER)).toEqual(["docs"]);
-    expect(refusal("attn")).toBe("permissions.mcp-servers cannot hold attn: it is attn's own server, which every agent gets.");
-    expect(refusal("ATTN")).toBe("permissions.mcp-servers cannot hold ATTN: it is attn's own server, which every agent gets.");
+    expect(refusal("sameboard")).toBe("permissions.mcp-servers cannot hold sameboard: it is sameboard's own server, which every agent gets.");
+    expect(refusal("SAMEBOARD")).toBe("permissions.mcp-servers cannot hold SAMEBOARD: it is sameboard's own server, which every agent gets.");
+    expect(setSetting(db, SERVERS, "attn", USER)).toEqual(["docs", "attn"]);
     expect(refusal("my server")).toBe('permissions.mcp-servers takes the name of an MCP server (letters, digits, - and _), not "my server".');
     expect(refusal("../x")).toMatch(/^permissions\.mcp-servers takes the name of an MCP server/);
     expect(refusal("other")).toBe(

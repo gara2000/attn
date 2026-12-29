@@ -96,7 +96,7 @@ export const WORKTREE_SETUP_NOTICE =
   "The command runs in each new worktree of the repository, unconfined, with your own permissions.";
 
 /** The name of sameboard's own server in an agent's MCP configuration, which no entry may take. */
-export const ATTN_SERVER = "attn";
+export const SAMEBOARD_SERVER = "sameboard";
 
 /** The permission levels an agent runs at (ADR 0013, decision 10). */
 export type PermissionLevel = "confined" | "full";
@@ -551,7 +551,7 @@ export function checkEntry(option: SettingOption, text: string): string {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
       throw new SettingValueError(option, `takes the name of an MCP server (letters, digits, - and _), not "${value}".`);
     }
-    if (value.toLowerCase() === ATTN_SERVER) throw new SettingValueError(option, `cannot hold ${value}: it is attn's own server, which every agent gets.`);
+    if (value.toLowerCase() === SAMEBOARD_SERVER) throw new SettingValueError(option, `cannot hold ${value}: it is sameboard's own server, which every agent gets.`);
     return value;
   }
   if (option.entries?.kind === "host") {
