@@ -61,7 +61,7 @@ const notified = () => readFileSync(join(daemon.home, "notified.jsonl"), "utf8")
 test("the Settings screen shows the browser's state, and a test notification is shown by the tab, a click landing on Settings", async ({ page }) => {
   await page.goto(`${daemon.url}/settings`);
   await expect(page.getByTestId("notify-browser")).toContainText("allowed");
-  await expect(page.getByTestId("notify-listening")).toContainText("Listening: this tab is connected to attn");
+  await expect(page.getByTestId("notify-listening")).toContainText("Listening: this tab is connected to sameboard");
   await page.getByRole("button", { name: "Send a test notification" }).click();
   await expect(page.getByTestId("notify-test").getByRole("status")).toContainText("Shown by an open tab of this page: the browser confirmed it.");
   // The notify.command ran too (decision 6).
@@ -81,7 +81,7 @@ test("the Settings screen shows the browser's state, and a test notification is 
 
 test("a notification the browser does not confirm is not said to be shown: the line says what to check", async ({ page }) => {
   await page.goto(`${daemon.url}/settings`);
-  await expect(page.getByTestId("notify-listening")).toContainText("Listening: this tab is connected to attn");
+  await expect(page.getByTestId("notify-listening")).toContainText("Listening: this tab is connected to sameboard");
   await page.evaluate(() => Object.assign(window, { notificationOutcome: "error" }));
   await page.getByRole("button", { name: "Send a test notification" }).click();
   const line = page.getByTestId("notify-test").getByRole("status");

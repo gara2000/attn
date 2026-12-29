@@ -62,7 +62,7 @@ test("a slice's ask is with its lead in its own column, the lead's answer is the
   await expect(slice.locator("[data-field=with-lead]")).toHaveText("with its lead default#1");
   await expect(page.locator('[data-state=attention] [data-task="2"]')).toHaveCount(0);
   await expect(page.locator('[data-state=doing] [data-task="1"] [data-field=leading]')).toHaveText("leading: 0 of 1 slices done");
-  await expect(page).toHaveTitle("Attn");
+  await expect(page).toHaveTitle("Sameboard");
 
   // The lead answers: the slice leaves With lead for Doing without a reload, and the column goes with it.
   await goOn(1, 3);

@@ -595,7 +595,7 @@ async function settingsChecks(page, base, scheme) {
   const ready = (path) => page.goto(base + path).then(() => page.locator("[data-setting=model]").waitFor());
   for (const width of [700, 820, 900, 1024, 1440, 1680]) {
     for (const collapsed of [false, true]) {
-      for (const path of ["/settings", "/settings?project=attn"]) {
+      for (const path of ["/settings", "/settings?project=sameboard"]) {
         await page.setViewportSize({ width, height: HEIGHT });
         await ready(path);
         if (collapsed) await page.getByRole("button", { name: "Collapse the sidebar" }).click();
@@ -787,7 +787,7 @@ async function settingsChecks(page, base, scheme) {
   await row("permissions").getByRole("button", { name: "Cancel" }).focus();
   await page.keyboard.press("Enter");
   await expect("after the editor's Cancel", "Change");
-  await ready("/settings?project=attn");
+  await ready("/settings?project=sameboard");
   await row("permissions.hosts").getByRole("button", { name: "Add" }).focus();
   await page.keyboard.press("Enter");
   await expect("after Add", "Entry to add to permissions.hosts");
@@ -880,12 +880,12 @@ const statusData = (mode, options = {}) => async (page) => {
       j.counts.sort((x, y) => order.indexOf(x.state) - order.indexOf(y.state));
     }
     if (options.real) {
-      j.home = "/Users/firas.gara/work/agentic-workspace/switch-home/some-very-long-directory-name/another-long-directory-name/and-one-more-for-length/attn-data-home";
+      j.home = "/Users/firas.gara/work/agentic-workspace/switch-home/some-very-long-directory-name/another-long-directory-name/and-one-more-for-length/sameboard-data-home";
       j.maxAgents = 10;
       j.awake = { holding: false, agents: 0, unavailable: "off", offBy: "SAMEBOARD_KEEP_AWAKE=off" };
-      j.installed = "attn 0.2.0 (4c1e9aa)";
+      j.installed = "sameboard 0.2.0 (4c1e9aa)";
     } else if (mode === "limit") {
-      j.installed = "attn 0.2.0 (4c1e9aa)";
+      j.installed = "sameboard 0.2.0 (4c1e9aa)";
       j.awake = { holding: true, agents: 3 };
     }
     await route.fulfill({ response: r, json: j });
@@ -1300,14 +1300,14 @@ async function typesChecks(page, base, scheme) {
 
 /** One scheme's run, in a process of its own: its home, its daemon, its sample data, its browser; its results go to the parent. */
 async function main(only) {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "attn-screenshots-")));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "sameboard-screenshots-")));
   // The parent removes the home and stops its daemon if this process ends without doing it.
   process.send({ home });
   const work = join(home, "work");
   mkdirSync(work);
   const git = (...args) => spawnSync("git", args, { cwd: work, encoding: "utf8" });
   git("init", "-q", "-b", "main");
-  git("-c", "user.name=Attn", "-c", "user.email=attn@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
+  git("-c", "user.name=Sameboard", "-c", "user.email=sameboard@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
   writeFileSync(join(home, "page.key"), KEY + "\n", { mode: 0o600 });
   const env = { ...process.env };
   for (const name of SETTING_VARIABLES) delete env[name];
@@ -1319,14 +1319,14 @@ async function main(only) {
     SAMEBOARD_GH_BIN: join(ROOT, "test", "fixtures", "fake-gh.mjs"),
     SAMEBOARD_NOTIFY: "off",
     SAMEBOARD_KEEP_AWAKE: "off",
-    // The sample's checkout has a GitHub remote, so that the repository acme/attn is seen; a fetch from it fails at once instead of reaching the network.
+    // The sample's checkout has a GitHub remote, so that the repository acme/sameboard is seen; a fetch from it fails at once instead of reaching the network.
     GIT_ALLOW_PROTOCOL: "file",
     FAKE_AGENT_RECORD: join(home, "agent-record.jsonl"),
     FAKE_AGENT_RUNS: JSON.stringify(RUNS),
   });
   const cli = (...args) => {
     const r = spawnSync(process.execPath, [CLI, ...args], { cwd: work, env, encoding: "utf8" });
-    if (r.status !== 0) throw new Error(`attn ${args.join(" ")}: ${r.stderr}`);
+    if (r.status !== 0) throw new Error(`sameboard ${args.join(" ")}: ${r.stderr}`);
     return r.stdout;
   };
   const daemon = spawn(process.execPath, [CLI, "daemon", "--skip-checks"], { cwd: work, env, stdio: "ignore" });
@@ -1357,15 +1357,15 @@ async function main(only) {
     };
     const state = async (id) => (await api(`/api/tasks/${id}`)).state;
 
-    const create = (description, ...flags) => Number(/(\d+)/.exec(cli("task", "create", "--backlog", ...(flags.includes("--project") ? [] : ["--project", "attn"]), ...flags, description))[1]);
+    const create = (description, ...flags) => Number(/(\d+)/.exec(cli("task", "create", "--backlog", ...(flags.includes("--project") ? [] : ["--project", "sameboard"]), ...flags, description))[1]);
     const run = async (id, settled) => {
       cli("task", "ready", String(id));
       await until(`task ${id} to settle`, async () => settled(await state(id)));
     };
 
-    // Before the runs: the repository acme/attn is seen when a task runs in it, for the Settings screen's Repository level.
-    git("remote", "add", "origin", "https://github.com/acme/attn.git");
-    cli("project", "add", "attn");
+    // Before the runs: the repository acme/sameboard is seen when a task runs in it, for the Settings screen's Repository level.
+    git("remote", "add", "origin", "https://github.com/acme/sameboard.git");
+    cli("project", "add", "sameboard");
     cli("project", "add", "website");
     // Projects: active and archived, one of each with a long name; docs-site has an open task, so its archiving is refused.
     for (const name of ["docs-site", "mobile-app", "customer-research-interviews", "old-cli", "legacy-billing-migration-2019"]) cli("project", "add", name);
@@ -1429,7 +1429,7 @@ async function main(only) {
     create("Pick a font for the website.", "--type", "designer", "--project", "website", "--title", "Website typography", "--priority", "high");
     create("Write the getting started page.", "--type", "builder", "--project", "docs-site", "--title", "Getting started");
     // Closed: two Done, two Dropped.
-    for (const [title, drop] of [["Rename switch to attn", false], ["Self-host the fonts", false], ["A sidebar navigation", true], ["A switch for dark mode", true]]) {
+    for (const [title, drop] of [["Rename switch to sameboard", false], ["Self-host the fonts", false], ["A sidebar navigation", true], ["A switch for dark mode", true]]) {
       const id = create(`${title}.`, "--type", "builder", "--title", title);
       cli("task", "close", String(id), ...(drop ? ["--drop"] : []));
     }
@@ -1449,7 +1449,7 @@ async function main(only) {
     // A doc of the project, and one of the plan's task.
     const docFile = join(home, "doc.md");
     writeFileSync(docFile, DOC);
-    cli("doc", "add", "--title", "Brief", "--project", "attn", "--folder", "design", "--file", docFile);
+    cli("doc", "add", "--title", "Brief", "--project", "sameboard", "--folder", "design", "--file", docFile);
     cli("doc", "add", "--title", "Plan", "--task", String(plan), "--file", docFile);
     // Docs (the explorer): docs in folders, task docs, a long doc, a long title; website has none.
     const SAMPLE = [
@@ -1468,9 +1468,9 @@ async function main(only) {
     ];
     for (const [title, folder, task, body] of SAMPLE) {
       writeFileSync(docFile, body);
-      cli("doc", "add", "--title", title, ...(task === null ? ["--project", "attn"] : ["--task", String(task)]), ...(folder === null ? [] : ["--folder", folder]), "--file", docFile);
+      cli("doc", "add", "--title", title, ...(task === null ? ["--project", "sameboard"] : ["--task", String(task)]), ...(folder === null ? [] : ["--folder", folder]), "--file", docFile);
     }
-    const docList = await api("/api/projects/attn/docs");
+    const docList = await api("/api/projects/sameboard/docs");
     const docNumber = (title) => docList.find((d) => d.title === title).id;
     const docId = docNumber("0005 Web page stack");
     const taskDocId = docNumber("Plan");
@@ -1539,8 +1539,8 @@ async function main(only) {
         set("Dev server port", { approved: true, mergeQueue: "2nd to merge", mergePlace: 2 });
         set("Attachment storage", { approved: true, mergeQueue: "next to merge", mergePlace: 1 });
         set("Settings in the new theme", { withLead: ref, lead: ref });
-        set("Task page in the new theme", { heldBy: [{ id: 17, project: "attn", state: "dropped", title: "A sidebar navigation" }] });
-        set("Website typography", { modelUsed: "sonnet", filedBy: { id: 1, project: "attn" }, seen: 3 });
+        set("Task page in the new theme", { heldBy: [{ id: 17, project: "sameboard", state: "dropped", title: "A sidebar navigation" }] });
+        set("Website typography", { modelUsed: "sonnet", filedBy: { id: 1, project: "sameboard" }, seen: 3 });
         await route.fulfill({ response, json: tasks });
       });
       await page.reload();
@@ -1553,7 +1553,7 @@ async function main(only) {
       await page.route((u) => u.pathname === `/api/tasks/${plan}`, async (route) => {
         const response = await route.fetch();
         const task = await response.json();
-        Object.assign(task, { permissions: "full", priority: "highest", filedBy: { id: 1, project: "attn" }, seen: 3 });
+        Object.assign(task, { permissions: "full", priority: "highest", filedBy: { id: 1, project: "sameboard" }, seen: 3 });
         await route.fulfill({ response, json: task });
       });
       await page.reload();
@@ -1582,9 +1582,9 @@ async function main(only) {
           if (m.kind === "developer" && m.answers) m.answers = bump(m.answers);
         }
         t.conversation = [...extra, ...t.conversation];
-        if (t.state !== "failed") t.pullRequests = [{ url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }];
+        if (t.state !== "failed") t.pullRequests = [{ url: "https://github.com/sameboard/sameboard/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }];
         t.usage = t.usage ?? "1.2M tokens, about $4.10";
-        t.branch = t.branch ?? `attn/task-${id}`;
+        t.branch = t.branch ?? `sameboard/task-${id}`;
         await route.fulfill({ response, json: t });
       });
       await page.reload();
@@ -1609,28 +1609,28 @@ async function main(only) {
     };
     // A lead waiting for its slices with every mark, two dependencies (one on a dropped task), a doc, a PDF attached, and five slices.
     const leadTask = changed(plan, (t) => {
-      Object.assign(t, { type: "lead", leadWaiting: true, filedBy: { id: 2, project: "attn" }, seen: 3, permissions: "full" });
+      Object.assign(t, { type: "lead", leadWaiting: true, filedBy: { id: 2, project: "sameboard" }, seen: 3, permissions: "full" });
       t.slices = [
-        { id: 21, project: "attn", title: "Shell: the sidebar", state: "done", withLead: false, approved: false, held: false },
-        { id: 22, project: "attn", title: "Marks: state icons and chevrons", state: "done", withLead: false, approved: false, held: false },
-        { id: 23, project: "attn", title: "Board: sections and cards", state: "attention", withLead: true, approved: false, held: false },
-        { id: 24, project: "attn", title: "Board: the pinned bar", state: "ready", withLead: false, approved: true, held: true },
-        { id: 25, project: "attn", title: "Board: the New task dialog", state: "backlog", withLead: false, approved: false, held: false },
+        { id: 21, project: "sameboard", title: "Shell: the sidebar", state: "done", withLead: false, approved: false, held: false },
+        { id: 22, project: "sameboard", title: "Marks: state icons and chevrons", state: "done", withLead: false, approved: false, held: false },
+        { id: 23, project: "sameboard", title: "Board: sections and cards", state: "attention", withLead: true, approved: false, held: false },
+        { id: 24, project: "sameboard", title: "Board: the pinned bar", state: "ready", withLead: false, approved: true, held: true },
+        { id: 25, project: "sameboard", title: "Board: the New task dialog", state: "backlog", withLead: false, approved: false, held: false },
       ];
       t.dependsOn = [
-        { id: 17, project: "attn", title: "A sidebar navigation", state: "dropped" },
-        { id: 2, project: "attn", title: "Dev server port", state: "attention" },
+        { id: 17, project: "sameboard", title: "A sidebar navigation", state: "dropped" },
+        { id: 2, project: "sameboard", title: "Dev server port", state: "attention" },
       ];
-      t.neededBy = [{ id: 30, project: "attn", title: "Docs in the new theme", state: "backlog" }];
+      t.neededBy = [{ id: 30, project: "sameboard", title: "Docs in the new theme", state: "backlog" }];
       t.conversation.push({ id: 9901, kind: "note", seenBy: null, text: "The board before the change, for comparison.", createdAt: new Date().toISOString(), attachments: [{ id: 9901, name: "board-before.pdf", kind: "application/pdf", size: 182000, missing: false }] });
       t.pullRequests = [
-        { url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null },
-        { url: "https://github.com/gara2000/attn/pull/259", number: 259, state: "merged", head: "41c0d2e", approvedHead: null, approvedAt: null, queue: null },
-        { url: "https://github.com/gara2000/attn/pull/251", number: 251, state: "closed", head: "7a1be90", approvedHead: null, approvedAt: null, queue: null },
+        { url: "https://github.com/sameboard/sameboard/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null },
+        { url: "https://github.com/sameboard/sameboard/pull/259", number: 259, state: "merged", head: "41c0d2e", approvedHead: null, approvedAt: null, queue: null },
+        { url: "https://github.com/sameboard/sameboard/pull/251", number: 251, state: "closed", head: "7a1be90", approvedHead: null, approvedAt: null, queue: null },
       ];
     });
     // A long conversation of comment cards, one of each kind (pictures only): an older answered ask folded, with a recommendation,
-    // an answer of the developer's, of the task's lead and of attn's, an urgent message, a sighting, a note with a PDF, attn's lines.
+    // an answer of the developer's, of the task's lead and of sameboard's, an urgent message, a sighting, a note with a PDF, sameboard's lines.
     const cards = changed(plan, (t) => {
       const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
       const said = (id, min, fields) => ({ id, createdAt: at(min), attachments: [], ...fields });
@@ -1641,7 +1641,7 @@ async function main(only) {
         if (m.kind === "question") m.label = shift(m.label);
         if (m.kind === "developer" && m.answers) m.answers = shift(m.answers);
       }
-      t.lead = { id: 2, project: "attn" };
+      t.lead = { id: 2, project: "sameboard" };
       t.conversation = [
         said(9100, 200, { kind: "note", seenBy: null, text: "Read the Brief and the ADRs; the theme lives in `web/src/index.css`." }),
         ask(9101, 190, `${plan}-1`, "# Which font?\n\nShould the headings use the same family as the text?"),
@@ -1651,7 +1651,7 @@ async function main(only) {
         said(9105, 120, { kind: "note", seenBy: null, text: "Fonts are self-hosted through `@fontsource-variable/ibm-plex-sans`; nothing comes from a CDN.", attachments: [{ id: 9901, name: "board-before.pdf", kind: "application/pdf", size: 182000, missing: false }] }),
         said(9106, 100, { kind: "note", seenBy: { id: 9, project: "web" }, text: "Seen on main abc123." }),
         ask(9107, 80, `${plan}-3`, "# Plan\n\nI will build the cards in `TaskView.tsx` only.", { askKind: "plan", passedAt: at(79) }),
-        answer(9108, 70, `${plan}-3`, "Approved.", { answeredBy: { id: 2, project: "attn" } }),
+        answer(9108, 70, `${plan}-3`, "Approved.", { answeredBy: { id: 2, project: "sameboard" } }),
         answer(9109, 40, null, "The checks of pull request #263 failed: `npm run verify` stopped at the typecheck.", { automatic: true }),
         said(9110, 30, { kind: "system", text: "Paused by you" }),
         answer(9111, 20, null, "Go on, and show me the pictures first.", { handedOver: false, handedOverAt: null }),
@@ -1663,8 +1663,8 @@ async function main(only) {
     const approvedTask = changed(plan, (t) => {
       const approvedAt = new Date().toISOString();
       t.pullRequests = [
-        { url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: "98b7b32c0ffee", approvedAt, queue: { place: 2, wait: null, words: "2nd to merge" } },
-        { url: "https://github.com/gara2000/attn/pull/259", number: 259, state: "merged", head: "41c0d2e", approvedHead: null, approvedAt: null, queue: null },
+        { url: "https://github.com/sameboard/sameboard/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: "98b7b32c0ffee", approvedAt, queue: { place: 2, wait: null, words: "2nd to merge" } },
+        { url: "https://github.com/sameboard/sameboard/pull/259", number: 259, state: "merged", head: "41c0d2e", approvedHead: null, approvedAt: null, queue: null },
       ];
     });
     const onPill = (page) => page.getByRole("button", { name: /withdraw approval of/i });
@@ -1703,8 +1703,8 @@ async function main(only) {
     for (const a of [
       ["model", "opus"], ["agents.max", "6"], ["notify.events", "ask,failure,hold"], ["plan.approval", "when-needed"],
       ["permissions.hosts", "registry.npmjs.org"], ["permissions.hosts", "api.github.com"], ["permissions.read", "~/work/shared"],
-      ["model", "sonnet", "--project", "attn"], ["permissions.hosts", "pypi.org", "--project", "attn"], ["project.dir", work, "--project", "attn"],
-      ["lead.conversation-limit", "150000", "--project", "attn"], ["model", "haiku", "--project", "website"],
+      ["model", "sonnet", "--project", "sameboard"], ["permissions.hosts", "pypi.org", "--project", "sameboard"], ["project.dir", work, "--project", "sameboard"],
+      ["lead.conversation-limit", "150000", "--project", "sameboard"], ["model", "haiku", "--project", "website"],
     ]) cli("config", "set", ...a);
     // A row's editor opened by its Change (or Add), then `act` inside the row.
     const editor = (key, act, at) => async (page) => {
@@ -1716,8 +1716,8 @@ async function main(only) {
     };
     const settingScreens = [
       ["settings", "/settings"],
-      ["settings-project", "/settings?project=attn"],
-      ["settings-repo", "/settings?repo=acme%2Fattn"],
+      ["settings-project", "/settings?project=sameboard"],
+      ["settings-repo", "/settings?repo=acme%2Fsameboard"],
       ["settings-choice", "/settings", editor("plan.approval"), "window"],
       ["settings-multi", "/settings", editor("notify.events"), "window"],
       // An on/off option is its switch (task 412): the picture is the row after one click.
@@ -1736,7 +1736,7 @@ async function main(only) {
         await row.getByRole("button", { name: "Save" }).click();
         await row.getByRole("alert").waitFor();
       }), "window"],
-      ["settings-list-add", "/settings?project=attn", editor("permissions.hosts", async (row) => {
+      ["settings-list-add", "/settings?project=sameboard", editor("permissions.hosts", async (row) => {
         await row.getByLabel("Entry to add to permissions.hosts").fill("files.pythonhosted.org");
       }), "window"],
       // Taken the size of the window: the bar stays pinned at the top of what is seen, the rows passing under it.
@@ -1791,8 +1791,8 @@ async function main(only) {
         await frames(page);
       }],
       ["projects-focus", "/projects", async (page) => {
-        await page.getByRole("button", { name: "Menu of attn" }).focus({ focusVisible: true }).catch(() => {});
-        await page.getByRole("button", { name: "Menu of attn" }).evaluate((el) => el.focus({ focusVisible: true }));
+        await page.getByRole("button", { name: "Menu of sameboard" }).focus({ focusVisible: true }).catch(() => {});
+        await page.getByRole("button", { name: "Menu of sameboard" }).evaluate((el) => el.focus({ focusVisible: true }));
       }],
       ["projects-1024", "/projects", undefined, undefined, 1024],
       ["projects-820", "/projects", undefined, undefined, 820],
@@ -1905,21 +1905,33 @@ async function main(only) {
         const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
         const base = real.find((a) => a.label !== null) ?? {};
         const decide = {
-          ...base, label: `${DECIDE_ID}-1`, taskId: DECIDE_ID, project: "attn", title: "Notify on new asks", kind: "question", priority: "high",
+          ...base, label: `${DECIDE_ID}-1`, taskId: DECIDE_ID, project: "sameboard", title: "Notify on new asks", kind: "question", priority: "high",
           question: "Two things before I wire the notifications:\n\n- the sound, if any, when an ask arrives;\n- whether a hand-back notifies like a question.",
           decisions: DECIDE, attachments: [], passedBy: null, recommendation: null, dismissal: null, pullRequests: [], docs: [],
         };
         const handback = {
-          ...base, label: `${HANDBACK_ID}-1`, taskId: HANDBACK_ID, project: "attn", title: "Doc list header scrolls away", kind: "handback", priority: "medium",
+          ...base, label: `${HANDBACK_ID}-1`, taskId: HANDBACK_ID, project: "sameboard", title: "Doc list header scrolls away", kind: "handback", priority: "medium",
           question: "Done: the doc list keeps its header in view while scrolling.\n\nPull request #263 is open; `npm run verify` passes (412 tests, 26 flows). Check it on Docs with more than 30 docs.",
           decisions: [], attachments: [], passedBy: null, recommendation: null, dismissal: null, docs: [
             { id: 900, title: "Findings", writtenBy: "agent", updatedAt: ago(17), body: "# Findings\n\nThe list's header is `position: sticky` inside the scrolling panel.\n\n- Checked with 40 docs, light and dark.\n- No change to the doc page.\n" },
           ],
-          pullRequests: [{ url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }],
+          pullRequests: [{ url: "https://github.com/sameboard/sameboard/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }],
         };
-        const minutes = { "Theme: light and dark, the header and the shared marks": 185, "Notify on new asks": 42, "Dev server port": 95, "Doc list header scrolls away": 12, "Attachment storage": 1440 };
+        const minutes = { "Theme: light and dark, the header and the shared marks": 185, "Notify on new asks": 42, "Dev server port": 95, "Doc list header scrolls away": 12, "Attachment storage": 1440, "Why the daemon restarts at night": 30, "Board: drag a card to Ready": 64 };
         const rank = { highest: 5, high: 4, medium: 3, low: 2, lowest: 1 };
-        let asks = [...real, decide, handback];
+        const findings = {
+          ...base, label: "42-1", taskId: 42, project: "sameboard", title: "Why the daemon restarts at night", kind: "handback", priority: "medium",
+          question: "Done: the restarts come from the Mac's sleep, not the daemon. The doc `Findings` says why and what to change.",
+          decisions: [], attachments: [], passedBy: null, recommendation: null, dismissal: null, pullRequests: [], docs: [
+            { id: 901, title: "Findings", writtenBy: "agent", updatedAt: ago(30), body: "# Findings\n\nThe daemon is stopped by sleep.\n" },
+          ],
+        };
+        const prTwo = {
+          ...handback, label: "43-1", taskId: 43, title: "Board: drag a card to Ready", priority: "high", docs: [],
+          question: "Done: a card dragged from the Backlog to Ready makes it Ready. Pull request #270 is open; `npm run verify` passes.",
+          pullRequests: [{ url: "https://github.com/sameboard/sameboard/pull/270", number: 270, state: "open", head: "a1b2c3d4", approvedHead: null, approvedAt: null, queue: null }],
+        };
+        let asks = [...real, decide, handback, findings, prTwo];
         for (const a of asks) if (minutes[a.title] !== undefined) {
           a.createdAt = ago(minutes[a.title]);
           for (const d of a.docs) if (d.id !== 900) d.updatedAt = ago(minutes[a.title] + 5);
@@ -2238,13 +2250,13 @@ async function main(only) {
       }, "window"],
       // A card's ⋯ opened by a click: its popover, headed by the task's name.
       ["board-menu", "/", async (page) => {
-        await page.getByRole("button", { name: "Menu of attn#3" }).click();
-        await page.getByText("Actions for attn#3").waitFor();
+        await page.getByRole("button", { name: "Menu of sameboard#3" }).click();
+        await page.getByText("Actions for sameboard#3").waitFor();
       }, "window"],
       // The keyboard on a card's ⋯ of Needs you, the page scrolled: the browser brings it below the pinned bar, and its focus ring shows.
       ["board-focus", "/", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 650));
-        await page.getByRole("button", { name: "Menu of attn#9" }).focus();
+        await page.getByRole("button", { name: "Menu of sameboard#9" }).focus();
         // Shift+Tab out of In flight reaches the cards of Needs you, hidden under the bar before it was cleared by scroll-padding.
         // Pressed until the focus is on a card's ⋯ of Needs you, however many cards come between.
         for (let i = 0; i < 80; i++) {
@@ -2261,8 +2273,8 @@ async function main(only) {
       // The same on a card low in a lane, which opens upward when the window has no room below.
       ["board-menu-lane", "/", async (page) => {
         await page.evaluate(() => window.scrollTo(0, 650));
-        await page.getByRole("button", { name: "Menu of attn#11" }).click();
-        await page.getByText("Actions for attn#11").waitFor();
+        await page.getByRole("button", { name: "Menu of sameboard#11" }).click();
+        await page.getByText("Actions for sameboard#11").waitFor();
         await frames(page);
       }, "window"],
       // Attention, the two-pane inbox: the plan picked, its decision recommended (Accept all recommended the primary).
@@ -2293,7 +2305,7 @@ async function main(only) {
       // A slice's ask passed on by its lead: the lead's recommendation above the question.
       ["attention-lead", `/attention?ask=${question}-1`, asksMarks(undefined, (asks) => {
         const a = asks.find((x) => x.label === `${question}-1`);
-        if (a !== undefined) Object.assign(a, { passedBy: { id: plan, project: "attn" }, recommendation: "Take 4748: it is free on every machine I checked, and the log names it." });
+        if (a !== undefined) Object.assign(a, { passedBy: { id: plan, project: "sameboard" }, recommendation: "Take 4748: it is free on every machine I checked, and the log names it." });
       })],
       // Busy: Approve pressed on the hand-back, its request held in the browser: every control of its box disabled. Aborted after.
       ["attention-busy", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
@@ -2395,7 +2407,7 @@ async function main(only) {
       // A pull request the developer linked to their own task in Doing, approved, next to merge (slice F of human-tasks#362).
       ["task-human-pr", `/tasks/${humanDoing}`, changed(humanDoing, (t) => {
         t.pullRequests = [
-          { url: "https://github.com/gara2000/attn/pull/270", number: 270, state: "open", head: "5e1f0aa", approvedHead: "5e1f0aa", approvedAt: new Date().toISOString(), queue: { place: 1, wait: "checks", words: "next to merge, checks are running" } },
+          { url: "https://github.com/sameboard/sameboard/pull/270", number: 270, state: "open", head: "5e1f0aa", approvedHead: "5e1f0aa", approvedAt: new Date().toISOString(), queue: { place: 1, wait: "checks", words: "next to merge, checks are running" } },
         ];
       })],
       // The priority's list opened by a click on its value.
@@ -2404,7 +2416,7 @@ async function main(only) {
       ["task-handback-box", `/tasks/${plan}`, changed(plan, (t) => {
         const open = t.conversation.find((m) => m.kind === "question" && m.status === "waiting");
         if (open !== undefined) Object.assign(open, { askKind: "handback", text: "Done: the theme is in. Pull request #263 is open; `npm run verify` passes." });
-        t.pullRequests = [{ url: "https://github.com/gara2000/attn/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }];
+        t.pullRequests = [{ url: "https://github.com/sameboard/sameboard/pull/263", number: 263, state: "open", head: "98b7b32c0ffee", approvedHead: null, approvedAt: null, queue: null }];
       })],
       // Approved, the pill under the pointer ("Withdraw").
       ["task-approved", `/tasks/${plan}`, async (page) => {
@@ -2463,7 +2475,7 @@ async function main(only) {
       ["task-backlog", `/tasks/${backlog}`, changed(backlog, (t) => {
         t.description = LONG;
       })],
-      // Paused by the developer: the panel "Paused by you" with its box; attn's line stays in the conversation.
+      // Paused by the developer: the panel "Paused by you" with its box; sameboard's line stays in the conversation.
       ["task-paused", `/tasks/${paused}`, enrich(paused)],
       // At work: the box with Send now and Pause, under the switch.
       ["task-doing", `/tasks/${doing}`, enrich(doing)],
@@ -2475,8 +2487,8 @@ async function main(only) {
       ["task-held", `/tasks/${held}`],
       // A slice whose ask is with its lead.
       ["task-slice", `/tasks/${question}`, changed(question, (t) => {
-        t.lead = { id: plan, project: "attn" };
-        t.withLead = { id: plan, project: "attn" };
+        t.lead = { id: plan, project: "sameboard" };
+        t.withLead = { id: plan, project: "sameboard" };
       })],
       // The message box: one primary that follows the answer, in each state of its footer.
       // A question with two decisions, every one recommending an option, nothing chosen: Accept all recommended is the primary.
@@ -2525,7 +2537,7 @@ async function main(only) {
       // Attention with an option chosen under the plan: Send takes over from Accept all recommended.
       ["attention-chosen", "/attention", (p) => box(p).getByText("Roomy").click()],
       // Docs: the tree beside every Docs screen (ages and writers dressed in the browser, `dressDocs`).
-      ["docs", "/docs?project=attn"],
+      ["docs", "/docs?project=sameboard"],
       ["docs-empty", "/docs?project=website"],
       ["doc-long", `/docs/${docId}`, undefined, "window"],
       ["doc-long-full", `/docs/${docId}`],
@@ -2534,7 +2546,7 @@ async function main(only) {
       ["doc-missing", "/docs/999", undefined, "window"],
       ["doc-long-title", `/docs/${docNumber(LONG_TITLE)}`, undefined, "window"],
       ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, undefined, "window"],
-      ["doc-new", "/docs/new?project=attn", undefined, "window"],
+      ["doc-new", "/docs/new?project=sameboard", undefined, "window"],
       // The editor (DC-2): by width (the form is side by side from 40 rem), one view alone, a long text typed, hover and focus.
       ["doc-edit-1024", `/docs/${docNumber("Theme tokens")}/edit`, width(1024), "window"],
       ["doc-edit-1100", `/docs/${docNumber("Theme tokens")}/edit`, width(1100), "window"],
@@ -2562,12 +2574,12 @@ async function main(only) {
         await page.locator("dialog[data-viewer]").getByRole("button", { name: "Delete", exact: true }).click();
         await frames(page);
       }, "window"],
-      ["docs-narrow", "/docs?project=attn", narrow, "window"],
+      ["docs-narrow", "/docs?project=sameboard", narrow, "window"],
       ["doc-narrow", `/docs/${docId}`, narrow, "window"],
       ["docs-hover-doc", `/docs/${docId}`, hover("[data-doc] a:not([aria-current])"), "window"],
       ["docs-hover-folder", `/docs/${docId}`, hover("[data-folder] summary"), "window"],
       ["docs-hover-task", `/docs/${docId}`, hover("a[data-field=task]"), "window"],
-      ["docs-hover-recent", "/docs?project=attn", hover('[aria-label="Written lately"] li'), "window"],
+      ["docs-hover-recent", "/docs?project=sameboard", hover('[aria-label="Written lately"] li'), "window"],
       ["doc-hover-edit", `/docs/${docId}`, hover("article header a.btn"), "window"],
       ["doc-hover-delete", `/docs/${docId}`, hover("article header button.btn-danger"), "window"],
       ["docs-focus-select", `/docs/${docId}`, tabTo((p) => p.getByRole("combobox", { name: "Project" })), "window"],
@@ -2575,7 +2587,7 @@ async function main(only) {
       ["docs-focus-doc", `/docs/${docId}`, tabTo((p) => p.locator("[data-doc] a").first()), "window"],
       ["docs-focus-folder", `/docs/${docId}`, tabTo((p) => p.locator("[data-folder] summary").first()), "window"],
       ["docs-focus-task", `/docs/${docId}`, tabTo((p) => p.locator("a[data-field=task]").first()), "window"],
-      ["docs-focus-recent", "/docs?project=attn", tabTo((p) => p.getByRole("list", { name: "Written lately" }).getByRole("link").nth(1)), "window"],
+      ["docs-focus-recent", "/docs?project=sameboard", tabTo((p) => p.getByRole("list", { name: "Written lately" }).getByRole("link").nth(1)), "window"],
       ["doc-focus-edit", `/docs/${docId}`, tabTo((p) => p.locator("article header a.btn")), "window"],
       ["doc-focus-cancel", `/docs/${docNumber("Theme tokens")}`, async (page) => {
         await pressDelete(page);
@@ -2631,7 +2643,7 @@ async function main(only) {
         await page.getByRole("listbox", { name: "Suggested tasks" }).waitFor();
         await settle(page);
       }, "window"],
-      ["board-project", "/?project=attn"],
+      ["board-project", "/?project=sameboard"],
       ["board-website", "/?project=website"],
       ["board-empty", "/?project=website&type=fixer"],
       // The sidebar collapsed, by its button; it is expanded again after the picture, since the browser keeps the choice.
@@ -2659,7 +2671,7 @@ async function main(only) {
     // Delete's popover wholly in the window without moving it.
     const docsReport = [];
     const docsChecks = async (page, base, scheme) => {
-      const paths = [["docs", "/docs?project=attn"], ["doc-short", `/docs/${docNumber("Glossary")}`], ["doc-task", `/docs/${taskDocId}`], ["doc-long", `/docs/${docId}`], ["doc-word", `/docs/${docNumber(LONG_WORD)}`], ["doc-missing", "/docs/999"], ["doc-new", "/docs/new?project=attn"], ["doc-edit", `/docs/${docNumber("Glossary")}/edit`]];
+      const paths = [["docs", "/docs?project=sameboard"], ["doc-short", `/docs/${docNumber("Glossary")}`], ["doc-task", `/docs/${taskDocId}`], ["doc-long", `/docs/${docId}`], ["doc-word", `/docs/${docNumber(LONG_WORD)}`], ["doc-missing", "/docs/999"], ["doc-new", "/docs/new?project=sameboard"], ["doc-edit", `/docs/${docNumber("Glossary")}/edit`]];
       let checked = 0;
       for (const [width, height] of [[1440, 900], [1440, 400], [1024, 400], [960, 400], [700, 400]]) {
         await page.setViewportSize({ width, height });

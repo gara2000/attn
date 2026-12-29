@@ -259,8 +259,8 @@ function protectionRefusals(url: string): { why: string; headers: Record<string,
       error: "This address is not served here.",
     },
     // Another program of this machine writes the headers a browser would; it does not have the key (task 215).
-    { why: "same-origin, not the page's key", headers: { ...json, "Sec-Fetch-Site": "same-origin", "X-Attn-Key": "another" }, status: 401, error: NO_KEY },
-    { why: "the page's own Origin, not the page's key", headers: { ...json, Origin: url, "X-Attn-Key": "another" }, status: 401, error: NO_KEY },
+    { why: "same-origin, not the page's key", headers: { ...json, "Sec-Fetch-Site": "same-origin", "X-Sameboard-Key": "another" }, status: 401, error: NO_KEY },
+    { why: "the page's own Origin, not the page's key", headers: { ...json, Origin: url, "X-Sameboard-Key": "another" }, status: 401, error: NO_KEY },
   ];
 }
 
@@ -651,11 +651,23 @@ describe("page listener", () => {
       for (const key of ["", "nope", pageKey().slice(0, -1), `${pageKey()}x`]) {
         const r = await send(`${url}/api/settings`, {
           method: "POST",
-          headers: { Host: host, ...json, "Sec-Fetch-Site": "same-origin", "X-Attn-Key": key },
+          headers: { Host: host, ...json, "Sec-Fetch-Site": "same-origin", "X-Sameboard-Key": key },
           body,
         });
         expect(r.status, key).toBe(401);
       }
+      expect(withDb((db) => core.settingValue(db, "permissions", { level: "user" }).value)).toBe("confined");
+    });
+
+    it("refuses the right key under the old header X-Attn-Key alone", async () => {
+      const r = await send(`${url}/api/settings`, {
+        method: "POST",
+        keyless: true,
+        headers: { Host: host, ...json, "Sec-Fetch-Site": "same-origin", "X-Attn-Key": pageKey() },
+        body: JSON.stringify({ key: "permissions", value: "full", confirmed: true }),
+      });
+      expect(r.status).toBe(401);
+      expect(JSON.parse(r.body)).toEqual({ error: NO_KEY });
       expect(withDb((db) => core.settingValue(db, "permissions", { level: "user" }).value)).toBe("confined");
     });
 
@@ -1627,8 +1639,8 @@ describe("the attention queue's API", () => {
     });
     const url = await serve();
     const keyless = { Accept: "application/json" };
-    expect((await fetch(`${url}/api/tasks/${ids.base}/reopen-preview`, { headers: { ...keyless, "X-Attn-Key": "another" } })).status).toBe(401);
-    expect((await fetch(`${url}/api/tasks/${ids.base}/reopen`, { method: "POST", headers: { ...keyless, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Attn-Key": "another" }, body: "{}" })).status).toBe(401);
+    expect((await fetch(`${url}/api/tasks/${ids.base}/reopen-preview`, { headers: { ...keyless, "X-Sameboard-Key": "another" } })).status).toBe(401);
+    expect((await fetch(`${url}/api/tasks/${ids.base}/reopen`, { method: "POST", headers: { ...keyless, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin", "X-Sameboard-Key": "another" }, body: "{}" })).status).toBe(401);
     expect((await get(`${url}/api/tasks/${ids.base}/reopen-preview`)).body).toEqual({ heldAgain: [{ id: ids.waits, project: "default", title: "Waits" }] });
     expect(snapshot().find((t) => t.id === ids.base)!.state).toBe("done");
     expect(await post(`${url}/api/tasks/${ids.base}/reopen`, {})).toEqual({
@@ -2824,7 +2836,7 @@ describe("the docs' API", () => {
     ] as const) {
       const keyless = await plainFetch(`${url}${path}`, { method: "POST", headers: json, body: JSON.stringify(body) });
       expect(keyless.status, path).toBe(401);
-      const wrong = await fetch(`${url}${path}`, { method: "POST", headers: { ...json, "X-Attn-Key": "another" }, body: JSON.stringify(body) });
+      const wrong = await fetch(`${url}${path}`, { method: "POST", headers: { ...json, "X-Sameboard-Key": "another" }, body: JSON.stringify(body) });
       expect(wrong.status, path).toBe(401);
     }
     expect(snapshot()).toEqual(before);

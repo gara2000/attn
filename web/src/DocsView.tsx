@@ -18,7 +18,7 @@ export const docName = (doc: { title: string; folder: string | null }) =>
   doc.folder === null ? doc.title : `${doc.folder}/${doc.title}`;
 
 /**
- * A project's own docs grouped by folder, as `attn doc list` orders them: those
+ * A project's own docs grouped by folder, as `sameboard doc list` orders them: those
  * with no folder first, then each folder in alphabetical order; each group keeps
  * the order it is given (most recently written first).
  */

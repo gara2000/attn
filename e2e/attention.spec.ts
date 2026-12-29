@@ -47,7 +47,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   const problems = watch(page);
   await page.goto(`${daemon.url}/attention`);
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible();
-  await expect(page).toHaveTitle("Attn");
+  await expect(page).toHaveTitle("Sameboard");
   await mark(page);
 
   const id = create("# Drinks\n\nAsk me tea or coffee");
@@ -70,7 +70,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(first).toBeVisible();
   await page.getByRole("button", { name: "All (1)" }).click();
   await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-1$`));
-  await expect(page).toHaveTitle("(1) Attn");
+  await expect(page).toHaveTitle("(1) Sameboard");
   await expect(page.getByRole("link", { name: /^Attention/ }).locator("[data-field=waiting]")).toHaveText("1");
 
   await picked.getByRole("textbox").fill("tea");
@@ -80,12 +80,12 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
   await expect(pane(page, `${id}-2`)).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-2$`));
-  await expect(page).toHaveTitle("(1) Attn");
+  await expect(page).toHaveTitle("(1) Sameboard");
   expect(sw("ask", "show", `${id}-1`)).toContain("tea");
   expect(await kept(page)).toBe(true);
   expect(problems).toEqual([]);
   sw("task", "close", String(id));
-  await expect(page).toHaveTitle("Attn");
+  await expect(page).toHaveTitle("Sameboard");
 });
 
 test("Approve sends the answer Approved., and Close task closes the task as Done once confirmed", async ({ page }) => {
@@ -110,7 +110,7 @@ test("Approve sends the answer Approved., and Close task closes the task as Done
   await expect(next.getByText("Never answered")).toBeVisible();
   await expect(page.getByRole("form")).toHaveCount(0);
   expect(sw("task", "list", "--all")).toContain(`default#${id}  done`);
-  await expect(page).toHaveTitle(`default#${id} Report when done · Attn`);
+  await expect(page).toHaveTitle(`default#${id} Report when done · Sameboard`);
   expect(problems).toEqual([]);
 });
 

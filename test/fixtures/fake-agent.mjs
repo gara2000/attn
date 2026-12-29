@@ -376,7 +376,7 @@ while (plan.awaitLine && inbox.length === 0 && !inputClosed) await arrival();
 
 // Call the agent tools, as `use` says, on a connection of its own.
 async function withTools(use) {
-  const { url, headers } = JSON.parse(mcpConfig).mcpServers.attn;
+  const { url, headers } = JSON.parse(mcpConfig).mcpServers.sameboard;
   const client = new Client({ name: "fake-agent", version: "0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }));
   await use(client);
@@ -441,7 +441,7 @@ if (plan.limits !== undefined && plan.limitsFirst) limitsLine();
 const STEPS = [
   { text: "Looking at the files.", name: "Bash", input: { command: "ls -la", description: "List the files" }, result: "total 0" },
   { text: "Reading the notes.", name: "Read", input: { file_path: "notes/missing.md" }, result: "<tool_use_error>File does not exist.</tool_use_error>", failed: true },
-  { text: "Writing it down.", name: "mcp__attn__note", input: { text: "halfway" }, result: "Recorded." },
+  { text: "Writing it down.", name: "mcp__sameboard__note", input: { text: "halfway" }, result: "Recorded." },
 ];
 async function work(ms) {
   if (!plan.activity) return action(ms);

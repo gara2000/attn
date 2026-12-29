@@ -5,10 +5,10 @@ import { ApiError, isNoKey, nextNotifications } from "./api.js";
 export const NOTIFICATION_ICON = "/notification-icon.png";
 
 /** The name of the Web Lock held by the one tab of this browser that shows notifications. */
-export const LOCK_NAME = "attn-notifications";
+export const LOCK_NAME = "sameboard-notifications";
 
 /** Fired on the window when the Settings screen got an answer to its permission request. */
-export const PERMISSION_EVENT = "attn-notification-permission";
+export const PERMISSION_EVENT = "sameboard-notification-permission";
 
 /** The browser's state for this page's notifications, in the words of the Settings screen. */
 export type PermissionState = "allowed" | "blocked" | "not asked" | "not supported";
@@ -139,7 +139,7 @@ const newTabId = () => (typeof crypto.randomUUID === "function" ? crypto.randomU
  * Shows the daemon's notifications through the browser's Notifications API while this tab
  * is open, on every screen, hidden or not; a click brings the tab forward on the
  * notification's path (`go`). Only while the permission is allowed, and only in the tab that
- * holds the Web Lock `attn-notifications`, so that a browser with several tabs shows each once.
+ * holds the Web Lock `sameboard-notifications`, so that a browser with several tabs shows each once.
  * The tab holds a keyed request open (`POST /api/notify/next`), the next one sent from the
  * previous one's answer, carrying what it showed; a failed one is retried after a pause.
  */

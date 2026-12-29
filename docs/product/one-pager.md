@@ -1,6 +1,6 @@
 # One-pager
 
-The reference every later decision is held against. Source: the product brief (Google Doc "Await: Product Brief", draft 1), revised by ADR 0019. "Attn" is the working name. If this page and a task disagree, the page wins or the page is changed first.
+The reference every later decision is held against. Source: the product brief (Google Doc "Await: Product Brief", draft 1), revised by ADR 0019. "Sameboard" is the working name. If this page and a task disagree, the page wins or the page is changed first.
 
 ## Who it is for
 
@@ -10,9 +10,9 @@ One developer who uses Claude Code on their own subscription, runs several agent
 
 With several agents running, the developer's attention is the limit. Agent state is hidden inside sessions, agents wait unnoticed for an answer, every switch back costs context, and plans and findings are scattered across transcripts. Your own work lives somewhere else, so no place shows what you and your agents are each waiting for.
 
-## What attn is
+## What Sameboard is
 
-A local task workspace for you and your Claude Code agents: your tasks and theirs on one board, and each agent's task held to its outcome, a merged pull request, findings or a decision. The developer stops checking sessions and returns to a task only when it is their turn.
+Sameboard is a local task workspace for you and your Claude Code agents: your tasks and theirs on one board, and each agent's task held to its outcome, a merged pull request, findings or a decision. The developer stops checking sessions and returns to a task only when it is their turn.
 
 ## The one loop
 
@@ -28,7 +28,7 @@ This loop is the product. Everything else waits until it works end to end.
 
 - Teams, sharing, permissions, accounts
 - Agents other than Claude Code
-- Running or billing agents on attn's infrastructure: agents run in the developer's own Claude Code
+- Running or billing agents on sameboard's infrastructure: agents run in the developer's own Claude Code
 - What a tracker has for your own tasks: due dates, sub-tasks, recurring tasks, a calendar
 - Telemetry
 
@@ -53,6 +53,6 @@ Sync with GitHub Issues or another tracker is the likely next step, decided afte
 
 ## Done, for the first version
 
-Firas runs his own agent work through attn for one week without opening a terminal to check on an agent.
+Firas runs his own agent work through sameboard for one week without opening a terminal to check on an agent.
 
 Longer term (from the brief): 10 developers Firas does not know still use it weekly, four weeks after they started.

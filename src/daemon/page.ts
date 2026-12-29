@@ -217,7 +217,7 @@ import { phonePairing, phoneStatusLines, phoneWarns } from "../core/phone.js";
 
 /** `GET /api/status`: what `sameboard status` shows. The front end imports this type. */
 export interface StatusResponse {
-  /** The daemon's data directory (SAMEBOARD_HOME, else ~/.sameboard, or an existing ~/.attn until moved), where its tasks are stored. */
+  /** The daemon's data directory (SAMEBOARD_HOME, else ~/.sameboard), where its tasks are stored. */
   home: string;
   /** The version line of the running daemon, e.g. "sameboard 0.1.0 (0d2c00e)". */
   build: string;
