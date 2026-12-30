@@ -20,6 +20,10 @@
     "mcp"
   ],
   "type": "module",
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "engines": {
     "node": ">=24"
   },
