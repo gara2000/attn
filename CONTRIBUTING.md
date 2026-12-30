@@ -25,6 +25,6 @@ To run the check yourself: `npm run check:signoff -- origin/main`.
 
 ## Building and testing
 
-How to install, build and run sameboard is in [README.md](README.md).
+How to install, build and run sameboard is in [README.md](README.md) and [the guide](docs/guide/install.md).
 The commands to build, test and check a change before review (`npm run verify`), and the conventions of the code, are in [CLAUDE.md](CLAUDE.md).
 A pull request passes `npm run verify` and says how to demonstrate the change.

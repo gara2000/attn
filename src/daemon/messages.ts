@@ -533,7 +533,7 @@ export function mcpServerWritable(name: string, at: string): string {
 export const CONFINEMENT_LINES = [
   "Agents run confined to their task's worktree: they cannot write elsewhere or read your private SSH keys, ~/.claude or your other projects.",
   "They can still reach GitHub with your login and the package registries (npm, PyPI, Go, RubyGems, crates.io); other hosts are refused.",
-  'To change it: sameboard config set permissions full (you are asked to confirm what that means); see the README, "Agents run confined".',
+  'To change it: sameboard config set permissions full (you are asked to confirm what that means); see the guide, docs/guide/agents.md, "Agents run confined".',
 ];
 
 export const confinementLines = (indent = ""): string => CONFINEMENT_LINES.map((l) => `${indent}${l}\n`).join("");
