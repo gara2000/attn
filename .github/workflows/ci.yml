@@ -27,6 +27,8 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm test
+      # The tarball packed, installed with `npm i --prefix` and run there (`--version`, `doctor`): what is published is what was tried.
+      - run: npm run check:package
 
   # Real-browser flows (npm run test:e2e). Apart from `ci`, so `npm test` never needs a browser.
   e2e:

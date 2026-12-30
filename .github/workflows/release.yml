@@ -1,0 +1,82 @@
+name: release
+
+# Publishes sameboard to npm when the developer pushes a version tag (ADR 0011, decision 4; RELEASING.md).
+# `npm version <minor|patch>` then `git push --follow-tags` starts it; the publish job waits in the protected
+# environment `release` until the developer approves it.
+# Trusted publishing (OIDC): no npm token is stored anywhere, and npm adds provenance by itself.
+# Started by hand (`gh workflow run release`), it is always a dry run: the same jobs and the same approval, but
+# `npm pack --dry-run` in place of `npm publish`, and no GitHub release.
+# Never on a pull request.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: The tag is v + the version in package.json
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          expected="v$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "$expected" ]; then
+            echo "::error::The tag $TAG is not $expected, the version in package.json. Release with npm version <minor|patch>, which writes both."
+            exit 1
+          fi
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap socat
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      # The tests need dist/; the tarball itself is built again by prepack, in the publish job.
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:package
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    # Protected: its required reviewer (the developer) approves each run before it starts.
+    environment: release
+    permissions:
+      id-token: write # trusted publishing to npm
+      contents: write # the GitHub release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          # npm's own registry is the default; no .npmrc and no token: npm publish exchanges the run's OIDC token itself.
+          node-version-file: .node-version
+      - run: npm ci
+      # prepack builds the tarball from this checkout of the tag.
+      - name: Publish to npm
+        if: github.event_name == 'push'
+        run: npm publish
+      # The dry run packs what would be published (prepack builds) and lists it, uploading nothing.
+      - name: Pack what would be published (dry run)
+        if: github.event_name != 'push'
+        run: npm pack --dry-run
+      - name: GitHub release, notes from the merged pull requests
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
