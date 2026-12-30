@@ -198,6 +198,7 @@ The daemon owns:
   A comment whose author's association (`authorAssociation`, read in the same query) is not OWNER, MEMBER or COLLABORATOR (`TRUSTED_ASSOCIATIONS` in the core) is recorded as `untrusted` (schema step 53, which also adds the column `association`) and never sent; a line in the task's conversation names it without its text, and a thread sent for a newer comment shows it as one line with neither its author nor its text (task 371).
 - The sending back of a pull request not approved that conflicts with its base, in that check, when its repository's `review.conflicts` is on (task 412, off by default): an automatic answer to the task's open ask (`conflictAnswer` in `src/daemon/messages.ts`), once per head commit, recorded in `pull_requests.conflict_sent_head` by `sendBackForConflict` in the core (schema step 55).
   A CI nudge sent at the same round goes first; an approved pull request is left to the resolution at the head of its queue.
+- The checks of a hand-back, when its repository's `review.handback-checks` is on (task 432, off by default): the tool endpoint reads the open, not approved pull requests of the asking task through `handBackFacts` in `src/daemon/github.ts` (its head, and whether it contains its base's tip, under one limit), and the core's `handBackCheck` refuses the `ask` in the same call; a failed read refuses nothing.
 - The dismissal of an approval, in that check and written once (`dismiss` in `src/daemon/index.ts`): when the head is no longer the approved commit, or the pull request was closed without merging, the core removes the approval and writes the line, and the daemon notifies.
 - The merge of an approved pull request (ADR 0009), in that check: the head of each queue (`mergeQueues` in the core: one per repository and base branch, oldest approval first, read from the database on every round) is merged at the approved commit once GitHub says it can be and every check on it has finished with none failed, never on the round its head is first seen.
   A failed check on the approved commit, or a merge GitHub refused twice in a row, dismisses the approval.
@@ -295,6 +296,7 @@ Its screens:
   An entry's attachments show under its text (`web/src/Attachments.tsx`): each fetched with the key from `GET /api/attachments/<id>`, served with its stored kind, and shown from a `blob:` address, a picture inline, a PDF opened in a new tab when its link is clicked.
   On a task's page only, each also has a Download (an `<a download>` on a `blob:` address the page makes), and the left column lists every attachment of the task in two parts, Input (the developer's) and Output (the rest), by `AttachmentRows`; the Attention screen has no Download.
   The view shown is the address's `?view=` (`conversation`, `activity` or `description`), written by the switch; without it, the view settled when the page opens; the breadcrumb's links to the Board leave it out (task 384).
+  The page edits Markdown in one place, `MarkdownField` (`web/src/MarkdownField.tsx`, on Milkdown): a box that formats Markdown as it is typed and gives back Markdown, reporting only the developer's changes; the message box (`web/src/MessageBox.tsx`) is its first user (task 456).
   The Activity view (`web/src/Activity.tsx`) shows the task's last run as the blocks of `GET /api/tasks/<number>/activity`, each as text, following the page's bottom while the reader is there and offering Jump to latest when scrolled up.
   On Activity the panel of what waits (`WhatWaits` in `web/src/TaskView.tsx`) is replaced by one line (`WaitsLine`): the panel's own heading, written once, and a link "Open in Conversation" to `?view=conversation`; the panel stays mounted, hidden, so a draft in its box is kept, and the message box (`WorkingBox`) stays above the run (task 395).
   A task page reads its conversation order from the user's settings (`GET /api/settings`, one row per option, with its value, its origin and, for a `choice`, its choices).
@@ -327,6 +329,7 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child through `src/daemon/awake.ts`, when the setting `keep-awake` says: while agents run, or for the daemon's whole life with `-s` on the adapter or `-i` always)
+- `Daemon → pmset` (`pmset -g batt`, run through `src/daemon/awake.ts` at each poll while `keep-awake` is `adapter`, to fall back to `agents` on battery)
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `SAMEBOARD_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
@@ -350,6 +353,8 @@ Its screens:
 - `Daemon: page listener → attachments/` (an attachment's file, read for `GET /api/attachments/<id>` and looked for when a conversation is listed)
 - `Daemon: page listener → logs/` (a task's log, read only, for `GET /api/tasks/<number>/activity`, through `readActivity` in `src/core/watch.ts`; its size looked at about every 300 ms while a request is held, no file watcher)
 - `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
+- `GitHub Actions (release workflow) → npm registry, GitHub releases` (`.github/workflows/release.yml`, started by a pushed tag `v*`, published only after the developer approves the run in the protected environment `release`)
+  It publishes with npm's trusted publishing (OIDC, no token stored, provenance added by npm) and creates the GitHub release with notes generated from the merged pull requests; nothing of sameboard itself calls npm or GitHub for it (RELEASING.md).
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.

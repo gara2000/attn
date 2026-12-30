@@ -2,7 +2,7 @@
 // never through a shell, and asynchronously, so a slow answer does not hold up
 // the agent tool endpoint. SAMEBOARD_GH_BIN names a program to run instead of `gh`.
 import { execFile } from "node:child_process";
-import type { PullRequestState, ReviewThread } from "../core/index.js";
+import type { HandBackFacts, PullRequestState, ReviewThread } from "../core/index.js";
 import { env } from "../core/env.js";
 import type { MergeMethod } from "../core/settings.js";
 
@@ -441,4 +441,45 @@ export function replyToComment(url: string, commentId: number, body: string, tim
       reject(new GhError(`unexpected answer from ${program}: ${stdout.trim().split("\n")[0] ?? ""}`));
     });
   });
+}
+
+/**
+ * What a hand-back's check needs of an open pull request (task 432): its head and base branch, and, when `base` is
+ * asked, the base's tip if the head does not contain it. Undefined when the pull request is not open or GitHub
+ * says too little; a failing gh, or the signal's end, rejects with GhError.
+ */
+export async function handBackFacts(url: string, base: boolean, signal?: AbortSignal): Promise<HandBackFacts | undefined> {
+  const status = await pullRequestStatus(url, signal);
+  if (status.state !== "open" || status.head === undefined || status.base === undefined) return undefined;
+  const facts: HandBackFacts = { url, head: status.head, base: status.base };
+  if (!base) return facts;
+  const [owner, repo] = pullRequestParts(url);
+  const program = env("GH_BIN") || "gh";
+  const answer = await new Promise<string>((resolve, reject) => {
+    execFile(
+      program,
+      ["api", `repos/${owner}/${repo}/compare/${encodeURIComponent(status.base!)}...${status.head}`],
+      { env: { ...process.env, GH_PROMPT_DISABLED: "1" }, timeout: GH_TIMEOUT_MS, signal },
+      (err, stdout, stderr) => {
+        if (err) {
+          if ((err as NodeJS.ErrnoException).code === "ENOENT") return reject(new GhError(`${program} was not found`));
+          return reject(new GhError((stderr.trim() || err.message).split("\n")[0]!));
+        }
+        resolve(stdout);
+      },
+    );
+  });
+  let parsed: { behind_by?: unknown; base_commit?: { sha?: unknown } };
+  try {
+    parsed = JSON.parse(answer) as typeof parsed;
+  } catch {
+    throw unexpected("comparison");
+  }
+  if (typeof parsed.behind_by !== "number") throw unexpected("comparison");
+  if (parsed.behind_by > 0) {
+    const sha = parsed.base_commit?.sha;
+    if (typeof sha !== "string" || sha === "") throw unexpected("base commit");
+    facts.missingBase = sha;
+  }
+  return facts;
 }

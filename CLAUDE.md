@@ -27,7 +27,7 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Every pull request
 
 - Updates ARCHITECTURE.md if the map changed: a component added, what a component owns, or how two components connect.
-- Updates README.md if what a user can do changed.
+- Updates the page of [the guide](docs/guide/) for the subject if what a user can do changed (install, tasks, talking, page, agents, pull-requests, leads, types, notifications or usage), never the README, which stays a first screen and links.
 - Says how to demonstrate the change.
 - Passes `npm run verify` on the branch with the base branch merged in before review is asked for (GitHub's checks also run on each pull request and push to main, decisions/2026-12-28-ci-on-pull-requests.md).
   The description carries the last lines of that run: the test counts of `npm test` and of the browser flows.
@@ -50,7 +50,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It runs gitleaks, installed once (`brew install gitleaks`), with `.gitleaks.toml`: the default rules, and the tests' fake secrets allowed by their exact text, never by path.
   A new fake secret in a test is added there by name (`test/secrets.test.ts` checks the fake Telegram tokens).
   The `secrets` workflow runs it on a pull request's commits, title and description, with the base's script and allow-list.
-- Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
+- Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, `npm run check:package`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
   `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SAMEBOARD_PORT` (default 4747).
@@ -72,10 +72,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `sameboard --version` says which build is installed.
-- Publish a release: `npm publish` from a clean checkout of the release commit.
+- Publish a release: the developer's steps are in [RELEASING.md](RELEASING.md): `npm version <minor|patch>`, `git push --follow-tags`, then approve the run of the `release` workflow (`.github/workflows/release.yml`), which checks the tag against `package.json` and that its commit is on `main`, builds, tests, publishes with npm's trusted publishing and creates the GitHub release.
+  `gh workflow run release` is a dry run: the same jobs and approval, `npm pack --dry-run` in place of `npm publish`, no GitHub release.
   `prepack` runs `npm run build`, so `npm pack` and `npm publish` always pack a fresh build of the tree they run in (and `install-global` builds once, through it).
   A tree with uncommitted changes is not refused: its build says `+dirty` in `sameboard --version`, so check `git status` first.
-  Agents never publish (ADR 0011): publishing is the developer's action.
+  Agents never publish, never push a tag and never start the `release` workflow (ADR 0011): publishing is the developer's action.
+- Check the package as installed: `npm run check:package` (`scripts/check-package.mjs`, the last step of `npm run verify`, and run by the `ci` and `release` workflows) packs the tarball through `prepack`, refuses a file outside `dist/`, `LICENSE`, `THIRD-PARTY-NOTICES`, `README.md` and `package.json`, installs it with `npm i --prefix` into an empty directory, and runs the installed `sameboard --version` and `sameboard doctor` there, against the tests' fakes of `claude` and `gh`.
 - The package carries `THIRD-PARTY-NOTICES`, written by the page's build (`thirdPartyNotices` in `scripts/third-party-notices.mjs`, a plugin of `web/vite.config.ts`) from the modules and files the bundle holds, each package's own licence file read; a bundled package with none fails the build.
   It is not in git (`.gitignore`).
 - Run the CLI: `node dist/cli.js <command>`.
@@ -155,6 +157,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Only a comment whose author association is in `TRUSTED_ASSOCIATIONS` (`trustedAuthor` there, and nowhere else) is ever sent: any other is recorded with `not_sent = 'untrusted'`, named without its text by `heldBackLine` in the task's conversation, and shown in a sent thread as `HELD_BACK_COMMENT` of `src/daemon/messages.ts`; the fake reads each comment's `authorAssociation` from the file, a comment without one being a stranger's.
 - With `review.conflicts` on for its repository (off by default, task 412), a task's open pull request that is not approved and that GitHub says conflicts is sent back to its agent by an automatic answer (`conflictAnswer` in `src/daemon/messages.ts`), once per head commit, by `sendBackForConflict` in `src/core/index.ts` (`pull_requests.conflict_sent_head`), and nowhere else.
   The daemon calls it in the pull request check after the CI nudge, never for a repository whose `merge.method` is `rebase`.
+- With `review.handback-checks` on for its repository (off by default, task 432), the `ask` of kind `handback` of a task with an open pull request not approved is refused in the same call when its head lacks the base's tip, or the text does not name the head commit.
+  The rule is `handBackCheck` in `src/core/index.ts`, and nowhere else; `handBackTargets` there says which pull requests are read, after the cheap refusals, and `handBackFacts` in `src/daemon/github.ts` reads them under one limit (`HAND_BACK_CHECK_MS`, shortened by the endpoint's `handBackCheckMs`), refusing nothing when it fails.
+  The fake `gh` answers the comparison from `FAKE_GH_STATES`' `compare:<owner>/<repo>`.
 - A task created by a `lead` task is its slice: its ask is with its lead first (ADR 0010), which `task list` and `task show` say (`with its lead <project>#<n>`, `Waiting for its slices`).
   The rule that says which asks are with a lead and not the developer's is `WAITS_FOR_LEAD` in `src/core/index.ts`, and nowhere else.
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
@@ -261,6 +266,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `SAMEBOARD_TELEGRAM_API` (the Bot API's address instead of `https://api.telegram.org`; `vitest.config.ts` and `e2e/sameboard.ts` set `http://127.0.0.1:0`, which nothing can answer, and the phone's tests point it at the fake Telegram)
   - `SAMEBOARD_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
   - `SAMEBOARD_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; it takes `agents`, `adapter`, `always` and `on`, the old name of `agents`, too; `vitest.config.ts` sets it for every test run; `SAMEBOARD_KEEP_AWAKE_CMD` replaces `caffeinate`, given the same arguments, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `SAMEBOARD_KEEP_AWAKE_POWER_CMD` (replaces `pmset`, given `-g batt`, where the daemon reads whether the Mac is on battery for `keep-awake`'s `adapter`; `vitest.config.ts` points it at `test/fixtures/fake-power.mjs`, AC unless `FAKE_POWER_FILE` holds `battery`)
   - `SAMEBOARD_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `SAMEBOARD_NOTIFY_EVENT`, `SAMEBOARD_NOTIFY_TASK`, `SAMEBOARD_NOTIFY_TASK_NAME`, `SAMEBOARD_NOTIFY_KIND` and `SAMEBOARD_NOTIFY_URL` in its environment, set for it only and not read by sameboard; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__sameboard__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which sameboard answers itself when a slice asks)
@@ -296,6 +302,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - Everything that speaks Telegram (the Bot API's address, `fetch`, its methods, its errors, the token's file, the polling loop) lives in `src/daemon/telegram.ts` and nowhere else, for the daemon and the CLI alike.
   Every error text leaving it has the token replaced by `<token>`; never log an address, a request or an error object of it as it is.
+- Everything that speaks Milkdown (its editor, its presets and plugins, ProseMirror's view) lives in `web/src/MarkdownField.tsx` and nowhere else: the page's one box that edits Markdown, a string in and a string out, calling `onChange` only for a change the developer made.
+  Its look is `markdown-field` and `markdown-field-input` in `web/src/index.css`.
+- Tests type into a `MarkdownField` through one helper, never `fireEvent.change` or Playwright's `fill` (whose text Milkdown's input rules never see): `typeInto` in `web/src/typing.ts` for the component tests (with `pressKey`, `clearField` and `fieldText`), `typeInBox` in `e2e/sameboard.ts` for the browser flows, and `typeMarkdown` in `scripts/screenshots.mjs`.
 - The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
   The marks' classes are `chip` (with `chip-plain` and `chip-warn`) and `task-id`, and the buttons' kinds `btn-quiet`, `btn-danger` and `btn-danger-fill`.
   The shell is a sidebar, and its classes are `logo-mark`, `side-link`, `side-link-icon`, `project-swatch`, `project-swatch-all`, `count-pill`, `count-pill-warn` and `rail-dot`.
@@ -328,7 +337,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.
-- In `README.md`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
+- In `README.md`, the pages of `docs/guide/`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
   Add a sentence or a list item rather than rewriting an existing one.
   Never reflow or rewrap text the task does not change.
   What tasks keep adding to (commands, options, variables, tools, details a screen shows) is a list, one item per line.

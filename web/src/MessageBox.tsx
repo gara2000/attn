@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { APPROVED } from "../../src/core/approval.js";
 import { Check, CheckCheck, Circle, GitPullRequest, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
+import { MarkdownField } from "./MarkdownField.js";
 import { approvePullRequest, closeTask, noteTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
 /** An open pull request of a hand-back that can be approved now: its head commit is known and not yet approved. */
@@ -238,6 +239,7 @@ export function MessageBox({
   approvable = [],
   pinActions = false,
   note = false,
+  onSend,
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -269,6 +271,11 @@ export function MessageBox({
   approvable?: readonly ApprovablePullRequest[];
   /** The box writes the developer's note on a human task instead of a message to an agent. */
   note?: boolean;
+  /**
+   * Called as a message (words, files, Approve's answer or choices) starts to go, never for Approve PR, Pause or Close; what it
+   * returns is called once it went and the queries were read again, or it was refused.
+   */
+  onSend?: () => (sent: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
@@ -295,15 +302,18 @@ export function MessageBox({
     setConfirmingFor(undefined);
   }
   const action = useMutation({
-    mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean }) => run(),
-    onSuccess: (_, { sendsText, sendsFiles }) => {
+    mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean; message?: boolean }) => run(),
+    onMutate: ({ message }) => ({ done: message ? onSend?.() : undefined }),
+    onError: (_, __, context) => context?.done?.(false),
+    onSuccess: async (_, { sendsText, sendsFiles }, context) => {
       if (sendsText) setText("");
       if (sendsFiles) setFiles([]);
       // What was refused belongs to the message being made, which is over.
       setRefusals([]);
       pastes.current = 0;
       // What changed shows once the queries are read again; no waiting for the daemon's event.
-      return queryClient.invalidateQueries();
+      await queryClient.invalidateQueries();
+      context?.done?.(true);
     },
   });
   const busy = action.isPending;
@@ -323,6 +333,7 @@ export function MessageBox({
     });
     return queue.current;
   };
+  const formRef = useRef<HTMLFormElement>(null);
   const onPaste = (e: ClipboardEvent) => {
     const clipboard = e.clipboardData;
     const pasted = [...(clipboard?.files ?? [])];
@@ -346,10 +357,10 @@ export function MessageBox({
   const say = (said: string, now = false) => {
     const typed = said === text;
     const sent = typed ? files : [];
-    action.mutate({ run: () => (note ? noteTask(task.id, said, sent) : tellTask(task.id, said, now, sent)), sendsText: typed, sendsFiles: sent.length > 0 });
+    action.mutate({ run: () => (note ? noteTask(task.id, said, sent) : tellTask(task.id, said, now, sent)), sendsText: typed, sendsFiles: sent.length > 0, message: true });
   };
   const choose = (said: (number | null)[] | "recommended") =>
-    action.mutate({ run: () => pickAnswer(task.id, label!, said, text, files), sendsText: true, sendsFiles: files.length > 0 });
+    action.mutate({ run: () => pickAnswer(task.id, label!, said, text, files), sendsText: true, sendsFiles: files.length > 0, message: true });
   const chosen = picks.filter((pick) => pick !== null).length;
   // Send: a choice for every decision, or words; without decisions, words.
   const sendable = text.trim() !== "" || (choosing && chosen === decisions.length);
@@ -388,6 +399,7 @@ export function MessageBox({
   const pinned = pinActions ? "lg:sticky lg:bottom-0 lg:z-10 lg:-mb-3 lg:bg-lane lg:pt-1 lg:pb-3" : undefined;
   return (
     <form
+      ref={formRef}
       aria-label={note ? `Note on ${name}` : `Message to ${name}`}
       data-situation={situation}
       className="flex flex-col gap-2"
@@ -465,22 +477,17 @@ export function MessageBox({
           })}
         </div>
       )}
-      <textarea
-        aria-label={choosing ? `Your comment on ask ${label}` : note ? `Your note on ${name}` : `Your message to ${name}`}
-        aria-describedby={hintId}
+      <MarkdownField
+        label={choosing ? `Your comment on ask ${label}` : note ? `Your note on ${name}` : `Your message to ${name}`}
+        describedBy={hintId}
         className={`field ${choosing ? "min-h-12" : "min-h-20"} w-full`}
         placeholder={choosing ? "Comment (optional)" : note ? "Your note" : "Your message"}
         value={text}
         disabled={busy}
-        onChange={(e) => setText(e.target.value)}
+        onChange={setText}
         onPaste={onPaste}
-        onKeyDown={(e) => {
-          // Cmd+Enter (Ctrl+Enter off a Mac) sends, through the form's own rules; Enter alone is a new line.
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            e.currentTarget.form?.requestSubmit();
-          }
-        }}
+        // Cmd+Enter (Ctrl+Enter off a Mac) sends, through the form's own rules; Enter alone is a new paragraph.
+        onSubmit={() => formRef.current?.requestSubmit()}
       />
       {refusals.length > 0 && (
         <ul data-field="attachment-refusals" role="alert" className="text-sm text-danger-ink">

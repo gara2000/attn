@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Answering from the page, in a real browser: only there does the browser itself say where a
 // request comes from (Sec-Fetch-Site), which is the proof the daemon asks of every write.
@@ -73,7 +73,7 @@ test("an answer typed in the page resumes the agent, and its next ask arrives", 
   await expect(page).toHaveTitle("(1) Sameboard");
   await expect(page.getByRole("link", { name: /^Attention/ }).locator("[data-field=waiting]")).toHaveText("1");
 
-  await picked.getByRole("textbox").fill("tea");
+  await typeInBox(picked.getByRole("textbox"), "tea");
   await picked.getByRole("button", { name: "Send" }).click();
   await expect(first).toHaveCount(0);
   // The agent was resumed with the answer and asks again; the new ask takes the pane, at the place of the one answered.
@@ -120,13 +120,13 @@ test("an ask answered from the CLI disappears from the page by itself", async ({
   const first = ask(page, `${id}-1`);
   await expect(first).toBeVisible();
   await mark(page);
-  await (await open(page, `${id}-1`)).getByRole("textbox").fill("about to answer here");
+  await typeInBox((await open(page, `${id}-1`)).getByRole("textbox"), "about to answer here");
 
   sw("task", "tell", String(id), "dogs");
   await expect(first).toHaveCount(0, { timeout: 30_000 });
   await expect(ask(page, `${id}-2`)).toBeVisible({ timeout: 30_000 });
   // The ask that came next is picked in its place, its box empty.
-  await expect(pane(page, `${id}-2`).getByRole("textbox")).toHaveValue("");
+  await expect(pane(page, `${id}-2`).getByRole("textbox")).toHaveText("");
   expect(await kept(page)).toBe(true);
   sw("task", "close", String(id));
   await expect(page.getByText("Nothing is waiting for you.")).toBeVisible({ timeout: 30_000 });
