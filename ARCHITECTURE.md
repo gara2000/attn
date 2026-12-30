@@ -352,6 +352,8 @@ Its screens:
 - `Daemon: page listener → attachments/` (an attachment's file, read for `GET /api/attachments/<id>` and looked for when a conversation is listed)
 - `Daemon: page listener → logs/` (a task's log, read only, for `GET /api/tasks/<number>/activity`, through `readActivity` in `src/core/watch.ts`; its size looked at about every 300 ms while a request is held, no file watcher)
 - `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
+- `GitHub Actions (release workflow) → npm registry, GitHub releases` (`.github/workflows/release.yml`, started by a pushed tag `v*`, published only after the developer approves the run in the protected environment `release`)
+  It publishes with npm's trusted publishing (OIDC, no token stored, provenance added by npm) and creates the GitHub release with notes generated from the merged pull requests; nothing of sameboard itself calls npm or GitHub for it (RELEASING.md).
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.

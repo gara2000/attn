@@ -39,6 +39,7 @@
     "check:signoff": "node scripts/check-signoff.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "check:claude": "tsc && node scripts/check-claude-channel.mjs",
+    "check:package": "node scripts/check-package.mjs",
     "build": "tsc && vite build -c web/vite.config.ts --logLevel warn && node scripts/write-build-info.mjs",
     "dev:web": "vite -c web/vite.config.ts",
     "prepack": "npm run build",
@@ -46,7 +47,7 @@
     "screenshots": "node scripts/screenshots.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test -c e2e",
-    "verify": "npm run build && npm run typecheck && npm test && npm run test:e2e",
+    "verify": "npm run build && npm run typecheck && npm test && npm run test:e2e && npm run check:package",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web"
   },
   "devDependencies": {
