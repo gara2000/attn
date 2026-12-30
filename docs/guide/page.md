@@ -359,7 +359,7 @@ The options:
 - `agents.tasks-per-task` (for you or a project, the project's wins): how many tasks one task's agent may create with `create_task` and `file_triage` together, closed and dropped ones counted, a whole number from 1 to 1000, default 20.
   It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
-- `keep-awake` (for you): when the Mac is kept awake, `agents` (while agents work, the default), `adapter` (always while on the power adapter), `always` or `off`; an older `on` is read as `agents`.
+- `keep-awake` (for you): when the Mac is kept awake, `agents` (while agents work, the default), `adapter` (always while on the power adapter, as `agents` on battery), `always` or `off`; an older `on` is read as `agents`.
 - `usage.hold-at` (for you): three shares in percent of the 5-hour window, 1 to 100, default `90 / 100 / 100`, one per level (below, in "Before the limit"): from the first no task never started is started, from the second no task starts or resumes and agents at work finish their turn, from the third agents at work are also stopped; set as `80,90,95`, or one with `--level <n>`.
 - `usage.hold-at-weekly` (for you): the same three for the weekly windows, weekly and Fable weekly, default `100 / 100 / 100`; 100 holds nothing before the limit.
 - `ci.nudges` (for you or a repository, the repository's wins): how many times sameboard sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.

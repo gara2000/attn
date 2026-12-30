@@ -1096,6 +1096,10 @@ async function stopDaemon(): Promise<number> {
 export function awakeLine(awake: AwakeState | undefined, platform: string = process.platform): string {
   if (awake === undefined) return "";
   // A daemon of an older build says no mode: it held only for agents.
+  // adapter on battery holds as agents does (task 450).
+  const battery = awake.onBattery ? " (on battery, adapter falls back to agents)" : "";
+  if (awake.holding && awake.onBattery) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}${battery}.\n`;
+  if (awake.onBattery && awake.unavailable === undefined) return "Not keeping the Mac awake (on battery, adapter falls back to agents; no agent is working).\n";
   if (awake.holding && awake.mode === "adapter") return "Keeping the Mac awake, always on the power adapter.\n";
   if (awake.holding && awake.mode === "always") return "Keeping the Mac awake, always.\n";
   if (awake.holding) return `Keeping the Mac awake, for ${awake.agents} agent${awake.agents === 1 ? "" : "s"}.\n`;

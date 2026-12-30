@@ -9,6 +9,9 @@ const since = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 function awakeText(a: StatusResponse["awake"]): string {
+  // adapter on battery holds as agents does (task 450).
+  if (a.holding && a.onBattery) return `Kept awake, for ${a.agents} agent${a.agents === 1 ? "" : "s"} (on battery, adapter falls back to agents)`;
+  if (a.onBattery && a.unavailable === undefined) return "Not kept awake (on battery, adapter falls back to agents; no agent is working)";
   if (a.holding && a.mode === "adapter") return "Kept awake, always on the power adapter";
   if (a.holding && a.mode === "always") return "Kept awake, always";
   // A daemon of an older build says no mode: it held only for agents.

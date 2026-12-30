@@ -39,6 +39,8 @@ export const nodeTests = {
     SAMEBOARD_TELEGRAM_API: "http://127.0.0.1:0",
     SAMEBOARD_NOTIFY: "off",
     SAMEBOARD_KEEP_AWAKE: "off",
+    // The power source keep-awake's adapter reads is the fake's, AC unless a test says battery, never the test machine's.
+    SAMEBOARD_KEEP_AWAKE_POWER_CMD: join(import.meta.dirname, "test", "fixtures", "fake-power.mjs"),
     SAMEBOARD_PORT: "0",
     SAMEBOARD_HOME: home,
     // Its daemons never enter the developer's list of them (sameboard status --all).
