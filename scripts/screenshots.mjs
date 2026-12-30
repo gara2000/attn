@@ -2519,6 +2519,16 @@ async function main(only) {
         await frames(page);
         return undo;
       }],
+      // The description being edited, formatted as it is typed (MarkdownField, task 458).
+      ["task-description-edit", `/tasks/${plan}`, async (page) => {
+        const undo = await enrich(plan)(page);
+        const button = page.getByRole("button", { name: /^Description/ });
+        if ((await button.count()) > 0) await button.click();
+        await page.getByRole("button", { name: "Edit description" }).click();
+        await typeMarkdown(page.getByRole("textbox", { name: "Description" }), "# Goal\nTake **4748**, and say so in the log.\n- first\nsecond\n\n```\nconst a = 1;");
+        await frames(page);
+        return undo;
+      }],
       // A Backlog task nothing has been said on, with a long description: it opens on Description.
       ["task-backlog", `/tasks/${backlog}`, changed(backlog, (t) => {
         t.description = LONG;
@@ -2657,7 +2667,7 @@ async function main(only) {
         await page.getByRole("button", { name: "New task" }).click();
         const dialog = page.locator("dialog[data-new-task]");
         await dialog.getByLabel("Title (optional)").fill("Show the board's load time");
-        await dialog.locator("textarea").fill("Measure how long the board takes to draw with 200 tasks, and say where the time goes.");
+        await typeMarkdown(dialog.locator(".markdown-field-input"), "# Goal\nMeasure how long the board takes to draw with **200 tasks**, and say where the time goes.\n- the board\nthe sidebar");
         await frames(page);
         return async (after) => {
           await after.keyboard.press("Escape");
@@ -2668,7 +2678,7 @@ async function main(only) {
         await page.getByRole("button", { name: "New task" }).click();
         const dialog = page.locator("dialog[data-new-task]");
         await dialog.getByLabel("Title (optional)").fill("Rotate the deploy key");
-        await dialog.locator("textarea").fill("Rotate the deploy key before the release.");
+        await typeMarkdown(dialog.locator(".markdown-field-input"), "Rotate the deploy key before the release.");
         await dialog.getByLabel("Type").selectOption("human");
         await frames(page);
         return async (after) => {
@@ -2863,7 +2873,7 @@ async function main(only) {
         ["new-task", "/", async () => {
           await page.getByRole("button", { name: "New task" }).click();
           const dialog = page.locator("dialog");
-          await dialog.locator("textarea").first().fill("A task to look at.");
+          await typeMarkdown(dialog.locator(".markdown-field-input"), "A task to look at.");
           await dialog.getByLabel("Directory").fill(ROOT);
           await dialog.getByLabel("Type").selectOption({ index: 1 });
         }, "board"],

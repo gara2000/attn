@@ -61,6 +61,7 @@ export function MarkdownField({
   disabled = false,
   onPaste,
   onSubmit,
+  autoFocus = false,
   className = "",
 }: {
   value: string;
@@ -77,14 +78,16 @@ export function MarkdownField({
   onPaste?: (event: ClipboardEvent) => void;
   /** Cmd+Enter or Ctrl+Enter. */
   onSubmit?: () => void;
+  /** Puts the caret in the box once it is made, as a `<textarea>`'s `autoFocus` does. */
+  autoFocus?: boolean;
   /** Classes of the box around the editable element (its size). */
   className?: string;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView>(undefined);
   // The latest props, read by the editor's callbacks, which are made once.
-  const props = useRef({ onChange, label, placeholder, describedBy, disabled, onPaste, onSubmit });
-  props.current = { onChange, label, placeholder, describedBy, disabled, onPaste, onSubmit };
+  const props = useRef({ onChange, label, placeholder, describedBy, disabled, onPaste, onSubmit, autoFocus });
+  props.current = { onChange, label, placeholder, describedBy, disabled, onPaste, onSubmit, autoFocus };
   // The Markdown the field last gave or was given: a `value` equal to it is what the box already holds.
   const known = useRef(value);
   // The Markdown of what the box holds as the field set it, typed nothing since: a change that writes it is not the developer's.
@@ -169,6 +172,7 @@ export function MarkdownField({
         view.current = v;
         views.set(v.dom, v);
         baseline.current = serialize(made!, v.state.doc);
+        if (props.current.autoFocus) v.focus();
       });
       if (pending.current !== undefined) {
         const text = pending.current;

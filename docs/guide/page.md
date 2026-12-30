@@ -67,7 +67,7 @@ Every lane and each part of Needs you lists its cards highest priority first, th
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `sameboard task create` takes:
 
 - **Title**, optional: a short name for the card, at most 80 characters.
-- **Description**, Markdown, in a large box.
+- **Description**, Markdown, in a large box that formats as you type (`# ` makes a heading, `**bold**` bold, `- ` a list), and is stored as Markdown.
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home).
   It suggests the directories the project's tasks already use, most recent first; there is no file browser.
@@ -177,7 +177,7 @@ The breadcrumb's **Board** returns to the board with the choices you had made, a
 A number that is not a task says "No such task", with "← Back to the board".
 Under the heading are the task's actions, a grid of equal buttons in two columns: the next step first (**Make ready** across the grid in Backlog, **Retry**, filled, with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the grid, across it, and a refusal shows beside what was attempted.
 The Description view shows the whole description, never clipped.
-While the task is open, **Edit**, at the view's top right (so a long description need not be scrolled), opens the whole text in a box, saved as `sameboard task edit --description` does; a blank one is refused and what you typed stays.
+While the task is open, **Edit**, at the view's top right (so a long description need not be scrolled), opens the whole text in a box that formats as you type and has the focus, saved as Markdown as `sameboard task edit --description` does, and a description you did not change is saved as it was; a blank one is refused and what you typed stays.
 **+ Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and the **×** at the right of a dependency's row, shown when the pointer or the keyboard is on the row, takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the panel of what waits or under it, above the conversation and the activity (below).

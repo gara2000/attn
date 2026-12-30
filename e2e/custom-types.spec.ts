@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // A type of the developer's own (ADR 0016) wherever a type is listed: the New task form, the
 // badge on the card and the task page, and the board's Type filter.
@@ -42,7 +42,7 @@ test("a type added while the daemon runs is offered by the form after a reload, 
   await expect(form.getByLabel("Type").locator("option", { hasText: "reviewer" })).toHaveText(
     "\u{1F50E} reviewer: Reviews a pull request (hands back a doc titled Review)",
   );
-  await form.getByLabel("Description (Markdown)").fill("Review the last commit");
+  await typeInBox(form.getByRole("textbox", { name: "Description (Markdown)" }), "Review the last commit");
   await form.getByLabel("Directory").fill(dir);
   await form.getByLabel("Type").selectOption("reviewer");
   await form.getByLabel("Backlog").check();
@@ -110,7 +110,7 @@ test("a type added on the Types screen is offered at once by the New task form, 
   await page.getByRole("link", { name: "Board" }).click();
   await page.getByRole("button", { name: "New task" }).click();
   const task = page.getByRole("form", { name: "New task" });
-  await task.getByLabel("Description (Markdown)").fill("Draft the notes");
+  await typeInBox(task.getByRole("textbox", { name: "Description (Markdown)" }), "Draft the notes");
   await task.getByLabel("Directory").fill(dir);
   await task.getByLabel("Type").selectOption("writer");
   await task.getByLabel("Backlog").check();

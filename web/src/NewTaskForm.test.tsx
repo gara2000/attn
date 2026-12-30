@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import { BoardView } from "./BoardView.js";
 import type { ProjectSummary, TaskCard } from "./api.js";
+import { fieldText, typeInto } from "./typing.js";
 
 const projects: ProjectSummary[] = [
   { name: "default", isDefault: true, openTasks: 0 },
@@ -14,6 +15,8 @@ const DIRS: Record<string, string[]> = { demo: ["/tmp/C6", "/work/demo"], defaul
 let tasks: TaskCard[];
 let posts: { path: string; body: unknown }[];
 let refuseNext: string | undefined;
+/** While set, a creation waits for it before it is answered. */
+let holdCreation: Promise<void> | undefined;
 /** The user's task.start, when set, and each project's project.dir, as GET /api/settings answers them. */
 let taskStart: string | undefined;
 let projectDirs: Record<string, string>;
@@ -22,6 +25,7 @@ beforeEach(() => {
   tasks = [];
   posts = [];
   refuseNext = undefined;
+  holdCreation = undefined;
   taskStart = undefined;
   projectDirs = {};
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
@@ -29,6 +33,7 @@ beforeEach(() => {
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as { description: string; project: string; state: TaskCard["state"] };
       posts.push({ path, body });
+      if (holdCreation !== undefined) await holdCreation;
       if (refuseNext !== undefined) {
         const error = refuseNext;
         refuseNext = undefined;
@@ -79,6 +84,9 @@ function renderBoard(address = "/") {
 const form = () => screen.getByRole("form", { name: "New task" });
 const field = (name: string | RegExp) => within(form()).getByLabelText(name) as HTMLInputElement;
 const suggestions = () => [...form().querySelectorAll("[data-field=dir-suggestions] option")].map((o) => o.getAttribute("value"));
+/** The description's box, a MarkdownField, found by its name once its editor is made. */
+const descriptionBox = () => within(form()).findByRole("textbox", { name: "Description (Markdown)" });
+const typeDescription = async (text: string) => void (await typeInto(await descriptionBox(), text));
 const type = (name: string | RegExp, value: string) => fireEvent.change(field(name), { target: { value } });
 // The types come from the daemon: choose one once they are offered.
 async function chooseType(name = "builder") {
@@ -94,7 +102,7 @@ describe("the New task form", () => {
     await chooseType("human");
     expect(within(form()).queryByLabelText("Model (optional)")).toBeNull();
     expect(within(form()).getByLabelText("Ready (you start it)")).toBeTruthy();
-    fireEvent.change(within(form()).getByLabelText(/^Description/), { target: { value: "Rotate the key" } });
+    await typeDescription("Rotate the key");
     fireEvent.change(field("Directory"), { target: { value: "/work/demo" } });
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -128,7 +136,7 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     const create = within(form()).getByRole("button", { name: "Create task" }) as HTMLButtonElement;
     expect(create.disabled).toBe(true);
-    type("Description (Markdown)", "Do it");
+    await typeDescription("Do it");
     expect(create.disabled).toBe(true);
     type("Directory", "/tmp/C6");
     expect(create.disabled).toBe(true);
@@ -139,7 +147,7 @@ describe("the New task form", () => {
   it("sends what was typed as JSON, model left out when blank; the form closes and the task is on the board", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    type("Description (Markdown)", "# Ask me a colour\n\nThen tell me which I chose");
+    await typeDescription("# Ask me a colour\n\nThen tell me which I chose");
     type("Directory", "/tmp/C6");
     await chooseType();
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
@@ -161,7 +169,7 @@ describe("the New task form", () => {
     const levels = within(group).getAllByRole("radio");
     expect(levels.map((o) => o.textContent)).toEqual(["Highest", "High", "Medium", "Low", "Lowest"]);
     expect(levels.filter((o) => o.getAttribute("aria-checked") === "true").map((o) => o.textContent)).toEqual(["Medium"]);
-    type("Description (Markdown)", "Go");
+    await typeDescription("Go");
     type("Directory", "/tmp/C6");
     await chooseType();
     fireEvent.click(within(group).getByRole("radio", { name: "High" }));
@@ -192,7 +200,7 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(field("Title (optional)").value).toBe("");
     type("Title (optional)", "  Ask me a colour ");
-    type("Description (Markdown)", "Then tell me which I chose");
+    await typeDescription("Then tell me which I chose");
     type("Directory", "/tmp/C6");
     await chooseType();
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
@@ -211,7 +219,7 @@ describe("the New task form", () => {
   it("sends the model and Backlog when chosen", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    type("Description (Markdown)", "Go");
+    await typeDescription("Go");
     type("Directory", "/tmp/C6");
     await chooseType();
     type("Model (optional)", " haiku ");
@@ -227,7 +235,7 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     await waitFor(() => expect((within(form()).getByLabelText("Backlog") as HTMLInputElement).checked).toBe(true));
     expect((within(form()).getByLabelText(/^Ready/) as HTMLInputElement).checked).toBe(false);
-    type("Description (Markdown)", "Go");
+    await typeDescription("Go");
     type("Directory", "/tmp/C6");
     await chooseType();
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
@@ -263,7 +271,7 @@ describe("the New task form", () => {
       expect([...select.options].map((o) => o.textContent)).toEqual(["Choose a type", "👷 builder (hands back a pull request)", "🙋 human (you work it yourself)"]),
     );
     expect(select.options[0]!.disabled).toBe(true);
-    type("Description (Markdown)", "Go");
+    await typeDescription("Go");
     type("Directory", "/tmp/C6");
     type("Type", "builder");
     fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
@@ -274,7 +282,7 @@ describe("the New task form", () => {
   it("sends the tasks it depends on, as typed, when there are any", async () => {
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    type("Description (Markdown)", "Go");
+    await typeDescription("Go");
     type("Directory", "/tmp/C6");
     await chooseType();
     type("Depends on (optional)", " 1, default#2 3,");
@@ -291,7 +299,7 @@ describe("the New task form", () => {
     tasks = [card(1, "default"), card(10, "demo"), card(11, "default"), card(12, "demo")];
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    type("Description (Markdown)", "Go");
+    await typeDescription("Go");
     type("Directory", "/tmp/C6");
     await chooseType();
     type("Depends on (optional)", "1");
@@ -314,7 +322,7 @@ describe("the New task form", () => {
     refuseNext = "/nope does not exist; a task's directory must be an existing directory.";
     renderBoard("/?project=demo");
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    type("Description (Markdown)", "Keep me");
+    await typeDescription("Keep me");
     type("Directory", "/nope");
     await chooseType();
     type("Depends on (optional)", "99");
@@ -324,10 +332,38 @@ describe("the New task form", () => {
     );
     // In the pinned footer, not in the scrolling body, so a short window never hides it.
     expect(within(form()).getByRole("alert").parentElement!.closest(".overflow-y-auto")).toBeNull();
-    expect(field("Description (Markdown)").value).toBe("Keep me");
+    expect(fieldText(await descriptionBox())).toBe("Keep me");
     expect(field("Directory").value).toBe("/nope");
     expect(field("Depends on (optional)").value).toBe("99");
     expect(tasks).toEqual([]);
+  });
+
+  it("types the description formatted and sends it as Markdown", async () => {
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const box = await descriptionBox();
+    await typeInto(box, "# Goal\n- one");
+    expect(box.querySelector("h1")?.textContent).toBe("Goal");
+    expect(box.querySelector("ul > li")?.textContent).toBe("one");
+    type("Directory", "/tmp/C6");
+    await chooseType();
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]!.body).toMatchObject({ description: "# Goal\n\n- one" });
+  });
+
+  it("cannot be typed in while the creation is pending", async () => {
+    let release = () => {};
+    holdCreation = new Promise<void>((resolve) => (release = resolve));
+    renderBoard("/?project=demo");
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    await typeDescription("Go");
+    type("Directory", "/tmp/C6");
+    await chooseType();
+    fireEvent.click(within(form()).getByRole("button", { name: "Create task" }));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    await waitFor(async () => expect((await descriptionBox()).getAttribute("contenteditable")).toBe("false"));
+    release();
   });
 
   it("closes on Cancel, sending nothing", () => {

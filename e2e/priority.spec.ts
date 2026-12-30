@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // The priority from the page: chosen in the New task form, changed in two clicks on the task's page.
 
@@ -24,7 +24,7 @@ test("a High task is created in the form and changed to Low on its page, with th
   const form = page.getByRole("form", { name: "New task" });
   const levels = form.getByRole("radiogroup", { name: "Priority" });
   await expect(levels.getByRole("radio", { name: "Medium" })).toHaveAttribute("aria-checked", "true");
-  await form.getByLabel("Description (Markdown)").fill("Prioritised");
+  await typeInBox(form.getByRole("textbox", { name: "Description (Markdown)" }), "Prioritised");
   await form.getByLabel("Directory").fill(dir);
   await form.getByLabel("Type").selectOption("investigator");
   await levels.getByRole("radio", { name: "High", exact: true }).click();

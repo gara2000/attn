@@ -16,6 +16,7 @@ import { actionsFor, DirForm, HAND_OVER_LABEL, handOverable, HandOverForm, InVie
 import { Properties, type Fact } from "./Properties.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
+import { MarkdownField } from "./MarkdownField.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 import type { Priority } from "../../src/core/priority.js";
@@ -989,14 +990,7 @@ function Description({ task }: { task: TaskDetail }) {
             save.mutate(text);
           }}
         >
-          <textarea
-            aria-label="Description"
-            className="field min-h-60 w-full py-2 font-mono text-sm"
-            value={text}
-            disabled={busy}
-            autoFocus
-            onChange={(e) => setText(e.target.value)}
-          />
+          <MarkdownField label="Description" className="field min-h-60 w-full" value={text} disabled={busy} autoFocus onChange={setText} />
           <div className="flex flex-wrap items-center gap-2">
             <button type="submit" className={`${BUTTON} btn-primary`} disabled={busy}>
               Save
