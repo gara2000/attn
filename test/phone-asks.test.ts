@@ -563,6 +563,7 @@ describe("the bot's commands", () => {
     await until(() => fake.edits.length === 1);
     expect(fake.edits[0]).toMatchObject({ chat_id: PHONE, message_id: 2 });
     expect(fake.edits[0].text).toMatch(/↓ Sent again below\.$/);
+    await until(() => phoneAskRows(db)[0]?.sentAt != null);
     expect(phoneAskRows(db)[0]!.telegramIds).toEqual([3]);
     // With phone.asks off for the project, /asks leaves it out.
     setSetting(db, "phone.asks", "off", { level: "user" });
