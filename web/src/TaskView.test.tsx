@@ -2163,3 +2163,82 @@ describe("TaskView", () => {
     expect((screen.getByRole("checkbox", { name: "Show closed" }) as HTMLInputElement).checked).toBe(true);
   });
 });
+
+describe("the window after sending (task 453)", () => {
+  /** The cards `scrollIntoView` was called on, by their entry's id, and how. */
+  const scrolls = () => {
+    const calls: { entry: string | null; options: unknown }[] = [];
+    Element.prototype.scrollIntoView = function (this: Element, options?: unknown) {
+      calls.push({ entry: this.getAttribute("data-entry"), options });
+    };
+    return calls;
+  };
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  /** A task waiting on a question; once the answer is posted, the task read again holds it, answered. */
+  const answering = () => {
+    let answered = false;
+    const waiting = detail({ pullRequests: [] });
+    const after = detail({
+      pullRequests: [],
+      state: "doing",
+      situation: "working",
+      conversation: [
+        ...waiting.conversation.slice(0, 2),
+        question(3, { label: "12-2", askKind: "handback", text: "Done. See the *pull request*.", createdAt: ago(5), status: "answered" }),
+        yours(4, "Rename the file", { createdAt: ago(0), answers: "12-2", handedOver: false }),
+      ],
+    });
+    return (url: URL) => {
+      if (url.pathname === "/api/tasks/12/messages") {
+        answered = true;
+        return { id: 12 };
+      }
+      return answered ? after : waiting;
+    };
+  };
+
+  it("brings the top of the answer just sent into view, once the conversation shows it", async () => {
+    const calls = scrolls();
+    renderAt("/tasks/12", answering());
+    const box = await screen.findByRole("textbox", { name: "Your message to demo#12" });
+    fireEvent.change(box, { target: { value: "Rename the file" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(calls.map((c) => c.entry)).toEqual(["4"]));
+    expect(calls[0]!.options).toEqual({ behavior: "smooth", block: "start" });
+    // Newest first: the answer is the first card, the agent's question right under it.
+    const cards = [...document.querySelectorAll("ol[aria-label=Messages] > li")].map((li) => li.getAttribute("data-entry"));
+    expect(cards.slice(0, 2)).toEqual(["4", "3"]);
+    // Read again later, the page does not move by itself.
+    await act(async () => {});
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not move the window when the box is used from the Activity view, where the conversation is hidden", async () => {
+    const calls = scrolls();
+    renderAt("/tasks/12?view=activity", (url) => {
+      if (url.pathname === "/api/tasks/12/activity") return { blocks: [], position: 0, more: false };
+      if (url.pathname === "/api/tasks/12/messages") return { id: 12 };
+      return bare({ state: "doing", situation: "working", conversation: [] });
+    });
+    const box = await screen.findByRole("textbox", { name: "Your message to demo#12" });
+    fireEvent.change(box, { target: { value: "Rename the file" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
+    await act(async () => {});
+    expect(calls).toEqual([]);
+  });
+
+  it("does not move the window for a message that arrives without being sent from the box", async () => {
+    const calls = scrolls();
+    let current = bare({ state: "doing", situation: "working", conversation: [] });
+    const view = renderAt("/tasks/12", () => current);
+    await screen.findByRole("textbox", { name: "Your message to demo#12" });
+    current = bare({ state: "doing", situation: "working", conversation: [yours(1, "from the terminal", { handedOver: false })] });
+    void view.client.invalidateQueries();
+    expect(await screen.findByText("from the terminal")).toBeTruthy();
+    expect(calls).toEqual([]);
+  });
+});

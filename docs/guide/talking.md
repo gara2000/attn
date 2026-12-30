@@ -34,6 +34,7 @@ While the agent works, two more buttons, neither asking for confirmation: **Send
 With a question open, the task's docs are named above the box, in the panel, as links ("Docs: Plan · Findings"; nothing when it has none), each opening the doc in the viewer over the page, and what you typed in the box is still there when you close it.
 With a question open, **Approve** and **Close task** are there, and the question's decisions, as on the Attention screen (below); a paused task has **Close task** too.
 What you type stays in the box while the page follows the task, even when its situation changes under it and the box moves; it is emptied only once sent (Approve sends `Approved.` and leaves it).
+Once a message you sent from the task page shows in its conversation, the window scrolls to its top, so that you see it at once (newest first, the agent's last message right under it); the Activity view and the Attention screen do not move.
 A Done or Dropped task shows its conversation and no box.
 
 **Attach files**, beside Send, picks pictures (PNG, JPEG, GIF, WebP) and PDFs to go with what you type, in the message box of the task page and of the Attention screen.
