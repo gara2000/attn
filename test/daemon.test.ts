@@ -107,6 +107,7 @@ const ENV_KEYS = [
   "SAMEBOARD_KEEP_AWAKE",
   "SAMEBOARD_KEEP_AWAKE_CMD",
   "FAKE_KEEP_AWAKE_RECORD",
+  "FAKE_POWER_FILE",
   "FAKE_GH_LOGGED_OUT",
   "FAKE_GH_TOKEN",
 ];
@@ -4786,6 +4787,31 @@ describe("daemon keeps the Mac awake", () => {
     expect(events().at(-1)).toBe("end");
     await until(() => info().awake?.mode === "agents", "the state to say agents");
     expect(info().awake).toEqual({ holding: false, agents: 0, mode: "agents" });
+    await daemon.stop();
+  });
+
+  it("holds with adapter on battery as agents does, says so, and holds -s again on the adapter", async () => {
+    const power = join(home, "power.txt");
+    process.env.FAKE_POWER_FILE = power;
+    writeFileSync(power, "battery");
+    const db = openDatabase();
+    setSetting(db, "keep-awake", "adapter", { level: "user" });
+    db.close();
+    process.env.FAKE_AGENT_SLEEP_MS = "1500";
+    addTask("x");
+    const daemon = await start();
+    await until(() => info().awake?.onBattery === true && info().awake?.holding === true, "the state to say on battery, holding");
+    expect(info().awake).toEqual({ holding: true, agents: 1, mode: "adapter", onBattery: true });
+    await until(() => events().length > 0, "the mechanism to start");
+    expect(events()).toEqual([`start -i -w ${process.pid}`]);
+    await until(() => settled(1)(), "the task to end");
+    await until(() => info().awake?.holding === false, "the state to say not holding");
+    expect(info().awake).toEqual({ holding: false, agents: 0, mode: "adapter", onBattery: true });
+    await until(() => events().at(-1) === "end", "the mechanism to end");
+    writeFileSync(power, "ac");
+    await until(() => events().at(-1) === `start -s -w ${process.pid}`, "the mechanism to start with -s");
+    await until(() => info().awake?.holding === true, "the state to say holding");
+    expect(info().awake).toEqual({ holding: true, agents: 0, mode: "adapter" });
     await daemon.stop();
   });
 
