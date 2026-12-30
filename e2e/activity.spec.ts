@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // The task page's Activity view (task 384, slice 2 of the feature "attach to a task's session"): the agent's text and tool calls
 // as they happen, read by the keyed long-poll of slice 1, with what waits and the message box above.
@@ -59,21 +59,21 @@ test("watch a working agent in Activity, send it a message from there and see it
   expect(above.y + above.height).toBeLessThanOrEqual(lines.y);
 
   // A draft typed in Activity is still there in Conversation, and back.
-  await box.getByRole("textbox").fill("Look at the notes too");
+  await typeInBox(box.getByRole("textbox"), "Look at the notes too");
   await views(page).getByRole("button", { name: /^Conversation/ }).click();
-  await expect(box.getByRole("textbox")).toHaveValue("Look at the notes too");
+  await expect(box.getByRole("textbox")).toHaveText("Look at the notes too");
   await views(page).getByRole("button", { name: "Activity" }).click();
-  await expect(box.getByRole("textbox")).toHaveValue("Look at the notes too");
+  await expect(box.getByRole("textbox")).toHaveText("Look at the notes too");
 
   // Sent from Activity: handed to the agent at the end of its step, and its reaction comes into the view.
   await box.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(box.getByRole("textbox")).toHaveValue("");
+  await expect(box.getByRole("textbox")).toHaveText("");
   await expect(block(page, "text", REACTION)).toBeVisible();
   // Its next step, with the failed read.
   await expect(block(page, "failure")).toContainText("notes/missing.md");
 
   // Send now cuts the turn short: the interruption, then the turn that follows, to its end.
-  await box.getByRole("textbox").fill("Stop there");
+  await typeInBox(box.getByRole("textbox"), "Stop there");
   await box.getByRole("button", { name: "Send now" }).click();
   await expect(block(page, "interrupted")).toHaveText(/Interrupted by you/);
   await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Stopped as you asked.");

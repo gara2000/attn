@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Talking to a task from its page (ADR 0006, D7): a message to a working agent shows as yours,
 // not handed over yet, then handed over by itself; Send now cuts in; Pause stops the agent and
@@ -38,17 +38,17 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   await expect(hint).toHaveText("The agent gets this when its current action ends");
 
   // A plain message waits for the end of the agent's action.
-  await box.getByRole("textbox").fill("Skip the second sleep");
+  await typeInBox(box.getByRole("textbox"), "Skip the second sleep");
   await box.getByRole("button", { name: "Send", exact: true }).click();
   await expect(mine("Skip the second sleep")).toContainText("not handed over yet");
-  await expect(box.getByRole("textbox")).toHaveValue("");
+  await expect(box.getByRole("textbox")).toHaveText("");
   // Typed and left: it stays while the page reads the task again.
-  await box.getByRole("textbox").fill("half a sent");
+  await typeInBox(box.getByRole("textbox"), "half a sent");
   await page.waitForTimeout(3_000);
-  await expect(box.getByRole("textbox")).toHaveValue("half a sent");
+  await expect(box.getByRole("textbox")).toHaveText("half a sent");
 
   // Send now cuts in: both are handed over at once, and the task stays Doing until the agent asks.
-  await box.getByRole("textbox").fill("Write early instead of done, right away");
+  await typeInBox(box.getByRole("textbox"), "Write early instead of done, right away");
   await box.getByRole("button", { name: "Send now" }).click();
   await expect(mine("Write early instead")).toContainText(/handed over at/, { timeout: 30_000 });
   await expect(mine("Write early instead")).toContainText("sent now");
@@ -67,7 +67,7 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   await expect(hint).toHaveText("Resumes the paused agent");
   await expect(page.locator("[data-field=state]")).toHaveText("Attention · paused");
   expect(sw("ask", "list")).toContain(`default#${id}: Paused by you`);
-  await box.getByRole("textbox").fill("go on");
+  await typeInBox(box.getByRole("textbox"), "go on");
   await box.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(`[data-ask="${id}-2"]`)).toContainText("Resumed and done.", { timeout: 30_000 });
 
@@ -80,4 +80,75 @@ test("tell a working task from its page, see it handed over, cut in, pause and r
   await expect(box).toHaveCount(0);
   await expect(page.locator("[data-message]")).not.toHaveCount(0);
   expect(problems).toEqual([]);
+});
+
+// The message box formats Markdown as it is typed (MarkdownField, slice 1 of task 455), and stores Markdown.
+test.describe("the formatted box", () => {
+  let daemon: Sameboard;
+  const sw = (...args: string[]) => daemon.sw(...args);
+  test.beforeAll(async () => {
+    daemon = await startSameboard({ FAKE_AGENT_ASK: "Anything to add?" });
+  });
+  test.afterAll(() => daemon.stop());
+
+  /** The message of the flows below: a heading, bold text, a list and a fenced code block, as a developer types it. */
+  const TYPED = "# Title\n**bold** words\n- item\n\n```\nconst a = 1;";
+  /** What it is stored as. */
+  const STORED = "# Title\n\n**bold** words\n\n- item\n\n```\nconst a = 1;\n```";
+
+  /** A task waiting with its question, its page open on the conversation; its message box. */
+  async function waitingTask(page: import("@playwright/test").Page) {
+    const id = Number(/#(\d+)/.exec(sw("task", "create", "--type", "investigator", "Format me"))![1]);
+    await expect.poll(() => sw("ask", "list"), { timeout: 30_000 }).toContain(`${id}-1`);
+    await page.goto(`${daemon.url}/tasks/${id}?view=conversation`);
+    return { id, field: page.getByRole("textbox", { name: `Your message to default#${id}` }) };
+  }
+
+  test("a message is formatted as it is typed and stored as Markdown", async ({ page }) => {
+    const problems: string[] = [];
+    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    page.on("pageerror", (e) => problems.push(e.message));
+    const { id, field } = await waitingTask(page);
+    await expect(field).toHaveAttribute("data-placeholder", "Your message");
+    await typeInBox(field, TYPED);
+    // Formatted as typed: the marks are gone, the blocks are there.
+    await expect(field.getByRole("heading", { level: 1 })).toHaveText("Title");
+    await expect(field.locator("strong")).toHaveText("bold");
+    await expect(field.getByRole("listitem")).toHaveText("item");
+    await expect(field.locator("pre code")).toHaveText("const a = 1;");
+    await expect(field).not.toContainText("**");
+    await field.press("ControlOrMeta+Enter");
+    await expect(field).toHaveText("");
+    // Stored as Markdown, shown in the conversation as any answer is.
+    const answer = page.locator(`[data-answer="${id}-1"]`);
+    await expect(answer.getByRole("heading", { level: 1 })).toHaveText("Title");
+    await expect(answer.locator("strong")).toHaveText("bold");
+    await expect(answer.getByRole("listitem")).toHaveText("item");
+    await expect(answer.locator("pre code")).toHaveText("const a = 1;");
+    // The very text stored, as the daemon gives it to the page.
+    const detail = (await (await page.request.get(`${daemon.url}/api/tasks/${id}`)).json()) as { conversation: { text?: string }[] };
+    expect(detail.conversation.map((entry) => entry.text)).toContain(STORED);
+    expect(problems).toEqual([]);
+  });
+
+  test("the message box raises no policy refusal", async ({ page }) => {
+    // Every refusal of the page's security policy, from the first script on.
+    await page.addInitScript(() => {
+      const w = window as unknown as { refusals: string[] };
+      w.refusals = [];
+      document.addEventListener("securitypolicyviolation", (e) => w.refusals.push(`${e.violatedDirective}: ${e.sample}`));
+    });
+    const refusals = () => page.evaluate(() => (window as unknown as { refusals: string[] }).refusals);
+    const response = page.waitForResponse((r) => r.url().endsWith("/tasks/") || r.request().resourceType() === "document");
+    const { field } = await waitingTask(page);
+    // The daemon's own policy is the one in force.
+    expect((await response).headers()["content-security-policy"]).toContain("style-src 'self'");
+    await typeInBox(field, TYPED);
+    await expect(field.locator("pre code")).toHaveText("const a = 1;");
+    expect(await refusals()).toEqual([]);
+    expect(await page.locator("style").count()).toBe(0);
+    // The listener hears a refusal: an inline style set by hand is one.
+    await field.evaluate((el) => el.setAttribute("style", "color: red"));
+    await expect.poll(refusals).toEqual([expect.stringMatching(/^style-src-attr/)]);
+  });
 });

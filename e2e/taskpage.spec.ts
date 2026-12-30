@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // The task page's layout: two columns on a wide window, the rail at the left; one column on a narrow one, the rail first.
 
@@ -70,7 +70,7 @@ test("an Attention task opens on Conversation, its open ask on the first screen;
   // The open ask is the first of the Conversation view, under the switch, so on the first screen.
   await expect(page.locator("[data-callout=attention]")).toBeInViewport();
   // What is typed in the box stays across a switch.
-  await page.locator("[data-callout=attention]").getByRole("textbox").fill("Half an answer");
+  await typeInBox(page.locator("[data-callout=attention]").getByRole("textbox"), "Half an answer");
   // By the keyboard, the focus stays on the button pressed.
   await views.getByRole("button", { name: /^Description/ }).focus();
   await page.keyboard.press("Enter");
@@ -99,7 +99,7 @@ test("an Attention task opens on Conversation, its open ask on the first screen;
   await description.getByRole("button", { name: "Cancel" }).click();
 
   await views.getByRole("button", { name: /^Conversation/ }).click();
-  await expect(page.locator("[data-callout=attention]").getByRole("textbox")).toHaveValue("Half an answer");
+  await expect(page.locator("[data-callout=attention]").getByRole("textbox")).toHaveText("Half an answer");
 });
 
 test("a Backlog task nothing has been said on opens on Description, its long text whole", async ({ page }) => {

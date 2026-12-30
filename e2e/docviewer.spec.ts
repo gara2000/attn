@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // A task's doc opens in a viewer over the task page, in a real browser: only there do the modal
 // dialog, Escape, the backdrop, Back and the page's scroll position behave as they do for a person.
@@ -131,12 +131,12 @@ test("the docs are named beside the answer box, and what was typed there stays w
   const waiting = page.locator("[data-box]");
   await expect(waiting).toBeVisible({ timeout: 30_000 });
   await expect(waiting.locator("[data-field=docs-to-read]")).toHaveText("Docs: Plan");
-  await waiting.getByRole("textbox").fill("Looks right, go ahead.");
+  await typeInBox(waiting.getByRole("textbox"), "Looks right, go ahead.");
   await waiting.getByRole("link", { name: "Plan" }).click();
   await expect(viewer(page)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(viewer(page)).toBeHidden();
-  await expect(waiting.getByRole("textbox")).toHaveValue("Looks right, go ahead.");
+  await expect(waiting.getByRole("textbox")).toHaveText("Looks right, go ahead.");
 });
 
 test("on the Attention queue a doc opens in the same viewer over the queue, and Escape closes it", async ({ page }) => {
@@ -145,7 +145,7 @@ test("on the Attention queue a doc opens in the same viewer over the queue, and 
   await page.locator(`[data-ask^="${id}-"]`).getByRole("button").click({ timeout: 30_000 });
   const entry = page.locator(`[data-pane][data-open-ask^="${id}-"]`);
   await expect(entry).toBeVisible();
-  await entry.getByRole("textbox").fill("half an answer");
+  await typeInBox(entry.getByRole("textbox"), "half an answer");
   // The doc is read in the pane first, in the address as `?read=`; the viewer opens from "Open in the viewer".
   await entry.locator("[data-field=docs]").getByRole("button", { name: "Plan" }).click();
   await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&read=${plan}$`));
@@ -161,7 +161,7 @@ test("on the Attention queue a doc opens in the same viewer over the queue, and 
   await page.keyboard.press("Escape");
   await expect(viewer(page)).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`/attention\\?ask=${id}-\\d+&read=${plan}$`));
-  await expect(entry.getByRole("textbox")).toHaveValue("half an answer");
+  await expect(entry.getByRole("textbox")).toHaveText("half an answer");
   expect(problems).toEqual([]);
 });
 

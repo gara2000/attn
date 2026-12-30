@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // The task page's callout (where the task stands, under the heading) and the folded conversation.
 
@@ -29,7 +29,7 @@ test("the open ask is under the heading, once; a failure says why there; older a
     await expect(callout).toContainText(question, { timeout: 30_000 });
     await expect(callout).toBeInViewport();
     await expect(page.locator(`[data-ask="${id}-${n + 1}"]`)).toHaveCount(1);
-    await callout.getByRole("textbox").fill(`Answer ${n + 1}`);
+    await typeInBox(callout.getByRole("textbox"), `Answer ${n + 1}`);
     await callout.getByRole("button", { name: "Send", exact: true }).click();
     await expect(callout).toHaveCount(0);
   }

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation, useNavigationType } from "react-router";
 import { App } from "./App.js";
+import { clearField, fieldText, pressKey, typeInto } from "./typing.js";
 import type { OpenAskSummary, PausedSummary, TaskDetail, WaitingSummary } from "./api.js";
 
 /** Stands in for the browser's EventSource, which jsdom lacks; `changed()` is the daemon saying something changed. */
@@ -215,7 +216,12 @@ const box = (key: string) => {
   pick(key);
   return document.querySelector<HTMLElement>(`[data-box-of='${key}']`)!;
 };
-const type = (key: string, text: string) => fireEvent.change(within(box(key)).getByRole("textbox"), { target: { value: text } });
+/** Types in the entry's box through the shared helper, replacing what it holds. */
+const type = async (key: string, text: string) => {
+  const field = await within(box(key)).findByRole("textbox");
+  await clearField(field);
+  await typeInto(field, text);
+};
 const press = (key: string, name: string) => fireEvent.click(within(pane(key)).getByRole("button", { name }));
 
 describe("the Attention screen", () => {
@@ -421,7 +427,7 @@ describe("the Attention screen", () => {
 
     const resume = () => within(box("paused-8"));
     expect((resume().getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.change(resume().getByRole("textbox", { name: "Your message to demo#8" }), { target: { value: "go on" } });
+    await typeInto(await resume().findByRole("textbox", { name: "Your message to demo#8" }), "go on");
     fireEvent.click(resume().getByRole("button", { name: "Send" }));
     await waitFor(() => expect(document.querySelector("[data-paused]")).toBeNull());
     expect(posts).toMatchObject([{ path: "/api/tasks/8/messages", body: { text: "go on" } }]);
@@ -452,7 +458,7 @@ describe("the Attention screen", () => {
     expect(within(docs).getByRole("button", { name: "Ask" }).getAttribute("aria-pressed")).toBe("true");
     expect(pane("3-1").querySelector("[data-reading]")).toBeNull();
     expect(viewer().open).toBe(false);
-    type("3-1", "half an answer");
+    await type("3-1", "half an answer");
 
     // Reading a doc: in the pane, with its writer and age (what the doc's row used to name for every doc), in the address.
     fireEvent.click(within(docs).getByRole("button", { name: "Plan" }));
@@ -466,7 +472,7 @@ describe("the Attention screen", () => {
     expect(within(docs).getByRole("button", { name: "Ask" }).getAttribute("aria-pressed")).toBe("false");
     // The question is not shown while the doc is, the box and its draft are (the hint is the box's, unchanged).
     expect(pane("3-1").querySelector("[data-message]")).toBeNull();
-    expect((within(box("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half an answer");
+    expect(fieldText(within(box("3-1")).getByRole("textbox"))).toBe("half an answer");
     expect(within(box("3-1")).getByText("Answers the question above")).toBeTruthy();
     expect(viewer().open).toBe(false);
     // Another doc: its own writer and age.
@@ -509,7 +515,7 @@ describe("the Attention screen", () => {
       await waitFor(() => expect(viewer().open).toBe(false));
       expect(address).toBe("/attention?kind=plan&ask=3-1&read=11");
     }
-    expect((within(box("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half an answer");
+    expect(fieldText(within(box("3-1")).getByRole("textbox"))).toBe("half an answer");
     // A task without docs shows no segments.
     fireEvent.click(screen.getByRole("button", { name: "All (3)" }));
     await waitFor(() => expect(shown()).toEqual(["3-1", "4-1"]));
@@ -617,30 +623,30 @@ describe("the Attention screen", () => {
     await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
     // Nothing to send yet.
     expect((within(box("3-1")).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
-    type("3-1", "   ");
+    await type("3-1", "   ");
     expect((within(box("3-1")).getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
-    type("3-1", "tea");
+    await type("3-1", "tea");
     press("3-1", "Send");
     await waitFor(() => expect(shown()).toEqual(["7-1"]));
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
     // The next ask is picked, and its box starts empty.
     expect(opened()).toBe("7-1");
-    expect((within(box("7-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(fieldText(within(box("7-1")).getByRole("textbox"))).toBe("");
   });
 
   it("sends the typed answer with Cmd+Enter or Ctrl+Enter; Enter alone and an empty box send nothing", async () => {
     asks = [ask(3), ask(7)];
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
-    const field = () => within(box("3-1")).getByRole("textbox");
-    fireEvent.keyDown(field(), { key: "Enter", metaKey: true });
-    type("3-1", "tea");
-    fireEvent.keyDown(field(), { key: "Enter" });
+    const field = () => within(box("3-1")).findByRole("textbox");
+    await pressKey(await field(), "Enter", { metaKey: true });
+    await type("3-1", "tea");
+    await pressKey(await field(), "Enter");
     expect(posts).toEqual([]);
-    fireEvent.keyDown(field(), { key: "Enter", metaKey: true });
+    await pressKey(await field(), "Enter", { metaKey: true });
     await waitFor(() => expect(shown()).toEqual(["7-1"]));
-    type("7-1", "coffee");
-    fireEvent.keyDown(within(box("7-1")).getByRole("textbox"), { key: "Enter", ctrlKey: true });
+    await type("7-1", "coffee");
+    await pressKey(within(box("7-1")).getByRole("textbox"), "Enter", { ctrlKey: true });
     expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
     expect(posts).toEqual([
       { path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } },
@@ -652,7 +658,7 @@ describe("the Attention screen", () => {
     asks = [ask(3)];
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
-    type("3-1", "half a thought");
+    await type("3-1", "half a thought");
     press("3-1", "Approve");
     expect(await screen.findByText("Nothing is waiting for you.")).toBeTruthy();
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "Approved." } }]);
@@ -688,10 +694,10 @@ describe("the Attention screen", () => {
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
     refuseNext = { status: 409, error: "default#3 is closed." };
-    type("3-1", "tea, I think");
+    await type("3-1", "tea, I think");
     press("3-1", "Send");
     expect((await within(box("3-1")).findByRole("alert")).textContent).toBe("default#3 is closed.");
-    expect((within(box("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("tea, I think");
+    expect(fieldText(within(box("3-1")).getByRole("textbox"))).toBe("tea, I think");
 
     refuseNext = { status: 409, error: "An agent is working on task 3; it can be closed once the agent hands it back." };
     press("3-1", "Close task");
@@ -709,11 +715,11 @@ describe("the Attention screen", () => {
     held = true;
     open();
     await waitFor(() => expect(shown()).toEqual(["3-1"]));
-    type("3-1", "tea");
+    await type("3-1", "tea");
     press("3-1", "Send");
     await waitFor(() => expect(release).toBeDefined());
     const waiting = within(box("3-1"));
-    expect((waiting.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(true);
+    expect(waiting.getByRole("textbox").getAttribute("contenteditable")).toBe("false");
     for (const b of waiting.getAllByRole("button")) expect((b as HTMLButtonElement).disabled, b.textContent!).toBe(true);
     fireEvent.submit(waiting.getByRole("form"));
     release!();
@@ -728,12 +734,12 @@ describe("the Attention screen", () => {
     asks = [ask(3), ask(7)];
     changed();
     await waitFor(() => expect(shown()).toEqual(["3-1", "7-1"]));
-    type("7-1", "being typed");
+    await type("7-1", "being typed");
     asks = [ask(7)]; // 3-1 answered from the command line
     changed();
     await waitFor(() => expect(shown()).toEqual(["7-1"]));
     // What was being typed under another ask is not lost.
-    expect((within(box("7-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("being typed");
+    expect(fieldText(within(box("7-1")).getByRole("textbox"))).toBe("being typed");
     expect(posts).toEqual([]);
   });
 });
@@ -992,8 +998,8 @@ describe("the inbox: the entry picked", () => {
     expect(document.activeElement).toBe(arrow("Previous ask"));
     // Answered here, from its box: the last left is picked, and its title has the focus.
     within(box("5-1")).getByRole("textbox").focus();
-    type("5-1", "tea");
-    fireEvent.keyDown(within(box("5-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    await type("5-1", "tea");
+    await pressKey(within(box("5-1")).getByRole("textbox"), "Enter", { metaKey: true });
     await waitFor(() => expect(opened()).toBe("3-1"));
     await waitFor(() => expect(address).toBe("/attention?ask=3-1"));
     expect(document.activeElement).toBe(title());
@@ -1028,12 +1034,12 @@ describe("the inbox: the entry picked", () => {
       ["3-1", false],
       ["4-1", true],
     ]);
-    type("3-1", "half an answer");
+    await type("3-1", "half an answer");
     fireEvent.click(within(box("4-1")).getByRole("radio", { name: /^Blue/ }));
     expect(document.querySelector("[data-box-of='3-1']")?.hasAttribute("hidden")).toBe(true);
     // Role queries see only the picked entry's box.
     expect(within(document.querySelector<HTMLElement>("[data-pane]")!).getAllByRole("form")).toHaveLength(1);
-    expect((within(box("3-1")).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half an answer");
+    expect(fieldText(within(box("3-1")).getByRole("textbox"))).toBe("half an answer");
     expect((within(box("4-1")).getByRole("radio", { name: /^Blue/ }) as HTMLInputElement).checked).toBe(true);
   });
 });
@@ -1045,7 +1051,7 @@ describe("the task page's answer box", () => {
     const box = await screen.findByRole("form", { name: "Message to demo#3" });
     expect(box.closest("[data-callout=attention]")).not.toBeNull();
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe("Answers the question above");
-    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "tea" } });
+    await typeInto(within(box).getByRole("textbox"), "tea");
     fireEvent.click(within(box).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(document.querySelector("[data-answer='3-1']")?.textContent).toContain("tea"));
     expect(posts).toEqual([{ path: "/api/tasks/3/messages", contentType: "application/json", body: { text: "tea" } }]);
@@ -1053,7 +1059,7 @@ describe("the task page's answer box", () => {
     const next = () => screen.getByRole("form", { name: "Message to demo#3" });
     await waitFor(() => expect(next().querySelector("[data-field=hint]")?.textContent).toBe("Kept until the agent next runs"));
     expect(next().closest("[data-callout]")).toBeNull();
-    expect((within(next()).getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+    expect(fieldText(within(next()).getByRole("textbox"))).toBe("");
     expect(document.title).toMatch(/^\S+#3 .+ · Sameboard$/);
   });
 
@@ -1103,7 +1109,7 @@ describe("an ask with decisions", () => {
     expect([...box("3-1").querySelectorAll("[data-recommended]")].map((m) => m.closest("label")?.getAttribute("data-option"))).toEqual(["1", "2"]);
     expect(within(box("3-1")).getAllByRole("radio").filter((r) => (r as HTMLInputElement).checked)).toEqual([]);
     // The box below is a comment; Approve gives way to the choices.
-    expect(within(box("3-1")).getByRole("textbox", { name: "Your comment on ask 3-1" }).getAttribute("placeholder")).toBe("Comment (optional)");
+    expect(within(box("3-1")).getByRole("textbox", { name: "Your comment on ask 3-1" }).getAttribute("data-placeholder")).toBe("Comment (optional)");
     expect(within(box("3-1")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Accept all recommended"]);
   });
 
@@ -1118,7 +1124,7 @@ describe("an ask with decisions", () => {
     expect(button("3-1", "Send").classList.contains("btn-primary")).toBe(true);
     expect(button("3-1", "Accept all recommended").classList.contains("btn-primary")).toBe(false);
     // Cmd+Enter follows Send: nothing goes while a decision is open and the comment empty.
-    fireEvent.keyDown(within(box("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    await pressKey(within(box("3-1")).getByRole("textbox"), "Enter", { metaKey: true });
     expect(posts).toEqual([]);
     fireEvent.click(radio("3-1", 2, "Never"));
     expect(button("3-1", "Send").disabled).toBe(false);
@@ -1142,7 +1148,7 @@ describe("an ask with decisions", () => {
     expect(button("3-1", "Accept all recommended").classList.contains("btn-primary")).toBe(true);
     expect(box("3-1").querySelector("[data-field=chosen]")?.textContent).toBe("0 of 2 chosen");
     // Cmd+Enter sends only what Send would: nothing, never the recommendation.
-    fireEvent.keyDown(within(box("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    await pressKey(within(box("3-1")).getByRole("textbox"), "Enter", { metaKey: true });
     expect(posts).toEqual([]);
   });
 
@@ -1151,8 +1157,8 @@ describe("an ask with decisions", () => {
     await ready();
     fireEvent.click(radio("3-1", 1, "Sameboard answers the ask itself"));
     fireEvent.click(radio("3-1", 2, "Never"));
-    type("3-1", "and also this");
-    fireEvent.keyDown(within(box("3-1")).getByRole("textbox"), { key: "Enter", metaKey: true });
+    await type("3-1", "and also this");
+    await pressKey(within(box("3-1")).getByRole("textbox"), "Enter", { metaKey: true });
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toEqual({ picks: [1, 3], ask: "3-1", text: "and also this" });
   });
@@ -1161,7 +1167,7 @@ describe("an ask with decisions", () => {
     asks = [ask(3, { decisions: DECISIONS })];
     await ready();
     fireEvent.click(radio("3-1", 1, "A new nudge concept"));
-    type("3-1", "go");
+    await type("3-1", "go");
     press("3-1", "Accept all recommended");
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toEqual({ picks: "recommended", ask: "3-1", text: "go" });
@@ -1176,7 +1182,7 @@ describe("an ask with decisions", () => {
   it("accepts free text alone, as a plain answer", async () => {
     asks = [ask(3, { decisions: DECISIONS })];
     await ready();
-    type("3-1", "none of these");
+    await type("3-1", "none of these");
     expect(button("3-1", "Send").disabled).toBe(false);
     press("3-1", "Send");
     await waitFor(() => expect(posts).toHaveLength(1));
@@ -1187,7 +1193,7 @@ describe("an ask with decisions", () => {
     asks = [ask(3, { decisions: DECISIONS })];
     await ready();
     fireEvent.click(radio("3-1", 2, "All are done"));
-    type("3-1", "for the first: neither");
+    await type("3-1", "for the first: neither");
     press("3-1", "Send");
     await waitFor(() => expect(posts).toHaveLength(1));
     expect(posts[0]!.body).toEqual({ picks: [null, 2], ask: "3-1", text: "for the first: neither" });
