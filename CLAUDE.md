@@ -72,7 +72,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `sameboard --version` says which build is installed.
-- Publish a release: the developer's steps are in [RELEASING.md](RELEASING.md): `npm version <minor|patch>`, `git push --follow-tags`, then approve the run of the `release` workflow (`.github/workflows/release.yml`), which checks the tag against `package.json`, builds, tests, publishes with npm's trusted publishing and creates the GitHub release.
+- Publish a release: the developer's steps are in [RELEASING.md](RELEASING.md): `npm version <minor|patch>`, `git push --follow-tags`, then approve the run of the `release` workflow (`.github/workflows/release.yml`), which checks the tag against `package.json` and that its commit is on `main`, builds, tests, publishes with npm's trusted publishing and creates the GitHub release.
   `gh workflow run release` is a dry run: the same jobs and approval, `npm pack --dry-run` in place of `npm publish`, no GitHub release.
   `prepack` runs `npm run build`, so `npm pack` and `npm publish` always pack a fresh build of the tree they run in (and `install-global` builds once, through it).
   A tree with uncommitted changes is not refused: its build says `+dirty` in `sameboard --version`, so check `git status` first.
