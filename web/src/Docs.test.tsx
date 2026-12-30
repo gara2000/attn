@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router";
 import { App } from "./App.js";
+import { clearField, fieldReady, fieldText, typeInto } from "./typing.js";
 import type { DocDetail, ProjectSummary, TaskDetail } from "./api.js";
 
 /**
@@ -195,6 +196,11 @@ const listed = (group = "Project docs") =>
 const requested = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length;
 const titleBox = () => screen.getByRole("textbox", { name: "Title" });
 const textBox = () => screen.getByRole("textbox", { name: "Text (Markdown)" });
+/** What the box holds, once its editor is made. */
+const boxText = async () => {
+  await fieldReady(textBox());
+  return fieldText(textBox());
+};
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("the Docs screen", () => {
@@ -402,62 +408,42 @@ describe("a doc's page", () => {
 });
 
 describe("writing a doc", () => {
-  it("writes a new project doc: title, Markdown, its preview beside it and alone without a request, Save opens it", async () => {
+  it("writes a new project doc: title, Markdown typed formatted, Save opens it", async () => {
     open("/docs?project=demo");
     fireEvent.click(await screen.findByRole("link", { name: "New doc" }));
     expect(address()).toBe("/docs/new?project=demo");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Save" }).disabled).toBe(true);
     fireEvent.change(titleBox(), { target: { value: "Notes" } });
-    fireEvent.change(textBox(), { target: { value: "Some **notes**.\n\n```\nA ──▶ B\n```" } });
-
-    const before = requested();
-    // Side by side (the editor opens so): the preview follows the text, made without a request.
-    const preview = document.querySelector("[data-preview]")!;
-    expect(preview.querySelector("strong")?.textContent).toBe("notes");
-    expect(preview.querySelector("pre code")?.textContent).toBe("A ──▶ B\n");
-    // Preview alone: the box goes, the preview stays, still without a request.
-    press("Preview");
-    expect(screen.queryByRole("textbox", { name: "Text (Markdown)" })).toBeNull();
-    expect(document.querySelector("[data-preview] strong")?.textContent).toBe("notes");
-    expect(requested()).toBe(before);
-    // Back to writing, the preview hidden, the text is as it was.
-    press("Write");
-    expect(document.querySelector("[data-preview]")).toBeNull();
-    expect(textBox()).toHaveProperty("value", "Some **notes**.\n\n```\nA ──▶ B\n```");
+    await typeInto(await screen.findByRole("textbox", { name: "Text (Markdown)" }), "Some **notes**.");
+    // The box formats as it is typed: the bold word is an element of the box, with no preview beside it.
+    expect(textBox().querySelector("strong")?.textContent).toBe("notes");
 
     press("Save");
     await waitFor(() => expect(address()).toBe("/docs/9"));
-    expect(posts).toEqual([{ path: "/api/projects/demo/docs", body: { title: "Notes", body: "Some **notes**.\n\n```\nA ──▶ B\n```" } }]);
+    expect(posts).toEqual([{ path: "/api/projects/demo/docs", body: { title: "Notes", body: "Some **notes**." } }]);
     expect(await screen.findByRole("heading", { level: 1, name: "Notes" })).toBeTruthy();
   });
 
-  it("opens side by side, the preview following the text; Write and Preview show one", async () => {
-    open("/docs/new?project=demo");
-    const box = await screen.findByRole("textbox", { name: "Text (Markdown)" });
-    expect(screen.getByRole("button", { name: "Side by side" }).getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector("[data-view=both] [data-preview]")).not.toBeNull();
-    // The preview scrolls by itself and so takes a Tab stop: it has a role and a name.
-    expect(screen.getByRole("region", { name: "Preview of the text" })).toBe(document.querySelector("[data-preview]"));
-    fireEvent.change(box, { target: { value: "Some **notes**." } });
-    expect(document.querySelector("[data-preview] strong")?.textContent).toBe("notes");
-    press("Write");
-    expect(screen.getByRole("button", { name: "Write" }).getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector("[data-preview]")).toBeNull();
-    press("Preview");
-    expect(screen.queryByRole("textbox", { name: "Text (Markdown)" })).toBeNull();
-    press("Side by side");
-    expect(textBox()).toHaveProperty("value", "Some **notes**.");
+  it("the editor is one formatted box", async () => {
+    for (const path of ["/docs/new?project=demo", "/docs/2/edit", "/docs/new?project=demo&task=12"]) {
+      open(path);
+      const box = await screen.findByRole("textbox", { name: "Text (Markdown)" });
+      await fieldReady(box);
+      expect(screen.getAllByRole("textbox", { name: "Text (Markdown)" })).toHaveLength(1);
+      expect(document.querySelector("textarea")).toBeNull();
+      for (const name of ["Side by side", "Write", "Preview"]) expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Preview of the text" })).toBeNull();
+      expect(document.querySelector("[data-preview]")).toBeNull();
+      cleanup();
+    }
   });
 
-  it("stacks the preview under the text below a 40 rem form, side by side from it", async () => {
-    open("/docs/new?project=demo");
-    await screen.findByRole("textbox", { name: "Text (Markdown)" });
-    // The columns are a container query (jsdom has no layout): the stacking is the classes it applies, one column
-    // by default and two from 40 rem. The browser flow measures it.
-    const grid = document.querySelector("[data-view=both]")!;
-    expect(grid.className).toContain("grid-cols-1");
-    expect(grid.className).toContain("@[40rem]:grid-cols-2");
-    expect(grid.closest("form")!.className).toContain("@container");
+  it("HTML in a doc stays text in the editor", async () => {
+    open("/docs/1/edit");
+    const box = await screen.findByRole("textbox", { name: "Text (Markdown)" });
+    await fieldReady(box);
+    expect(fieldText(box)).toContain("<script>alert(1)</script>");
+    expect(box.querySelector("script")).toBeNull();
   });
 
   it("puts Cancel before Save, at the form's end", async () => {
@@ -471,13 +457,13 @@ describe("writing a doc", () => {
   it("shows a refusal as said and keeps the text in the box", async () => {
     open("/docs/new?project=demo");
     fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), { target: { value: "House rules" } });
-    fireEvent.change(textBox(), { target: { value: "mine" } });
+    await typeInto(textBox(), "mine");
     refuseNext = { status: 409, error: 'Project demo already has a doc titled "House rules" (doc 1).' };
     press("Save");
     expect((await screen.findByRole("alert")).textContent).toBe('Project demo already has a doc titled "House rules" (doc 1).');
     expect(address()).toBe("/docs/new?project=demo");
     expect(titleBox()).toHaveProperty("value", "House rules");
-    expect(textBox()).toHaveProperty("value", "mine");
+    expect(await boxText()).toBe("mine");
   });
 
   it("edits a doc an agent wrote, sending the version it opened, then shows it", async () => {
@@ -486,25 +472,38 @@ describe("writing a doc", () => {
     fireEvent.click(screen.getByRole("link", { name: "Edit" }));
     expect(address()).toBe("/docs/2/edit");
     expect(await screen.findByRole("textbox", { name: "Title" })).toHaveProperty("value", "Glossary");
-    expect(textBox()).toHaveProperty("value", "Text of doc 2.");
+    expect(await boxText()).toBe("Text of doc 2.");
     const since = docs[1]!.updatedAt;
-    fireEvent.change(textBox(), { target: { value: "- term" } });
+    await clearField(textBox());
+    await typeInto(textBox(), "- term");
     press("Save");
     await waitFor(() => expect(address()).toBe("/docs/2"));
     expect(posts).toEqual([{ path: "/api/docs/2/edit", body: { title: "Glossary", body: "- term", since } }]);
     await waitFor(() => expect(document.querySelector("[data-field=doc-line] [data-field=written-by]")?.textContent).toBe("you"));
   });
 
+  it("saves a doc opened and not changed with the body it had", async () => {
+    const body = "| a | b |\n|---|---|\n| 1 | 2 |\n\n* one\n* two";
+    docs[1]!.body = body;
+    open("/docs/2/edit");
+    await fieldReady(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    press("Save");
+    await waitFor(() => expect(address()).toBe("/docs/2"));
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.body).toBe(body);
+  });
+
   it("keeps what is being typed when the doc changes meanwhile, says so, and keeps the text when the save is refused", async () => {
     open("/docs/2/edit");
     await screen.findByRole("textbox", { name: "Title" });
     const since = docs[1]!.updatedAt;
-    fireEvent.change(textBox(), { target: { value: "my version" } });
+    await clearField(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    await typeInto(textBox(), "my version");
     // An agent writes the doc; the page hears it and reads the doc again.
     Object.assign(docs[1]!, { body: "the agent's", updatedAt: stamp() });
     changed();
     await waitFor(() => expect(document.querySelector("[data-notice]")?.textContent).toMatch(/written by an agent since you opened it/));
-    expect(textBox()).toHaveProperty("value", "my version");
+    expect(await boxText()).toBe("my version");
 
     refuseNext = { status: 409, error: "Doc 2 changed since you opened it (last written by an agent); your text was not saved." };
     press("Save");
@@ -513,7 +512,7 @@ describe("writing a doc", () => {
     );
     expect(posts).toEqual([{ path: "/api/docs/2/edit", body: { title: "Glossary", body: "my version", since } }]);
     expect(address()).toBe("/docs/2/edit");
-    expect(textBox()).toHaveProperty("value", "my version");
+    expect(await boxText()).toBe("my version");
   });
 });
 
@@ -526,7 +525,7 @@ describe("task docs on the task page", () => {
     const edit = await within(viewer).findByRole("link", { name: "Edit" });
     expect(edit.getAttribute("href")).toBe("/docs/3/edit");
     fireEvent.click(edit);
-    fireEvent.change(await screen.findByRole("textbox", { name: "Text (Markdown)" }), { target: { value: "1. better step" } });
+    await typeInto(await screen.findByRole("textbox", { name: "Text (Markdown)" }), "1. better step");
     press("Save");
     // Back to the task page, the doc still open over it.
     await waitFor(() => expect(address()).toBe("/tasks/12?doc=3"));
