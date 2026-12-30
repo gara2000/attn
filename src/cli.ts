@@ -232,7 +232,7 @@ import {
 } from "./core/custom-types.js";
 import { deliverableName, HUMAN_HANDS_BACK, isHuman, taskType } from "./core/task-types.js";
 
-const WELCOME = `sameboard runs coding agents on your tasks and asks you only when it needs you.
+const WELCOME = `A local task workspace for you and your Claude Code agents: your tasks and theirs on one board.
   sameboard try  in a git repository: a first task, and the page it runs on
   sameboard doctor
                                   what sameboard needs on this machine, and what is missing
