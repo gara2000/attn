@@ -279,6 +279,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Pull requests",
   },
   {
+    key: "review.handback-checks",
+    kind: "onoff",
+    default: false,
+    defaultText: "off",
+    levels: ["user", "repository"],
+    about: "Refuse a hand-back whose pull request's head lacks its base branch's tip, or that does not name the head commit",
+    group: "Pull requests",
+  },
+  {
     key: "merge.checks-time-limit",
     kind: "number",
     range: { min: 5, max: 240 },
@@ -1095,6 +1104,13 @@ export function conflictsSentBack(db: DatabaseSync, pullRequestUrl: string): boo
   const repository = repositoryOfPullRequest(pullRequestUrl);
   const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
   return settingValue(db, "review.conflicts", at).value as boolean;
+}
+
+/** Whether a hand-back is checked against its pull request's head and base: its repository's `review.handback-checks`, else the user's (task 432). */
+export function handBackChecked(db: DatabaseSync, pullRequestUrl: string): boolean {
+  const repository = repositoryOfPullRequest(pullRequestUrl);
+  const at: SettingPlace = repository === undefined ? { level: "user" } : { level: "repository", repository };
+  return settingValue(db, "review.handback-checks", at).value as boolean;
 }
 
 /** Whether new comments on the lines and files of a pull request are sent to its task's agent: its repository's `review.comments`, else the user's. */

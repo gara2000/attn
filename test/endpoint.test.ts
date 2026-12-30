@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {
   addDoc,
+  article,
   addProject,
   addNote,
   editTask,
@@ -1857,6 +1858,191 @@ describe("tool endpoint", () => {
     });
   });
 
+  // Task 432: with `review.handback-checks` on, a hand-back is refused while the pull request's head lacks the
+  // base's tip, or the text does not name the head commit.
+  describe("the hand-back's checks on its pull request (review.handback-checks)", () => {
+    const PR = "https://github.com/acme/widgets/pull/9";
+    const HEAD = "ab12cd3" + "0".repeat(33);
+    const BASE_TIP = "f00dbee" + "1".repeat(33);
+    const saved: Record<string, string | undefined> = {};
+    let calls: string;
+    let gh: Record<string, unknown>;
+    beforeEach(() => {
+      for (const k of ["FAKE_GH_STATES", "FAKE_GH_RECORD", "FAKE_GH_DELAY_MS"]) saved[k] = process.env[k];
+      process.env.FAKE_GH_STATES = join(home, "states.json");
+      calls = join(home, "gh-calls");
+      process.env.FAKE_GH_RECORD = calls;
+      gh = { [PR]: { state: "OPEN", headRefOid: HEAD, baseRefName: "main", statusCheckRollup: [], mergeable: "MERGEABLE" } };
+      writeStates();
+    });
+    afterEach(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    });
+    const writeStates = () => writeFileSync(process.env.FAKE_GH_STATES!, JSON.stringify(gh));
+    const behind = () => {
+      gh["compare:acme/widgets"] = { behindBy: 2, baseSha: BASE_TIP };
+      writeStates();
+    };
+    const ghCalls = () => {
+      try {
+        return readFileSync(calls, "utf8").trim().split("\n").filter((l) => l !== "");
+      } catch {
+        return [];
+      }
+    };
+    const on = () => setSetting(db, "review.handback-checks", "on", { level: "user" });
+    async function builder(): Promise<Client> {
+      const client = await connect(endpoint.issueToken(doingTask("x")));
+      await client.callTool({ name: "pull_request", arguments: { url: PR } });
+      return client;
+    }
+    const handBack = (client: Client, question: string) =>
+      client.callTool({ name: "ask", arguments: { question, kind: "handback" } });
+
+    it("refuses a head that lacks the base's tip, naming that commit, and records nothing", async () => {
+      on();
+      behind();
+      const client = await builder();
+      const r = await handBack(client, `Done at ${HEAD.slice(0, 7)}`);
+      expect(r.isError).toBe(true);
+      expect(text(r)).toBe(
+        `Not recorded: the head of ${PR} (ab12cd3) does not contain main at f00dbee. Merge main into the branch, run the checks again, push, then hand back again.`,
+      );
+      expect(getTask(db, 1).state).toBe("doing");
+      expect(listOpenAsks(db)).toEqual([]);
+      await client.close();
+    });
+
+    it("refuses a text that does not name the head commit, saying which it is", async () => {
+      on();
+      const client = await builder();
+      for (const question of ["Done, verify passed", "Done at ab12cd, abc1234, deadbeef", "Done at ab12cd4"]) {
+        const r = await handBack(client, question);
+        expect(r.isError).toBe(true);
+        expect(text(r)).toMatch(new RegExp(`must name the head commit of ${PR}, which is ab12cd3\\. `));
+      }
+      expect(getTask(db, 1).state).toBe("doing");
+      await client.close();
+    });
+
+    it("records a hand-back that holds the base's tip and names the head, short, full or in capitals", async () => {
+      on();
+      for (const named of [HEAD.slice(0, 7), HEAD, HEAD.slice(0, 12).toUpperCase()]) {
+        const client = await builder();
+        const r = await handBack(client, `Evidence run on commit ${named} (verify green)`);
+        expect(text(r)).toBe(ASK_RECORDED);
+        await client.close();
+        db.prepare("DELETE FROM messages").run();
+        db.prepare("DELETE FROM pull_requests").run();
+        db.prepare("UPDATE tasks SET state = 'doing'").run();
+      }
+    });
+
+    it("changes nothing with the setting off, and runs no gh", async () => {
+      behind();
+      const client = await builder();
+      const r = await handBack(client, "Done, no commit named");
+      expect(text(r)).toBe(ASK_RECORDED);
+      expect(ghCalls()).toEqual([]);
+      await client.close();
+    });
+
+    it("can be set for one repository", async () => {
+      setSetting(db, "review.handback-checks", "on", { level: "repository", repository: "acme/widgets" });
+      const client = await builder();
+      expect((await handBack(client, "Done")).isError).toBe(true);
+      await client.close();
+    });
+
+    for (const [type, title] of [
+      ["investigator", "Findings"],
+      ["designer", "Decision"],
+      ["lead", "Brief"],
+    ] as const) {
+      it(`changes nothing for ${article(type)} ${type} task, which has no pull request, and runs no gh`, async () => {
+        on();
+        behind();
+        execFileSync("git", ["init", "-q", join(home, "repo")]);
+        createTask(db, "study", join(home, "repo"), type, undefined, "ready");
+        const id = claimNextReadyTask(db)!.id;
+        addDoc(db, { task: id }, title, "x");
+        const client = await connect(endpoint.issueToken(id));
+        const r = await handBack(client, "Done, no commit named");
+        expect(text(r)).toBe(ASK_RECORDED);
+        expect(ghCalls()).toEqual([]);
+        await client.close();
+      });
+    }
+
+    it("refuses nothing when gh fails", async () => {
+      on();
+      gh = {};
+      writeStates();
+      const client = await builder();
+      expect(text(await handBack(client, "Done"))).toBe(ASK_RECORDED);
+      await client.close();
+    });
+
+    it("refuses nothing past its time limit for the whole reading", async () => {
+      behind();
+      on();
+      await endpoint.close();
+      endpoint = await startToolEndpoint(db, { handBackCheckMs: 300 });
+      process.env.FAKE_GH_DELAY_MS = "5000";
+      const client = await builder();
+      const started = Date.now();
+      expect(text(await handBack(client, "Done"))).toBe(ASK_RECORDED);
+      expect(Date.now() - started).toBeLessThan(3000);
+      await client.close();
+    });
+
+    it("does not check a pull request already approved", async () => {
+      on();
+      behind();
+      const client = await builder();
+      db.prepare("UPDATE pull_requests SET approved_head = ?").run(HEAD);
+      expect(text(await handBack(client, "Done after the merge queue's resolution"))).toBe(ASK_RECORDED);
+      expect(ghCalls()).toEqual([]);
+      await client.close();
+    });
+
+    it("does not check the base of a repository merged by rebase, but still the head's name", async () => {
+      on();
+      behind();
+      setSetting(db, "merge.method", "rebase", { level: "repository", repository: "acme/widgets" });
+      const client = await builder();
+      const r = await handBack(client, "Done");
+      expect(text(r)).toMatch(/must name the head commit/);
+      expect(text(await handBack(client, `Done at ${HEAD.slice(0, 7)}`))).toBe(ASK_RECORDED);
+      expect(ghCalls().some((c) => c.includes("compare"))).toBe(false);
+      await client.close();
+    });
+
+    it("refuses what is refused anyway before reading GitHub: an ask already open", async () => {
+      on();
+      const client = await builder();
+      await client.callTool({ name: "ask", arguments: { question: "which?" } });
+      const before = ghCalls().length;
+      const r = await handBack(client, "Done");
+      expect(r.isError).toBe(true);
+      expect(text(r)).toMatch(/already/i);
+      expect(ghCalls().length).toBe(before);
+      await client.close();
+    });
+
+    it("lets a hand-back with impossible through unchecked", async () => {
+      on();
+      behind();
+      const client = await builder();
+      const r = await client.callTool({ name: "ask", arguments: { question: "stuck", kind: "handback", impossible: "ci is down" } });
+      expect(text(r)).toBe(ASK_RECORDED);
+      expect(ghCalls()).toEqual([]);
+      await client.close();
+    });
+  });
   describe("check_log", () => {
     const PR = "https://github.com/acme/widgets/pull/7";
     const job = (name: string, id: number, conclusion: string) => ({

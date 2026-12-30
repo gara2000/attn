@@ -1242,6 +1242,7 @@ The options:
 - `ci.nudges` (for you or a repository, the repository's wins): how many times sameboard sends an agent back for failed CI on one pull request, a whole number from 0 to 10, default 3; 0 never sends it back.
 - `review.comments` (for you or a repository, the repository's wins): `on` or `off`, default `on`; whether new comments on the lines and files of a task's pull request are sent to its agent, which answers each in its thread (see **Comments on a pull request** under the CI nudge below).
 - `review.conflicts` (for you or a repository, the repository's wins): `on` or `off`, default `off`; whether a task's agent is sent back to merge the base branch in when its pull request, not approved yet, conflicts with its base (see the CI nudge below).
+- `review.handback-checks` (for you or a repository, the repository's wins): `on` or `off`, default `off`; whether a hand-back is refused, in the agent's own call, while its pull request's head lacks the base branch's tip or the hand-back does not name the head commit (see **Checks at a hand-back** below).
 - `merge.checks-time-limit` (for a repository): the minutes checks may run on a pull request at the head of its queue before its approval is dismissed, a whole number from 5 to 240, default 30.
 - `merge.method` (for a repository; `merge`, `squash` or `rebase`, default `merge`): how an approved pull request of the repository is merged (see The merge queue, below).
 - `worktree.base` (for a repository): the name of a branch of `origin`, such as `develop`, that the repository's new tasks start from, after a fetch, instead of the remote's default branch (`origin/HEAD`, else `origin/main`, else `HEAD`).
@@ -1722,6 +1723,15 @@ With `review.conflicts` on (`sameboard config set review.conflicts on`, or with 
 - The CI nudge goes first: a conflict is sent at a round where no CI nudge is.
 - An approved pull request is left to the merge queue, which resolves the head of the queue's conflicts (The merge queue, below).
 - A human task is never sent back, and neither is a pull request of a repository whose `merge.method` is `rebase`: the daemon says so once.
+
+### Checks at a hand-back
+
+With `review.handback-checks` on (`sameboard config set review.handback-checks on`, or with `--repo <owner/repo>` for one repository; off by default), an agent's hand-back is checked by sameboard before it is recorded, so that you or a lead need not send it back for what a program can see.
+- For each open pull request of the task that is not approved yet, the daemon reads its head and its base with `gh` (one limit of 10 seconds for all of them).
+- If the head does not contain the base branch's tip, the hand-back is refused with the commit it lacks, and the agent merges the base in, runs its checks and hands back again.
+  A repository whose `merge.method` is `rebase` is not checked for this.
+- If the hand-back's text does not name the head commit (7 or more characters of it, or all), it is refused with the head's short name.
+- A hand-back with `impossible`, a task with no pull request, an approved pull request, a failing or slow `gh`, and a pull request not open are never refused by this check.
 
 ### Comments on a pull request
 

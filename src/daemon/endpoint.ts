@@ -5,7 +5,7 @@ import { basename, isAbsolute, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { isAutomaticAnswer, withAttached } from "./messages.js";
-import { failedCheckLog, GhError, GhTimeoutError, pullRequestStatus, replyToComment } from "./github.js";
+import { failedCheckLog, GhError, GhTimeoutError, handBackFacts, pullRequestStatus, replyToComment } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -117,7 +117,11 @@ import {
   PullRequestNotExpectedError,
   TaskClosedError,
   TaskNotDoingError,
+  HandBackCheckError,
   HandBackMissingError,
+  handBackCheck,
+  handBackTargets,
+  type HandBackFacts,
   ImpossibleNotHandBackError,
   TypeNeedsRepositoryError,
   TaskTitleError,
@@ -680,6 +684,24 @@ export interface ToolEndpointOptions {
   onPullRequest?: (pullRequest: PullRequest) => void;
   /** The time limit of `reply_comment`'s post, in milliseconds; tests shorten it (default `replyToComment`'s). */
   replyTimeLimitMs?: number;
+  /** The time limit of the whole hand-back check's reading of GitHub (task 432), in milliseconds; tests shorten it (default `HAND_BACK_CHECK_MS`). */
+  handBackCheckMs?: number;
+}
+
+/** How long the hand-back check may read GitHub in all; past it, nothing is refused. */
+export const HAND_BACK_CHECK_MS = 10_000;
+
+// The facts of the pull requests whose hand-back is checked, read at once under one limit.
+// A failing gh, a slow one or a pull request not open refuses nothing: the check is only done when its facts are all known.
+async function readHandBackFacts(targets: { url: string; checkBase: boolean }[], limitMs: number): Promise<HandBackFacts[]> {
+  if (targets.length === 0) return [];
+  try {
+    const signal = AbortSignal.timeout(limitMs);
+    const read = await Promise.all(targets.map((t) => handBackFacts(t.url, t.checkBase, signal)));
+    return read.filter((f): f is HandBackFacts => f !== undefined);
+  } catch {
+    return [];
+  }
 }
 
 function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOptions, place?: RunPlace): McpServer {
@@ -713,11 +735,15 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
       let ask: Ask;
       try {
         const files = readAttachments(attachments ?? [], place);
+        // The cheap refusals first, then GitHub is read, outside the transaction (task 432).
+        const targets = handBackTargets(db, taskId, question, kind ?? "question", impossible);
+        handBackCheck(question, await readHandBackFacts(targets, options.handBackCheckMs ?? HAND_BACK_CHECK_MS));
         ask = askDeveloper(db, taskId, question, kind, decisions, impossible, files);
       } catch (err) {
         const refused =
           err instanceof AttachmentError ||
           err instanceof HandBackMissingError ||
+          err instanceof HandBackCheckError ||
           err instanceof ImpossibleNotHandBackError ||
           err instanceof AskAlreadyOpenError ||
           err instanceof TaskNotDoingError ||
