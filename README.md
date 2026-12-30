@@ -1670,6 +1670,8 @@ sameboard ask list               # default#8  handback  Built: … (once every s
 - The lead cannot wait again while a merge, a failure or a drop it was told of still needs it (a slice unblocked and not released, a slice still Failed, a slice depending on a dropped one) and it has not asked you since.
 - If you edit or release a slice behind its back, the lead is told nothing: it reads each slice's state before revising or releasing it.
 - If you close the lead, its open slices are untouched, and their asks come to you.
+- Once every slice is Done, a lead in a worktree has a sub-agent run the Brief's "Reached when" on the merged default branch, and its hand-back quotes the output and the pictures with the commit, saying reached, not reached (with what failed and a recommendation, and no slice created to fix it) or not demonstrated (and why: a slice not Done, a directory with no repository, a refusal of the confinement, or a look only you can judge).
+  Its check of each slice's plan and hand-back stays a reading.
 - Once every slice is Done, the lead hands back with what was built, the Brief's "reached when", and each slice's criteria with their evidence; you close it.
 
 ### Merging closes the task
