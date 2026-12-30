@@ -411,7 +411,8 @@ describe("picking an ask's choices from the phone, through a daemon", () => {
     await until(() => fake.callbackAnswers.length === 3, "the toast");
     await until(() => inDb((db) => phoneAskRows(db)[0]!.commentPromptId) === null && fake.requests.filter((r: { method: string }) => r.method === "sendMessage").length >= 2, "the placeholder gone");
     fake.allowMethod("sendMessage");
-    expect(fake.requests.filter((r: { method: string; params: { text?: string } }) => r.method === "sendMessage").map((r: { params: { text?: string } }) => r.params.text)).toContain("The comment prompt could not be sent: tap 💬 Add a comment again.");
+    const sentTexts = (): (string | undefined)[] => fake.requests.filter((r: { method: string; params: { text?: string } }) => r.method === "sendMessage").map((r: { params: { text?: string } }) => r.params.text);
+    await until(() => sentTexts().includes("The comment prompt could not be sent: tap 💬 Add a comment again."), "the notice");
   });
 
   it("takes Telegram's 'message is not modified' as done, never tried again", async () => {

@@ -64,6 +64,7 @@ Last checked against `main`: 28 Nov 2026.
 
 - [x] **Background daemon**: `sameboard start`, `sameboard stop`, `sameboard status`. (B2)
 - [ ] **Start at login**: run the daemon as a system service.
+- [ ] **Homebrew tap**: `brew install` bringing its own Node.
 - [x] **Install**: `sameboard` on your PATH with one command, and `sameboard --version`. (A1)
 - [x] **Database backup**: the database is copied aside before a schema step. (A8)
 - [x] **HTTP API**: the operations exposed over HTTP under `/api`, on a fixed port, as the base of the page. (C3a)

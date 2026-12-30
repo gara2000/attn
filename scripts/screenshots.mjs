@@ -2223,6 +2223,30 @@ async function main(only) {
         await settle(page);
         return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
       }],
+      // The README's picture (docs/board.png, task 365): the three proofs of ADR 0019 on one board, put into the API's answer in the
+      // browser. Needs you keeps one ask and "Agents wait for you" (the failed runs and two asks left out of the answer); a lead with
+      // its slices, a slice With lead, and two approved pull requests in Merging, one "2nd to merge". Taken the size of a tall window.
+      ["board-readme", "/", sized(WIDTH, 1180, async (page) => {
+        await page.route((u) => u.pathname === "/api/tasks", async (route) => {
+          const response = await route.fetch();
+          const tasks = (await response.json()).filter((t) => t.state !== "failed");
+          const set = (title, values) => {
+            const task = tasks.find((t) => t.title === title);
+            if (task !== undefined) Object.assign(task, values);
+          };
+          const lead = tasks.find((t) => t.title === "Board load time");
+          const ref = lead === undefined ? null : { id: lead.id, project: lead.project };
+          set("Board load time", { type: "lead", leadWaiting: true, slicesDone: { done: 2, total: 5 } });
+          set("Event stream reconnects", { lead: ref });
+          set("Dev server port", { approved: true, mergeQueue: "2nd to merge", mergePlace: 2 });
+          set("Attachment storage", { approved: true, mergeQueue: "next to merge", mergePlace: 1 });
+          set("Settings in the new theme", { withLead: ref, lead: ref });
+          await route.fulfill({ response, json: tasks });
+        });
+        await page.reload();
+        await settle(page);
+        return (after) => after.unrouteAll({ behavior: "ignoreErrors" });
+      }), "window"],
       ["board-closed", "/?closed=1"],
       // Mine / Agents / All (ADR 0018): the developer's own tasks alone, then the agents' alone.
       ["board-mine", "/?who=mine&closed=1"],

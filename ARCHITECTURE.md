@@ -328,6 +328,7 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child through `src/daemon/awake.ts`, when the setting `keep-awake` says: while agents run, or for the daemon's whole life with `-s` on the adapter or `-i` always)
+- `Daemon → pmset` (`pmset -g batt`, run through `src/daemon/awake.ts` at each poll while `keep-awake` is `adapter`, to fall back to `agents` on battery)
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `SAMEBOARD_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply

@@ -34,6 +34,17 @@ describe("the secret scan's allow-list", () => {
   });
 });
 
+describe("the secrets workflow", () => {
+  // Its trigger was left commented out while the repository was private (task 445).
+  it("runs on every pull request, edits of the description included, and by hand", () => {
+    const workflow = readFileSync(join(root, ".github", "workflows", "secrets.yml"), "utf8");
+    const on = workflow.match(/^on:\n((?:[ \t]+.*\n|\n)*)/m)?.[1] ?? "";
+    expect(on).toMatch(/^  pull_request:\n    types: \[opened, synchronize, reopened, edited\]$/m);
+    expect(on).toMatch(/^  workflow_dispatch:$/m);
+    expect(workflow).not.toMatch(/^\s*pull_request_target:/m);
+  });
+});
+
 describe("check-secrets", () => {
   it("refuses a call without a base", () => {
     const result = spawnSync(process.execPath, [script], { encoding: "utf8" });

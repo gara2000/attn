@@ -27,7 +27,7 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Every pull request
 
 - Updates ARCHITECTURE.md if the map changed: a component added, what a component owns, or how two components connect.
-- Updates README.md if what a user can do changed.
+- Updates the page of [the guide](docs/guide/) for the subject if what a user can do changed (install, tasks, talking, page, agents, pull-requests, leads, types, notifications or usage), never the README, which stays a first screen and links.
 - Says how to demonstrate the change.
 - Passes `npm run verify` on the branch with the base branch merged in before review is asked for (GitHub's checks also run on each pull request and push to main, decisions/2026-12-28-ci-on-pull-requests.md).
   The description carries the last lines of that run: the test counts of `npm test` and of the browser flows.
@@ -266,6 +266,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `SAMEBOARD_TELEGRAM_API` (the Bot API's address instead of `https://api.telegram.org`; `vitest.config.ts` and `e2e/sameboard.ts` set `http://127.0.0.1:0`, which nothing can answer, and the phone's tests point it at the fake Telegram)
   - `SAMEBOARD_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
   - `SAMEBOARD_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; it takes `agents`, `adapter`, `always` and `on`, the old name of `agents`, too; `vitest.config.ts` sets it for every test run; `SAMEBOARD_KEEP_AWAKE_CMD` replaces `caffeinate`, given the same arguments, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `SAMEBOARD_KEEP_AWAKE_POWER_CMD` (replaces `pmset`, given `-g batt`, where the daemon reads whether the Mac is on battery for `keep-awake`'s `adapter`; `vitest.config.ts` points it at `test/fixtures/fake-power.mjs`, AC unless `FAKE_POWER_FILE` holds `battery`)
   - `SAMEBOARD_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `SAMEBOARD_NOTIFY_EVENT`, `SAMEBOARD_NOTIFY_TASK`, `SAMEBOARD_NOTIFY_TASK_NAME`, `SAMEBOARD_NOTIFY_KIND` and `SAMEBOARD_NOTIFY_URL` in its environment, set for it only and not read by sameboard; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__sameboard__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which sameboard answers itself when a slice asks)
@@ -333,7 +334,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.
-- In `README.md`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
+- In `README.md`, the pages of `docs/guide/`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
   Add a sentence or a list item rather than rewriting an existing one.
   Never reflow or rewrap text the task does not change.
   What tasks keep adding to (commands, options, variables, tools, details a screen shows) is a list, one item per line.

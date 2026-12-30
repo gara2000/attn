@@ -1,5 +1,5 @@
 // The two custom types the tests of slice B use (ADR 0016): `reviewer`, a doc type as in
-// README's "Types of your own", and `releaser`, a pull request type whose second phase
+// the guide's "Types of your own" (docs/guide/types.md), and `releaser`, a pull request type whose second phase
 // has two lines. Their assembled text is pinned in test/fixtures/instructions/.
 import type { DatabaseSync } from "node:sqlite";
 import { addCustomType, type CustomType, type CustomTypeInput } from "../src/core/custom-types.js";
