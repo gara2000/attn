@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// README.md, ARCHITECTURE.md and CLAUDE.md hold one sentence per line, because git merges line by line:
+// README.md, the pages of docs/guide/, ARCHITECTURE.md and CLAUDE.md hold one sentence per line, because git merges line by line:
 // two pull requests that each add a sentence to one long line always conflict.
 // Tables, code blocks and the closed Decisions list of ARCHITECTURE.md are left out.
 
 const root = join(import.meta.dirname, "..");
-const FILES = ["README.md", "ARCHITECTURE.md", "CLAUDE.md"];
+const GUIDE = readdirSync(join(root, "docs", "guide")).filter((file) => file.endsWith(".md")).map((file) => `docs/guide/${file}`).sort();
+const FILES = ["README.md", ...GUIDE, "ARCHITECTURE.md", "CLAUDE.md"];
 const MAX_LENGTH = 500;
 const ABBREVIATIONS = ["e.g.", "i.e.", "etc.", "vs.", "cf."];
 
@@ -43,7 +44,7 @@ function docLineProblems(name: string, text: string): string[] {
   return problems;
 }
 
-describe("the lines of README.md, ARCHITECTURE.md and CLAUDE.md", () => {
+describe("the lines of README.md, the guide, ARCHITECTURE.md and CLAUDE.md", () => {
   it.each(FILES)("hold one sentence each, of at most 500 characters, in %s", (name) => {
     expect(docLineProblems(name, readFileSync(join(root, name), "utf8"))).toEqual([]);
   });
