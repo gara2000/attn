@@ -932,10 +932,12 @@
     list-style: none;
     margin-left: -1.25em;
   }
+  /* Level with the first line of the item's paragraph, which keeps the margin of `.markdown p`. */
   & .task-item-mark {
     display: flex;
     align-items: center;
     height: 1lh;
+    margin-top: 0.75em;
     flex: none;
   }
   & .task-item-mark input {
