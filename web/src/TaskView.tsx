@@ -395,8 +395,9 @@ function CommentCard({
   return (
     <li
       data-message={m.kind}
+      data-entry={m.id}
       {...handles}
-      className={`overflow-hidden rounded-(--radius-card) border bg-surface ${yours ? "ml-10 border-accent/40" : "mr-10 border-line"}`}
+      className={`scroll-mt-4 overflow-hidden rounded-(--radius-card) border bg-surface ${yours ? "ml-10 border-accent/40" : "mr-10 border-line"}`}
     >
       <div
         className={`flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 py-2 text-[13px] ${yours ? "bg-accent-soft" : "bg-lane"} ${folded === true ? "" : yours ? "border-b border-accent/30" : "border-b border-line"}`}
@@ -505,7 +506,7 @@ function QuestionTitle({ task }: { task: TaskDetail }) {
  * to say: the open question with the box that answers it, a lead waiting for its slices, the box that resumes a paused task, or the
  * failure reason. A hold has its panel above both views (`HoldPanel`).
  */
-function WhatWaits({ task, now, draft, hidden }: { task: TaskDetail; now: number; draft: Draft; hidden: boolean }) {
+function WhatWaits({ task, now, draft, hidden, onSend }: { task: TaskDetail; now: number; draft: Draft; hidden: boolean; onSend: OnSend }) {
   const question = waitingQuestion(task);
   if (question !== undefined && task.leadWaiting) {
     // A lead's `waiting` ask (ADR 0010): sameboard answers it when a slice needs the lead; nothing is asked of the developer.
@@ -530,6 +531,7 @@ function WhatWaits({ task, now, draft, hidden }: { task: TaskDetail; now: number
             draft={draft}
             hint="Resumes the lead with your message"
             approve={false}
+            onSend={onSend}
           />
         </div>
       </div>
@@ -565,6 +567,7 @@ function WhatWaits({ task, now, draft, hidden }: { task: TaskDetail; now: number
             draft={draft}
             withdraws={approvedNames(task)}
             approvable={approvableOf(task)}
+            onSend={onSend}
             {...(task.withLead !== null && { hint: "Answers the slice in its lead's place" })}
           />
         </div>
@@ -581,7 +584,7 @@ function WhatWaits({ task, now, draft, hidden }: { task: TaskDetail; now: number
         </PanelHeader>
         <div data-box className={PANEL_BOX}>
           <Dismissal reason={task.dismissal} />
-          <MessageBox task={task} situation="paused" where="above" draft={draft} withdraws={approvedNames(task)} />
+          <MessageBox task={task} situation="paused" where="above" draft={draft} withdraws={approvedNames(task)} onSend={onSend} />
         </div>
       </div>
     );
@@ -683,26 +686,54 @@ function HoldPanel({ task }: { task: TaskDetail }) {
 }
 
 /** The box of a task whose agent works or has not run, in a card under what waits (a question and a pause have theirs in their panel). */
-function WorkingBox({ task, draft }: { task: TaskDetail; draft: Draft }) {
+function WorkingBox({ task, draft, onSend }: { task: TaskDetail; draft: Draft; onSend: OnSend }) {
   const { situation } = task;
   if (situation === "closed") return null;
   // The developer's own task has no agent to tell (ADR 0018): its box writes their note, whatever its state.
   if (task.developer) {
     return (
       <div data-box className="card p-3">
-        <MessageBox task={task} situation="notRunning" where="below" draft={draft} note />
+        <MessageBox task={task} situation="notRunning" where="below" draft={draft} note onSend={onSend} />
       </div>
     );
   }
   if (situation === "question" || situation === "paused") return null;
   return (
     <div data-box className="card p-3">
-      <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} />
+      <MessageBox task={task} situation={situation} where="below" draft={draft} withdraws={approvedNames(task)} onSend={onSend} />
     </div>
   );
 }
 
 type Folding = ReturnType<typeof useFolding>;
+
+type OnSend = () => (sent: boolean) => void;
+
+/** The newest entry the developer wrote on the page (an answer, a message or a note), by its id; 0 when there is none. */
+const newestOwn = (task: TaskDetail) =>
+  task.conversation.reduce((n, m) => (m.kind === "developer" && !m.automatic && m.answeredBy === null && m.id > n ? m.id : n), 0);
+
+/**
+ * Once a message sent from the box shows in the conversation, the window is brought to its top: with newest first it is then
+ * at the top of the screen, the agent's last message right under it, wherever the box was scrolled to (task 453). Only on the
+ * Conversation view, where it is shown, and only for the message sent, never for one that arrives otherwise.
+ */
+function useScrollToSent(task: TaskDetail, shown: boolean): OnSend {
+  const [after, setAfter] = useState<number | null>(null);
+  const newest = newestOwn(task);
+  useEffect(() => {
+    if (after === null || newest <= after) return;
+    setAfter(null);
+    if (!shown) return;
+    const card = document.querySelector(`[data-entry="${newest}"]`);
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+    card?.scrollIntoView?.({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }, [after, newest, shown]);
+  return () => {
+    const before = newest;
+    return (sent) => setAfter(sent ? before : null);
+  };
+}
 
 /** Today's folding: the waiting question left out (it is in its panel), older answered asks folded with their answers until opened. */
 function useFolding(task: TaskDetail) {
@@ -1351,6 +1382,7 @@ function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draf
   const newestFirst = order.value !== "oldest";
   const folding = useFolding(task);
   const conversation = view === "conversation";
+  const onSend = useScrollToSent(task, conversation);
   const inConversation = new URLSearchParams(params);
   inConversation.set("view", "conversation");
   return (
@@ -1380,8 +1412,8 @@ function RightColumn({ task, now, draft }: { task: TaskDetail; now: number; draf
       {/* What waits and the box, above the conversation and the activity; hidden, not dropped, on the description, so a draft stays. */}
       <div data-above-views hidden={view === "description"} className="mb-4 flex flex-col gap-4 empty:hidden">
         {view === "activity" && <WaitsLine task={task} conversation={{ search: inConversation.toString() }} />}
-        <WhatWaits task={task} now={now} draft={draft} hidden={view === "activity"} />
-        <WorkingBox task={task} draft={draft} />
+        <WhatWaits task={task} now={now} draft={draft} hidden={view === "activity"} onSend={onSend} />
+        <WorkingBox task={task} draft={draft} onSend={onSend} />
       </div>
       <section aria-label="Conversation" hidden={!conversation}>
         <h2 className="sr-only">Conversation</h2>
