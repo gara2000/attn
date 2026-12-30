@@ -328,6 +328,7 @@ Its screens:
 - `Daemon → notifier program` depends on that: with no `notify.command`, `osascript` runs only when no tab is connected or the one given the notification did not acknowledge it within 5 seconds; a `notify.command` runs whatever a tab does.
 - `Daemon → sh` (a repository's worktree set-up command, the developer's text from the settings, run unconfined with the developer's permissions in each new worktree, through `src/daemon/setup.ts`)
 - `Daemon → caffeinate` (held as a child through `src/daemon/awake.ts`, when the setting `keep-awake` says: while agents run, or for the daemon's whole life with `-s` on the adapter or `-i` always)
+- `Daemon → pmset` (`pmset -g batt`, run through `src/daemon/awake.ts` at each poll while `keep-awake` is `adapter`, to fall back to `agents` on battery)
 - `Daemon → Telegram's Bot API` (HTTPS to `api.telegram.org` or `SAMEBOARD_TELEGRAM_API`, through `src/daemon/telegram.ts`, only while a bot's token is kept; outbound only, nothing listens for the outside)
   - `getUpdates`, long-polled for what the phone sends (replies, plain texts, taps)
   - `sendMessage`, for the bot's replies and the asks (the last part of a plan or a hand-back with its Approve button, or of an ask with decisions with its options' buttons), and a comment's prompt with ForceReply
@@ -351,6 +352,8 @@ Its screens:
 - `Daemon: page listener → attachments/` (an attachment's file, read for `GET /api/attachments/<id>` and looked for when a conversation is listed)
 - `Daemon: page listener → logs/` (a task's log, read only, for `GET /api/tasks/<number>/activity`, through `readActivity` in `src/core/watch.ts`; its size looked at about every 300 ms while a request is held, no file watcher)
 - `Daemon: page listener → package files` (`package.json` and `build-info.json`, read on each status request, to say which build is installed)
+- `GitHub Actions (release workflow) → npm registry, GitHub releases` (`.github/workflows/release.yml`, started by a pushed tag `v*`, published only after the developer approves the run in the protected environment `release`)
+  It publishes with npm's trusted publishing (OIDC, no token stored, provenance added by npm) and creates the GitHub release with notes generated from the merged pull requests; nothing of sameboard itself calls npm or GitHub for it (RELEASING.md).
 
 The front end imports the API's types from `src/daemon/page.ts`, type-only.
 Dependencies point one way.

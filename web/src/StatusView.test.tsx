@@ -63,6 +63,10 @@ describe("Status", () => {
     expect(screen.getByText(/SAMEBOARD_KEEP_AWAKE=off/)).toBeTruthy();
     rerender(<Status status={{ ...status, awake: { holding: true, agents: 0, mode: "adapter" } }} />);
     expect(screen.getByText("Kept awake, always on the power adapter")).toBeTruthy();
+    rerender(<Status status={{ ...status, awake: { holding: true, agents: 1, mode: "adapter", onBattery: true } }} />);
+    expect(screen.getByText("Kept awake, for 1 agent (on battery, adapter falls back to agents)")).toBeTruthy();
+    rerender(<Status status={{ ...status, awake: { holding: false, agents: 0, mode: "adapter", onBattery: true } }} />);
+    expect(screen.getByText("Not kept awake (on battery, adapter falls back to agents; no agent is working)")).toBeTruthy();
     rerender(<Status status={{ ...status, awake: { holding: true, agents: 2, mode: "always" } }} />);
     expect(screen.getByText("Kept awake, always")).toBeTruthy();
   });

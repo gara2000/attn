@@ -238,6 +238,7 @@ export function MessageBox({
   approvable = [],
   pinActions = false,
   note = false,
+  onSend,
 }: {
   task: { id: number; project: string };
   situation: Exclude<Situation, "closed">;
@@ -269,6 +270,11 @@ export function MessageBox({
   approvable?: readonly ApprovablePullRequest[];
   /** The box writes the developer's note on a human task instead of a message to an agent. */
   note?: boolean;
+  /**
+   * Called as a message (words, files, Approve's answer or choices) starts to go, never for Approve PR, Pause or Close; what it
+   * returns is called once it went and the queries were read again, or it was refused.
+   */
+  onSend?: () => (sent: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const hintId = useId();
@@ -295,15 +301,18 @@ export function MessageBox({
     setConfirmingFor(undefined);
   }
   const action = useMutation({
-    mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean }) => run(),
-    onSuccess: (_, { sendsText, sendsFiles }) => {
+    mutationFn: ({ run }: { run: () => Promise<unknown>; sendsText?: boolean; sendsFiles?: boolean; message?: boolean }) => run(),
+    onMutate: ({ message }) => ({ done: message ? onSend?.() : undefined }),
+    onError: (_, __, context) => context?.done?.(false),
+    onSuccess: async (_, { sendsText, sendsFiles }, context) => {
       if (sendsText) setText("");
       if (sendsFiles) setFiles([]);
       // What was refused belongs to the message being made, which is over.
       setRefusals([]);
       pastes.current = 0;
       // What changed shows once the queries are read again; no waiting for the daemon's event.
-      return queryClient.invalidateQueries();
+      await queryClient.invalidateQueries();
+      context?.done?.(true);
     },
   });
   const busy = action.isPending;
@@ -346,10 +355,10 @@ export function MessageBox({
   const say = (said: string, now = false) => {
     const typed = said === text;
     const sent = typed ? files : [];
-    action.mutate({ run: () => (note ? noteTask(task.id, said, sent) : tellTask(task.id, said, now, sent)), sendsText: typed, sendsFiles: sent.length > 0 });
+    action.mutate({ run: () => (note ? noteTask(task.id, said, sent) : tellTask(task.id, said, now, sent)), sendsText: typed, sendsFiles: sent.length > 0, message: true });
   };
   const choose = (said: (number | null)[] | "recommended") =>
-    action.mutate({ run: () => pickAnswer(task.id, label!, said, text, files), sendsText: true, sendsFiles: files.length > 0 });
+    action.mutate({ run: () => pickAnswer(task.id, label!, said, text, files), sendsText: true, sendsFiles: files.length > 0, message: true });
   const chosen = picks.filter((pick) => pick !== null).length;
   // Send: a choice for every decision, or words; without decisions, words.
   const sendable = text.trim() !== "" || (choosing && chosen === decisions.length);

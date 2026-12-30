@@ -192,7 +192,8 @@ The token appears in no log, not in `daemon.json`, not in the settings and in no
 The setting `keep-awake` chooses when the daemon keeps the Mac from going to sleep by itself:
 
 - `agents` (the default): while at least one agent is working (it runs `caffeinate -i -w <daemon pid>`); with no agent working, the Mac sleeps as usual.
-- `adapter`: always, for as long as the daemon runs, while the Mac is on the power adapter (`caffeinate -s -w <daemon pid>`); on battery the Mac sleeps as usual.
+- `adapter`: always, for as long as the daemon runs, while the Mac is on the power adapter (`caffeinate -s -w <daemon pid>`); on battery it falls back to `agents`, holding only while at least one agent is working.
+  The daemon reads the power source with `pmset -g batt` at each of its polls, so plugging in or out acts within seconds.
   Choose it to keep the phone's bot answering with the lid open and the display off.
 - `always`: always, for as long as the daemon runs, on the adapter or on battery (`caffeinate -i -w <daemon pid>`).
 - `off`: never.
@@ -200,6 +201,7 @@ The setting `keep-awake` chooses when the daemon keeps the Mac from going to sle
 Only sleep by itself is prevented: the display can still go dark, the screen can be locked, and a sleep you ask for (closing the lid, the Apple menu) still happens.
 It ends with the daemon, however the daemon ends.
 `sameboard status` and the Status screen say whether it is on and why: for how many agents, always on the power adapter, or always.
+With `adapter` on battery they say so: `(on battery, adapter falls back to agents)`.
 `pmset -g assertions` lists sameboard's `caffeinate` while it holds.
 Set where you run `sameboard start`:
 

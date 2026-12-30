@@ -50,7 +50,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It runs gitleaks, installed once (`brew install gitleaks`), with `.gitleaks.toml`: the default rules, and the tests' fake secrets allowed by their exact text, never by path.
   A new fake secret in a test is added there by name (`test/secrets.test.ts` checks the fake Telegram tokens).
   The `secrets` workflow runs it on a pull request's commits, title and description, with the base's script and allow-list.
-- Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, stopping at the first failure; run `npx playwright install chromium` once).
+- Before review: `npm run verify` (build, typecheck, `npm test`, `npm run test:e2e`, `npm run check:package`, stopping at the first failure; run `npx playwright install chromium` once).
 - Typecheck: `npm run typecheck` (both tsconfigs: `tsconfig.json` for `src/`, `web/tsconfig.json` for `web/` and `e2e/`)
 - Web page: `npm run build` puts it in `dist/web`, served by the daemon.
   `npm run dev:web` runs Vite's server with live reload, forwarding `/api` to a daemon already running on `SAMEBOARD_PORT` (default 4747).
@@ -79,10 +79,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `sameboard --version` says which build is installed.
-- Publish a release: `npm publish` from a clean checkout of the release commit.
+- Publish a release: the developer's steps are in [RELEASING.md](RELEASING.md): `npm version <minor|patch>`, `git push --follow-tags`, then approve the run of the `release` workflow (`.github/workflows/release.yml`), which checks the tag against `package.json` and that its commit is on `main`, builds, tests, publishes with npm's trusted publishing and creates the GitHub release.
+  `gh workflow run release` is a dry run: the same jobs and approval, `npm pack --dry-run` in place of `npm publish`, no GitHub release.
   `prepack` runs `npm run build`, so `npm pack` and `npm publish` always pack a fresh build of the tree they run in (and `install-global` builds once, through it).
   A tree with uncommitted changes is not refused: its build says `+dirty` in `sameboard --version`, so check `git status` first.
-  Agents never publish (ADR 0011): publishing is the developer's action.
+  Agents never publish, never push a tag and never start the `release` workflow (ADR 0011): publishing is the developer's action.
+- Check the package as installed: `npm run check:package` (`scripts/check-package.mjs`, the last step of `npm run verify`, and run by the `ci` and `release` workflows) packs the tarball through `prepack`, refuses a file outside `dist/`, `LICENSE`, `THIRD-PARTY-NOTICES`, `README.md` and `package.json`, installs it with `npm i --prefix` into an empty directory, and runs the installed `sameboard --version` and `sameboard doctor` there, against the tests' fakes of `claude` and `gh`.
 - The package carries `THIRD-PARTY-NOTICES`, written by the page's build (`thirdPartyNotices` in `scripts/third-party-notices.mjs`, a plugin of `web/vite.config.ts`) from the modules and files the bundle holds, each package's own licence file read; a bundled package with none fails the build.
   It is not in git (`.gitignore`).
 - Run the CLI: `node dist/cli.js <command>`.
@@ -271,6 +273,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   - `SAMEBOARD_TELEGRAM_API` (the Bot API's address instead of `https://api.telegram.org`; `vitest.config.ts` and `e2e/sameboard.ts` set `http://127.0.0.1:0`, which nothing can answer, and the phone's tests point it at the fake Telegram)
   - `SAMEBOARD_NOTIFY=off` (the daemon sends no notifications, replacing the stored `notify.enabled`; `on` replaces it the other way, any other value is ignored; `vitest.config.ts` sets it for every test run)
   - `SAMEBOARD_KEEP_AWAKE=off` (the daemon does not keep the Mac awake, replacing the stored `keep-awake`; it takes `agents`, `adapter`, `always` and `on`, the old name of `agents`, too; `vitest.config.ts` sets it for every test run; `SAMEBOARD_KEEP_AWAKE_CMD` replaces `caffeinate`, given the same arguments, tests point it at `test/fixtures/fake-keep-awake.mjs`)
+  - `SAMEBOARD_KEEP_AWAKE_POWER_CMD` (replaces `pmset`, given `-g batt`, where the daemon reads whether the Mac is on battery for `keep-awake`'s `adapter`; `vitest.config.ts` points it at `test/fixtures/fake-power.mjs`, AC unless `FAKE_POWER_FILE` holds `battery`)
   - `SAMEBOARD_NOTIFY_CMD` (replaces the stored `notify.command`: program the daemon runs instead of the system notifier, with two arguments: the title and the message, and `SAMEBOARD_NOTIFY_EVENT`, `SAMEBOARD_NOTIFY_TASK`, `SAMEBOARD_NOTIFY_TASK_NAME`, `SAMEBOARD_NOTIFY_KIND` and `SAMEBOARD_NOTIFY_URL` in its environment, set for it only and not read by sameboard; tests point it at `test/fixtures/fake-notifier.mjs`)
 - Agent tools, served by the daemon:
   - `ask` (`mcp__sameboard__ask`; its `impossible` says why a typed task's hand-back lacks what its type requires; its kind `waiting` is a lead's, which sameboard answers itself when a slice asks)
