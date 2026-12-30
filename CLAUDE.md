@@ -71,7 +71,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
 - The walk-through in the README: `npm run demo [-- <directory>]` (`scripts/demo.mjs`; build first, `npx playwright install chromium` once, and `brew install ffmpeg webp` once).
   It plays one scenario on the real page in a throwaway home with the fake agent and the fake `gh`, the daemon in its own process with its pull request check every second, and leaves `demo.webp` and `demo.webm` in the directory, default `docs/` (`docs/demo.webm` is ignored by git).
-  The scenario: your task and an agent's waiting for it, yours closed and the agent started, its doc read and a decision picked, a pull request sent back by a failed check, then by a comment on a line (`FAKE_GH_COMMENTS`), approved and merged.
+  The scenario: your task and an agent's waiting for it, yours closed and the agent started, its doc read from the ask and a decision picked, a pull request sent back by a failed check, approved, merged once its checks pass.
   Its captions and pointer are drawn by the script over the recorded page, through the CSSOM (the page's CSP refuses a `<style>`), and its only holds are a caption's reading time after the page shows what it says.
   They are popovers in the top layer, shown again after each of the page's modal dialogs opens, so no dialog covers them.
   It is never part of `npm test` or `npm run verify`.

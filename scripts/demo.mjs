@@ -9,8 +9,7 @@
 //   2. you close yours and the agent starts;
 //   3. it writes its plan in a doc and asks a decision with options; you read the plan and pick one;
 //   4. its pull request fails CI and it goes back to the agent by itself;
-//   5. a comment on a line of the pull request goes back to the agent by itself;
-//   6. you approve, the queue waits for CI and merges; the task closes.
+//   5. you approve, the queue waits for CI and merges; the task closes.
 // The daemon runs in this process (`startDaemon` from dist/), its pull request check every second instead of every minute,
 // so the scenario does not wait a minute for GitHub's answer; nothing of the daemon or the page is changed. Every wait is on
 // the page or on the daemon; the only holds are a caption's reading time, after the page shows what the caption says.
@@ -31,8 +30,7 @@ const PICTURE_WIDTH = 960;
 const FPS = 10;
 const PR = "https://github.com/acme/widgets/pull/42";
 const HEAD_RED = "3f9c2e1" + "0".repeat(33);
-const HEAD_GREEN = "8b41d07" + "0".repeat(33);
-const HEAD_QUOTED = "c5e7a90" + "0".repeat(33);
+const HEAD_FIXED = "c5e7a90" + "0".repeat(33);
 const PLAN = [
   "# Plan: export the board as CSV",
   "",
@@ -100,20 +98,6 @@ const FAILED = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", con
 const RUNNING = [{ __typename: "CheckRun", name: "test", status: "IN_PROGRESS", conclusion: "" }];
 const PASSED = [{ __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS" }];
 github(HEAD_RED, FAILED);
-// The comments on the pull request's lines: none until the script writes one, as a reviewer would.
-const ghComments = join(home, "gh-comments.json");
-const comment = () =>
-  writeFileSync(
-    ghComments,
-    JSON.stringify({
-      "acme/widgets#42": [
-        {
-          id: "PRRT_1", isResolved: false, isOutdated: false, path: "src/export.ts", line: 12, originalLine: 12, subjectType: "LINE",
-          comments: [{ databaseId: 1, author: { login: "you" }, authorAssociation: "OWNER", body: "Quote a field that holds a comma, or the CSV breaks.", createdAt: new Date().toISOString(), state: "SUBMITTED" }],
-        },
-      ],
-    }),
-  );
 const { SETTING_VARIABLES } = await import("../dist/core/settings.js");
 for (const name of SETTING_VARIABLES) delete process.env[name];
 Object.assign(process.env, {
@@ -127,14 +111,12 @@ Object.assign(process.env, {
   SAMEBOARD_KEEP_AWAKE: "off",
   FAKE_GH_STATES: ghStates,
   FAKE_AGENT_RECORD: join(home, "agent.jsonl"),
-  FAKE_GH_COMMENTS: ghComments,
-  // The agent's four runs: its plan in a doc and a decision; its pull request and its hand-back; sent back by the failed check, a fix
-  // and its hand-back; sent back by a comment on a line, a change and its hand-back.
+  // The agent's three runs: its plan in a doc and a decision; its pull request and its hand-back; sent back by the failed check, a fix
+  // and its hand-back.
   FAKE_AGENT_RUNS: JSON.stringify([
     { sleepMs: 2500, calls: [{ name: "doc_write", arguments: { title: "Plan", body: PLAN } }], ask: "My plan is in the doc Plan. One choice before I build it:", decisions: DECISIONS },
     { sleepMs: 3000, pullRequests: [PR], ask: "The export is in acme/widgets#42. Please check it.", askKind: "handback" },
     { sleepMs: 3500, ask: "The failing test is fixed in acme/widgets#42. Please check it again.", askKind: "handback" },
-    { sleepMs: 3500, ask: "Fields with a comma are quoted now, as your comment asked. Please check acme/widgets#42.", askKind: "handback" },
   ]),
 });
 const { startDaemon } = await import("../dist/daemon/index.js");
@@ -217,7 +199,7 @@ function overlay() {
 }
 
 try {
-  const started = await startDaemon({ pollMs: 500, pullRequestCheckMs: 1000, reviewQuietMs: 500, print: (line) => said.push(line), version: "sameboard demo" });
+  const started = await startDaemon({ pollMs: 500, pullRequestCheckMs: 1000, print: (line) => said.push(line), version: "sameboard demo" });
   if (!("daemon" in started)) throw new Error(`A daemon already runs in ${home}.`);
   daemon = started.daemon;
   const base = new URL(daemon.pageUrl).origin;
@@ -309,7 +291,7 @@ try {
 
   // 1. A task of yours, and an agent's task that waits for it.
   const one = "You add a task of your own, and an agent's task that needs it.";
-  await caption("1/6", one);
+  await caption("1/5", one);
   const mine = await createTask({ title: "Grant read access to the exports bucket", description: "The export job writes to the bucket; it needs the role first.", type: "human" });
   await goto("/");
   const agents = await createTask({
@@ -323,13 +305,13 @@ try {
   await waited.locator(`li[data-task='${mine}']`).waitFor();
   await page.locator(`li[data-task='${agents}'] [data-field=held]`).first().waitFor();
   const oneSeen = "The board says so: the agent's task waits for yours, under Agents wait for you.";
-  await caption("1/6", oneSeen);
+  await caption("1/5", oneSeen);
   await point(waited.locator(`li[data-task='${mine}'] [data-field=waited-for-by]`));
   await hold(oneSeen);
 
   // 2. You close yours; the agent starts.
   const two = "You close yours. The agent's task is no longer held, and an agent starts on it.";
-  await caption("2/6", two);
+  await caption("2/5", two);
   await goto(`/tasks/${mine}`);
   const rail = page.getByRole("complementary", { name: "Task rail" });
   await click(rail.getByRole("button", { name: "Start" }));
@@ -344,13 +326,14 @@ try {
 
   // 3. Its plan in a doc, and a decision with options; you read the plan and pick one.
   const three = "It writes its plan in a doc and asks you a decision. You read the plan, then pick an option.";
-  await caption("3/6", three);
+  await caption("3/5", three);
   await until("the agent's question", async () => (await state(agents)) === "attention", 60_000);
   await goto(`/tasks/${agents}`);
   const box = page.getByRole("form", { name: /^Message to / });
   await box.getByRole("group", { name: /Where the export is written/ }).waitFor();
   await hold(three);
-  await click(page.getByRole("region", { name: "Docs" }).getByRole("link", { name: "Plan" }));
+  // The doc the ask names, opened from the ask itself.
+  await click(page.locator("[data-field=docs-to-read]").getByRole("link", { name: "Plan" }));
   const viewer = page.locator("dialog[data-viewer]");
   await viewer.getByText("Acceptance criteria").first().waitFor();
   await hold("The plan opens over the page: its acceptance criteria and how it will be built.", 1200);
@@ -365,7 +348,7 @@ try {
 
   // 4. Its pull request fails CI, and goes back to the agent by itself.
   const four = "Its pull request fails CI. Sameboard sends it back to the agent by itself; you are not asked.";
-  await caption("4/6", four);
+  await caption("4/5", four);
   const record = join(home, "agent.jsonl");
   const prompts = () => (existsSync(record) ? readFileSync(record, "utf8").split("\n").filter((l) => l.includes('"event":"prompt"')).length : 0);
   // The third run's prompt is the nudge: the failed check, answered on the agent's hand-back without the developer.
@@ -374,41 +357,26 @@ try {
   const nudge = page.locator("[data-message]").filter({ hasText: "CI failed on" }).first();
   await nudge.waitFor();
   await point(nudge);
-  // The agent pushes its fix: GitHub now says the new head is green.
-  github(HEAD_GREEN, PASSED);
+  // The agent pushes its fix; its checks run.
+  github(HEAD_FIXED, RUNNING);
   await hold(four, 800);
 
-  // 5. A comment on a line of the pull request goes back to the agent by itself.
-  const five = "You leave a comment on a line of the pull request, on GitHub. Sameboard sends it to the agent by itself.";
-  await caption("5/6", five);
+  // 5. You approve; the queue waits for CI, then merges; the task closes.
+  const five = "It hands back. You approve the pull request: the queue waits for its checks, merges it, and the merge closes the task.";
+  await caption("5/5", five);
   await until("the hand-back after the fix", async () => (await state(agents)) === "attention", 60_000);
-  comment();
-  // The fourth run's prompt is the comment, sent on the agent's hand-back.
-  await until("the comment sent to the agent", async () => prompts() >= 4, 60_000);
-  const sent = page.locator("[data-message]").getByText("Quote a field that holds a comma").first();
-  await sent.waitFor();
-  await sent.evaluate((e) => e.scrollIntoView({ block: "center" }));
-  await point(sent);
-  // The agent pushes the change; its checks run.
-  github(HEAD_QUOTED, RUNNING);
-  await hold(five, 1200);
-
-  // 6. You approve; the queue waits for CI, then merges; the task closes.
-  const six = "It hands back. You approve the pull request: the queue waits for its checks, merges it, and the merge closes the task.";
-  await caption("6/6", six);
-  await until("the hand-back after the comment", async () => (await state(agents)) === "attention", 60_000);
   const prs = page.getByRole("region", { name: "Pull requests" });
   // The ask's own Approve, at the head GitHub gave last: the one in view, at the top of the conversation.
-  await box.getByText(`head ${HEAD_QUOTED.slice(0, 7)}`).waitFor({ timeout: 30_000 });
+  await box.getByText(`head ${HEAD_FIXED.slice(0, 7)}`).waitFor({ timeout: 30_000 });
   const approve = box.getByRole("button", { name: "Approve PR #42" });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await hold(six);
+  await hold(five);
   await click(approve, { steps: 45, before: 900 });
   await prs.locator("[data-field=pr-approved]").waitFor();
   await page.locator("[data-field=pr-queue]").filter({ hasText: "waiting for CI" }).first().waitFor();
   await hold("Approved: next in the queue, waiting for CI.", 800);
   // The checks pass: the queue merges it at its next round.
-  github(HEAD_QUOTED, PASSED);
+  github(HEAD_FIXED, PASSED);
   await until("the merge to close the task", async () => (await state(agents)) === "done", 60_000);
   await page.locator("[data-message=system]").filter({ hasText: /merged/i }).first().waitFor();
   await hold("Merged, and the task is Done.", 800);
