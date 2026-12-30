@@ -1831,7 +1831,7 @@ describe("cli", () => {
 
       it("prints a short welcome on a fresh store, creating nothing, and the usage once there is a store", () => {
         const welcome = sw({}).out;
-        expect(welcome).toMatch(/^sameboard runs coding agents[^\n]*\n {2}sameboard try /);
+        expect(welcome).toMatch(/^A local task workspace for you and your Claude Code agents: your tasks and theirs on one board\.\n {2}sameboard try /);
         expect(welcome).toContain("sameboard doctor");
         expect(welcome).toContain("sameboard --help");
         expect(welcome).toContain(confinementLines());
