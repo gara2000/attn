@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
@@ -100,4 +100,21 @@ export function gitRepository(home: string): string {
     git("-C", repo, "-c", "user.name=Sameboard", "-c", "user.email=sameboard@example.invalid", "commit", "-q", "--allow-empty", "-m", "init");
   }
   return repo;
+}
+
+/**
+ * The flows' one way to type into a Markdown box (`web/src/MarkdownField.tsx`, CLAUDE.md): what it holds replaced
+ * by `text`, typed key by key as a developer would, each `\n` the Enter key, so that Milkdown formats it as it does
+ * for the developer (`# ` makes a heading, `**bold**` bold). Playwright's `fill` puts plain text in, but as one
+ * insertion that Milkdown's input rules never see: `# Title` filled stays the text `# Title`.
+ */
+export async function typeInBox(box: Locator, text: string): Promise<void> {
+  await box.click();
+  await box.press("ControlOrMeta+a");
+  await box.press("Delete");
+  const lines = text.split("\n");
+  for (const [i, line] of lines.entries()) {
+    if (i > 0) await box.press("Enter");
+    if (line !== "") await box.pressSequentially(line);
+  }
 }

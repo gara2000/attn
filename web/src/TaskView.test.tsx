@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { BoardView } from "./BoardView.js";
 import { Task, TaskView } from "./TaskView.js";
 import type { TaskCard, TaskDetail } from "./api.js";
+import { fieldText, typeInto } from "./typing.js";
 
 afterEach(() => {
   cleanup();
@@ -547,13 +548,13 @@ describe("the callout", () => {
     ["plan", ["Close task", "Approve"], "Approve"],
     ["handback", ["Close task", "Approve"], "Approve"],
     ["question", ["Close task", "Approve", "Send"], "Send"],
-  ] as const)("gives the box the ask's kind, not the message's: on a %s, the primary is right before anything is typed", (askKind, buttons, primary) => {
+  ] as const)("gives the box the ask's kind, not the message's: on a %s, the primary is right before anything is typed", async (askKind, buttons, primary) => {
     renderTask(detail({ pullRequests: [], conversation: [question(3, { label: "12-2", askKind, text: "Look.", createdAt: ago(5) })] }));
     const box = screen.getByRole("form", { name: "Message to demo#12" });
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
     expect(within(box).getByRole("button", { name: primary }).classList.contains("btn-primary")).toBe(true);
     // Typed: Send leads, the quick answer beside it.
-    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "A remark." } });
+    await typeInto(await within(box).findByRole("textbox"), "A remark.");
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close task", "Approve", "Send"]);
     expect(within(box).getByRole("button", { name: "Send" }).classList.contains("btn-primary")).toBe(true);
     expect(within(box).getByRole("button", { name: "Approve" }).classList.contains("btn-primary")).toBe(false);
@@ -850,13 +851,13 @@ describe("the conversation", () => {
     ["doing", "working", "The agent gets this when its current action ends", ["Pause", "Send now", "Send"]],
     ["doing", "pausing", "Kept until the agent next runs", ["Send"]],
     ["attention", "paused", "Resumes the paused agent", ["Close task", "Send"]],
-  ] as const)("has the box on a %s task (%s), saying what sending does", (state, situation, hint, buttons) => {
+  ] as const)("has the box on a %s task (%s), saying what sending does", async (state, situation, hint, buttons) => {
     renderTask(bare({ state, situation }));
     // A Backlog or Ready task nothing has been said on opens on its description: the box is on the conversation's side.
     fireEvent.click(view("Conversation"));
     const box = screen.getByRole("form", { name: "Message to demo#12" });
     expect(box.querySelector("[data-field=hint]")?.textContent).toBe(hint);
-    expect(within(box).getByRole("textbox", { name: "Your message to demo#12" }).getAttribute("aria-describedby")).toBe(
+    expect((await within(box).findByRole("textbox", { name: "Your message to demo#12" })).getAttribute("aria-describedby")).toBe(
       box.querySelector("[data-field=hint]")?.id,
     );
     expect(within(box).getAllByRole("button").map((b) => b.textContent)).toEqual(buttons);
@@ -1056,7 +1057,7 @@ describe("A long description", () => {
     });
     renderTask(detail({ conversation: [decided] }));
     fireEvent.click(screen.getByRole("radio", { name: /^Two/ }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Your comment on ask 12-2" }), { target: { value: "Half an answer" } });
+    await typeInto(await screen.findByRole("textbox", { name: "Your comment on ask 12-2" }), "Half an answer");
     const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], "shot.png", { type: "image/png" });
     await act(async () => void fireEvent.change(screen.getByLabelText("Attach files"), { target: { files: [png] } }));
     showDescription();
@@ -1065,7 +1066,7 @@ describe("A long description", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Half a description" } });
     fireEvent.click(view("Conversation"));
     expect((screen.getByRole("radio", { name: /^Two/ }) as HTMLInputElement).checked).toBe(true);
-    expect((screen.getByRole("textbox", { name: "Your comment on ask 12-2" }) as HTMLTextAreaElement).value).toBe("Half an answer");
+    expect(fieldText(await screen.findByRole("textbox", { name: "Your comment on ask 12-2" }))).toBe("Half an answer");
     expect(document.querySelector("[data-callout] [data-attachment='shot.png']")).not.toBeNull();
     showDescription();
     expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("Half a description");
@@ -1178,13 +1179,13 @@ describe("the Activity view and the view in the address (task 384)", () => {
     const box = screen.getByRole("form", { name: "Message to demo#12" });
     expect(before(box, list)).toBe(true);
     expect(within(box).getByRole("button", { name: "Pause" })).toBeTruthy();
-    fireEvent.change(within(box).getByRole("textbox"), { target: { value: "half a thought" } });
+    await typeInto(await within(box).findByRole("textbox"), "half a thought");
     fireEvent.click(view("Conversation"));
     expect(screen.getByRole("form", { name: "Message to demo#12" })).toBe(box);
     fireEvent.click(view("Description"));
     expect(box.closest("[hidden]")).not.toBeNull();
     fireEvent.click(view("Activity"));
-    expect((within(screen.getByRole("form", { name: "Message to demo#12" })).getByRole("textbox") as HTMLTextAreaElement).value).toBe("half a thought");
+    expect(fieldText(within(screen.getByRole("form", { name: "Message to demo#12" })).getByRole("textbox"))).toBe("half a thought");
   });
 });
 
@@ -1257,14 +1258,14 @@ describe("what waits on the Activity view: one line (task 395)", () => {
   it("keeps a draft typed in the panel's answer box on Conversation after going to Activity and back", async () => {
     at("/tasks/12?view=conversation", detail({ conversation: [question(1)] }));
     await screen.findByRole("heading", { level: 1, name: "demo#12" });
-    const box = screen.getByRole("textbox", { name: /^Your message to demo#12/ });
-    fireEvent.change(box, { target: { value: "pears, please" } });
+    const box = await screen.findByRole("textbox", { name: /^Your message to demo#12/ });
+    await typeInto(box, "pears, please");
     fireEvent.click(view("Activity"));
     expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(view("Conversation"));
-    const again = screen.getByRole("textbox", { name: /^Your message to demo#12/ }) as HTMLTextAreaElement;
+    const again = screen.getByRole("textbox", { name: /^Your message to demo#12/ });
     expect(again).toBe(box);
-    expect(again.value).toBe("pears, please");
+    expect(fieldText(again)).toBe("pears, please");
   });
 
   it("has the message box with Pause and Send now above the run while the agent works, and nothing above it when nothing waits and the agent does not", async () => {
@@ -1349,7 +1350,7 @@ describe("a human task, the developer's own (ADR 0018)", () => {
       expect(within(box).getByText("Kept on this task, for you")).toBeTruthy();
       expect(within(box).queryByRole("button", { name: /Pause|Send now/ })).toBeNull();
       expect(within(box).getByText("Attach files")).toBeTruthy();
-      fireEvent.change(within(box).getByRole("textbox", { name: "Your note on demo#12" }), { target: { value: "Called the bank" } });
+      await typeInto(await within(box).findByRole("textbox", { name: "Your note on demo#12" }), "Called the bank");
       fireEvent.click(within(box).getByRole("button", { name: /Add note/ }));
       await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/notes", body: { text: "Called the bank" } }]));
       cleanup();
@@ -2013,7 +2014,7 @@ describe("TaskView", () => {
     let current = bare({ state: "doing", situation: "working", conversation: [yours(1, "skip it", { handedOver: false })] });
     const view = renderAt("/tasks/12", () => current);
     expect(await screen.findByText("not handed over yet")).toBeTruthy();
-    fireEvent.change(screen.getByRole("textbox", { name: "Your message to demo#12" }), { target: { value: "half a sent" } });
+    await typeInto(await screen.findByRole("textbox", { name: "Your message to demo#12" }), "half a sent");
 
     current = bare({ state: "doing", situation: "working", conversation: [yours(1, "skip it", { handedOverAt: ago(0) }), note(2, "Skipping it.", ago(0))] });
     void view.client.invalidateQueries(); // what the "changed" event does (events.test.tsx)
@@ -2026,12 +2027,12 @@ describe("TaskView", () => {
     expect(document.querySelector("[data-callout=paused]")?.textContent).toContain("Paused by you");
     expect(document.querySelector("[data-field=state]")?.textContent).toBe("Attention · paused");
     // The box moved to the callout, and what was typed came with it.
-    expect((screen.getByRole("textbox", { name: "Your message to demo#12" }) as HTMLTextAreaElement).value).toBe("half a sent");
+    expect(fieldText(await screen.findByRole("textbox", { name: "Your message to demo#12" }))).toBe("half a sent");
 
     current = { ...current, state: "ready", situation: "notRunning", conversation: [...current.conversation, yours(4, "go on", { handedOver: false })] };
     void view.client.invalidateQueries();
     expect(await screen.findByText("Kept until the agent next runs")).toBeTruthy();
-    expect((screen.getByRole("textbox", { name: "Your message to demo#12" }) as HTMLTextAreaElement).value).toBe("half a sent");
+    expect(fieldText(await screen.findByRole("textbox", { name: "Your message to demo#12" }))).toBe("half a sent");
   });
 
   const viewer = () => document.querySelector<HTMLDialogElement>("dialog[data-viewer]")!;
@@ -2096,12 +2097,12 @@ describe("TaskView", () => {
     renderAt("/tasks/12", () => detail());
     await screen.findByRole("heading", { level: 1, name: "demo#12" });
     const waiting = document.querySelector<HTMLElement>("[data-box]")!;
-    fireEvent.change(within(waiting).getByRole("textbox"), { target: { value: "Looks good" } });
+    await typeInto(await within(waiting).findByRole("textbox"), "Looks good");
     fireEvent.click(within(waiting).getByRole("link", { name: "Plan" }));
     await waitFor(() => expect(viewer().open).toBe(true));
     fireEvent(viewer(), new Event("cancel", { cancelable: true }));
     await waitFor(() => expect(viewer().open).toBe(false));
-    expect((within(document.querySelector<HTMLElement>("[data-box]")!).getByRole("textbox") as HTMLTextAreaElement).value).toBe("Looks good");
+    expect(fieldText(within(document.querySelector<HTMLElement>("[data-box]")!).getByRole("textbox"))).toBe("Looks good");
   });
 
   it("deletes a doc after confirming in the viewer's header, and closes the viewer", async () => {
