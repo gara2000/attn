@@ -27,7 +27,7 @@ How it is built: [ARCHITECTURE.md](ARCHITECTURE.md).
 ## Every pull request
 
 - Updates ARCHITECTURE.md if the map changed: a component added, what a component owns, or how two components connect.
-- Updates README.md if what a user can do changed.
+- Updates the page of [the guide](docs/guide/) for the subject if what a user can do changed (install, tasks, talking, page, agents, pull-requests, leads, types, notifications or usage), never the README, which stays a first screen and links.
 - Says how to demonstrate the change.
 - Passes `npm run verify` on the branch with the base branch merged in before review is asked for (GitHub's checks also run on each pull request and push to main, decisions/2026-12-28-ci-on-pull-requests.md).
   The description carries the last lines of that run: the test counts of `npm test` and of the browser flows.
@@ -338,7 +338,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A decision is recorded as a new file in `decisions/`, named `YYYY-MM-DD-short-slug.md`, holding one line: `- YYYY-MM-DD — what was chosen, and why`.
   Never add a line to the Decisions list in `ARCHITECTURE.md`: it is closed, and `npm test` fails if it grows.
   One file each, so two pull requests that both record a decision do not conflict.
-- In `README.md`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
+- In `README.md`, the pages of `docs/guide/`, `ARCHITECTURE.md` and `CLAUDE.md`, one sentence per line, the next sentences of a bullet indented under it: git merges line by line, so two pull requests that each add a sentence to one long line conflict.
   Add a sentence or a list item rather than rewriting an existing one.
   Never reflow or rewrap text the task does not change.
   What tasks keep adding to (commands, options, variables, tools, details a screen shows) is a list, one item per line.

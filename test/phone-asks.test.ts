@@ -556,11 +556,14 @@ describe("the bot's commands", () => {
     expect(fake.callbackAnswers.at(-1).text).toBe(`Sending default#${id}.`);
     // Again, from the same list: the first copy loses its buttons and says so, a new one is sent.
     await until(() => phoneAskRows(db)[0]?.sentAt != null);
+    // The new copy's ids are recorded when Telegram answers its send, which may come after the edit is seen (task 447).
+    fake.delayNextAnswer(200);
     fake.tap(1, fake.messages[0].reply_markup.inline_keyboard[0][0].callback_data);
     await until(() => fake.sent.length === 3);
     await until(() => fake.edits.length === 1);
     expect(fake.edits[0]).toMatchObject({ chat_id: PHONE, message_id: 2 });
     expect(fake.edits[0].text).toMatch(/↓ Sent again below\.$/);
+    await until(() => phoneAskRows(db)[0]?.sentAt != null);
     expect(phoneAskRows(db)[0]!.telegramIds).toEqual([3]);
     // With phone.asks off for the project, /asks leaves it out.
     setSetting(db, "phone.asks", "off", { level: "user" });
