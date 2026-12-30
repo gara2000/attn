@@ -69,6 +69,12 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `task-activity-waits` is a task in Attention on Activity (task 395): the second entry of `RUNS` has `activity: true` too, so that its run shows under the one line of what waits.
   Light and dark run at the same time, each in a process of its own with its own daemon and home, both stopped and removed however the run ends; what they print comes at the end, light's first, then one report.
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
+- The walk-through in the README: `npm run demo [-- <directory>]` (`scripts/demo.mjs`; build first, `npx playwright install chromium` once, and `brew install ffmpeg webp` once).
+  It plays one scenario on the real page in a throwaway home with the fake agent and the fake `gh`, the daemon in its own process with its pull request check every second, and leaves `demo.webp` and `demo.webm` in the directory, default `docs/` (`docs/demo.webm` is ignored by git).
+  The scenario: your task and an agent's waiting for it, yours closed and the agent started, a decision picked, a pull request sent back by a failed check, approved and merged.
+  Its captions and pointer are drawn by the script over the recorded page, through the CSSOM (the page's CSP refuses a `<style>`), and its only holds are a caption's reading time after the page shows what it says.
+  It is never part of `npm test` or `npm run verify`.
+  Before a release it is run by hand, and the new `docs/demo.webp` is committed in the release's pull request.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `sameboard --version` says which build is installed.
