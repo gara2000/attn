@@ -32,6 +32,10 @@ describe("processInfo", () => {
     const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "an argument"], { stdio: "ignore" });
     children.push(child);
     await new Promise((resolve) => child.on("spawn", resolve));
+    // Task 446: on Linux, `spawn` fires once exec has closed the close-on-exec fds, a moment before the kernel
+    // sets the new program's arguments, so /proc/<pid>/cmdline may still read as empty: wait for them.
+    const deadline = Date.now() + 5000;
+    while (processInfo(child.pid!)?.command === "" && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(processInfo(child.pid!)?.command).toBe(`${process.execPath} -e setTimeout(() => {}, 60000) an argument`);
   });
 
