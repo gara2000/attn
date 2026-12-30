@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { MarkdownField } from "./MarkdownField.js";
-import { fieldReady, fieldText, pressKey, typeInto } from "./typing.js";
+import { MarkdownField, withoutStyles } from "./MarkdownField.js";
+import { fieldReady, fieldText, pasteInto, pressKey, typeInto } from "./typing.js";
 
 afterEach(cleanup);
 
@@ -152,5 +152,116 @@ describe("the Markdown field", () => {
     expect(field.getAttribute("aria-disabled")).toBe("true");
     rerender(<MarkdownField value="" label="Text" onChange={() => {}} />);
     await vi.waitFor(() => expect(field.getAttribute("contenteditable")).toBe("true"));
+  });
+
+  describe("a paste", () => {
+    const styled =
+      '<meta charset="utf-8"><style>td { color: red }</style><table><thead><tr><th style="text-align:right">Name</th><th>Size</th></tr></thead>' +
+      '<tbody><tr><td style="text-align:right">one</td><td>1</td></tr></tbody></table>' +
+      '<p>Some <b style="color:red">bold</b> text</p><ul style="margin:0"><li STYLE=\'x\'>first</li><li>second</li></ul>';
+
+    it("of HTML keeps its structure, its styles taken out before it is parsed", async () => {
+      const changes: string[] = [];
+      render(<Held changes={changes} />);
+      const field = await box();
+      const event = await pasteInto(field, { html: styled, text: "Name Size one 1 Some bold text first second" });
+      expect(event.defaultPrevented).toBe(true);
+      expect(field.querySelector("table")).not.toBeNull();
+      expect(field.querySelector("strong")?.textContent).toBe("bold");
+      expect([...field.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["first", "second"]);
+      expect(field.querySelector("[style]")).toBeNull();
+      expect(document.querySelector("style")).toBeNull();
+      const stored = held()!;
+      expect(stored).toMatch(/\| Name +\| Size +\|/);
+      expect(stored).toMatch(/\| one +\| 1 +\|/);
+      expect(stored).toContain("Some **bold** text");
+      expect(stored).toContain("- first");
+      expect(stored).toContain("- second");
+    });
+
+    it("is cleaned on the string: style attributes and style and script elements out, the rest as written", () => {
+      expect(withoutStyles('<p style="a:b" class=x>t</p>')).toBe('<p class=x>t</p>');
+      expect(withoutStyles("<td STYLE = 'text-align:right' colspan=2>1</td>")).toBe("<td colspan=2>1</td>");
+      expect(withoutStyles('<b style=color:red>bold</b>')).toBe("<b>bold</b>");
+      expect(withoutStyles('<a href="x>y" style="c">l</a>')).toBe('<a href="x>y">l</a>');
+      expect(withoutStyles("<br/><img src=a style=b />")).toBe("<br /><img src=a />");
+      expect(withoutStyles("a<style>p{}</style>b<SCRIPT>x()</script>c")).toBe("abc");
+      expect(withoutStyles("<!-- <b style=x> -->1 < 2")).toBe("<!-- <b style=x> -->1 < 2");
+      expect(withoutStyles("<p data-style='s' title=\"style\">t</p>")).toBe("<p data-style='s' title=\"style\">t</p>");
+    });
+
+    it("a pasted script stays out", async () => {
+      const ran = vi.fn();
+      (window as unknown as { ran: () => void }).ran = ran;
+      const changes: string[] = [];
+      render(<Held changes={changes} />);
+      const field = await box();
+      await pasteInto(field, { html: '<p>before</p><script>window.ran()</script><img src="x" onerror="window.ran()"><p>after</p>', text: "before after" });
+      expect(document.querySelectorAll("script")).toHaveLength(0);
+      expect(field.querySelector("[onerror]")).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(ran).not.toHaveBeenCalled();
+      expect(held()).toContain("before");
+      expect(held()).toContain("after");
+      expect(held()).not.toContain("ran");
+    });
+
+    it("pasted Markdown text is read as Markdown", async () => {
+      const changes: string[] = [];
+      render(<Held changes={changes} />);
+      const field = await box();
+      await pasteInto(field, { text: "| a | b |\n| - | - |\n| 1 | 2 |\n\n- one\n- two\n" });
+      expect(field.querySelector("table")).not.toBeNull();
+      expect([...field.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["one", "two"]);
+      expect(held()).toMatch(/\| a +\| b +\|/);
+      expect(held()).toContain("- one\n- two");
+    });
+  });
+
+  describe("task items", () => {
+    it("a task item is ticked by a click", async () => {
+      const changes: string[] = [];
+      render(<Held initial={"- [ ] todo\n- [x] done"} changes={changes} />);
+      const field = await box();
+      await vi.waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(2));
+      const [todo, done] = screen.getAllByRole("checkbox") as HTMLInputElement[];
+      expect(todo!.checked).toBe(false);
+      expect(done!.checked).toBe(true);
+      expect(field.querySelector("[style]")).toBeNull();
+      expect(changes).toEqual([]);
+      fireEvent.click(todo!);
+      expect(held()).toBe("- [x] todo\n- [x] done");
+      expect((screen.getAllByRole("checkbox")[0] as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(screen.getAllByRole("checkbox")[1]!);
+      expect(held()).toBe("- [x] todo\n- [ ] done");
+      expect(screen.getAllByRole("checkbox", { checked: false })).toHaveLength(1);
+    });
+
+    it("a typed task item is stored as one", async () => {
+      const changes: string[] = [];
+      render(<Held changes={changes} />);
+      const field = await box();
+      await typeInto(field, "[ ] todo");
+      expect(held()).toBe("- [ ] todo");
+      expect(screen.getByRole("checkbox", { checked: false })).toBeTruthy();
+      await typeInto(field, "\nmore");
+      expect(held()).toBe("- [ ] todo\n- [ ] more");
+      cleanup();
+      render(<Held changes={changes} />);
+      const again = await box();
+      await typeInto(again, "- [ ] todo\n[x] done");
+      expect(held()).toBe("- [ ] todo\n- [x] done");
+      expect(screen.getAllByRole("checkbox").map((c) => (c as HTMLInputElement).checked)).toEqual([false, true]);
+    });
+
+    it("cannot be ticked while the field is disabled", async () => {
+      const onChange = vi.fn();
+      render(<MarkdownField value={"- [ ] todo"} label="Text" onChange={onChange} disabled />);
+      await box();
+      const todo = (await screen.findByRole("checkbox")) as HTMLInputElement;
+      expect(todo.disabled).toBe(true);
+      fireEvent.click(todo);
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 });

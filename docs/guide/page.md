@@ -182,6 +182,8 @@ While the task is open, **Edit**, at the view's top right (so a long description
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the panel of what waits or under it, above the conversation and the activity (below).
 The message box formats Markdown as you type it (a heading, bold, a list, a code block shown as such) and sends Markdown; see [Talking to a task from the page](talking.md#talking-to-a-task-from-the-page).
+Something copied from a web page or a mail and pasted there keeps its structure (tables, lists, bold, links, code), stored as Markdown; its colours, styles and a table's column alignment are left out, and plain text pasted is read as Markdown.
+A task item (`- [ ] todo`, or `[ ] ` typed at a line's start) shows as a checkbox in the box, ticked or unticked by a click, and is stored as `- [x]` or `- [ ]`.
 
 ## Projects
 

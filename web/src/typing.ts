@@ -1,4 +1,4 @@
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, waitFor } from "@testing-library/react";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { viewOf } from "./MarkdownField.js";
 
@@ -40,6 +40,23 @@ export async function pressKey(box: HTMLElement, key: string, modifiers: { shift
   await act(async () => {
     fireEvent.keyDown(view.dom, { key, code: key, keyCode: key === "Enter" ? 13 : 0, ...modifiers });
   });
+}
+
+/**
+ * A paste into a field, as the browser gives it: a `paste` event on its editable element whose `clipboardData`
+ * holds the HTML, the plain text and the files given. Returns the event, to read whether its default was prevented.
+ */
+export async function pasteInto(box: HTMLElement, data: { html?: string; text?: string; files?: File[] }): Promise<Event> {
+  const view = await editorOf(box);
+  const files = data.files ?? [];
+  const types = [...(data.html ? ["text/html"] : []), ...(data.text ? ["text/plain"] : []), ...(files.length ? ["Files"] : [])];
+  const clipboardData = { files, types, getData: (type: string) => (type === "text/html" ? (data.html ?? "") : type === "text/plain" ? (data.text ?? "") : "") };
+  const event = createEvent.paste(view.dom, { clipboardData });
+  await act(async () => {
+    view.focus();
+    fireEvent(view.dom, event);
+  });
+  return event;
 }
 
 /** What a field shows, as text: its editable element's text, line by line per block. */
