@@ -90,7 +90,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - Run the CLI: `node dist/cli.js <command>`.
   Set `SAMEBOARD_HOME` to a throwaway directory to keep data out of `~/.sameboard`.
   The commands:
-  - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|link|move|edit|close|retry|reopen|watch`
+  - `task create|list|show|tell|note|pause|approve|unapprove|ready|start|backlog|link|move|edit|close|retry|reopen|watch`
   - `ask list|show`
   - `project add|list|rename|archive|restore|remove`
   - `doc add|list|show|edit|remove`
@@ -121,6 +121,7 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A `human` task is the developer's own (ADR 0018): its entry in `TASK_TYPES` says `developer: true`, and what asks "is this a human task" reads that field (`isHuman`, `HUMAN_TYPES`, `AGENT_TYPES` in `src/core/task-types.ts`), never the name.
   It has no routine, hand-back, worktree or model; the claim and `interruptDoingTasks` leave it out, and `task start` (`startTask` in `src/core/index.ts`) takes it from Ready to Doing without stamping `started_at`.
   Its moves' lines are `STARTED_LINE`, `PUT_BACK_LINE`, `closedLine` and `REOPENED_LINE` there.
+  `startTask` also takes a human task in the Backlog, made Ready and then Doing in its one transaction, so that `heldBy` refuses a held one whole (task 477).
   The developer's notes on it are `noteTask` there (`task note`, `POST /api/tasks/<n>/notes`): a `developer` entry never handed over, changing no state and withdrawing no approval (decision 19); `tellTaskWithin` refuses a human task (`HumanTaskTellError`), and `noteTask` any other (`NotHumanNoteError`).
   The hand-over (decision 6) is a change of type in `changeTask` there, and nowhere else: a human task given an agent's type goes from Ready or Doing to Ready (a Backlog one stays) and gets `handedOverLine`; an agent's task never started made human gets `madeYoursLine`.
     Since a human task never stamps `started_at` or a session, a handed-over task is claimed and held as a task never started, and its notes reach the first run as kept messages (`undeliveredContext`).
@@ -153,6 +154,8 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - The times of "Your tasks" in `sameboard stats` (a human task's time not started, in Doing and in total) are made by `yourTasks` in `src/core/index.ts`, called by `flowStats`, and nowhere else; `flowStats` leaves human tasks out of its agents' figures (`HUMAN_TYPES_SQL`).
   `statsText` and `yourTasksText` in `src/cli.ts` only show them.
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
+- A task goes back to the Backlog with `task backlog <task-id>` (`backlogTask` in `src/core/index.ts`, `POST /api/tasks/<n>/backlog`, the ⋯ menu's **Put back to Backlog**): a Ready task never started (`dirChangeable`), of any type, and a human task in Doing, with `PUT_BACK_TO_BACKLOG_LINE`, which `yourTasks` reads as it reads `PUT_BACK_LINE` (task 477).
+  Any other task is refused with `TaskNotBackloggableError`; the cards of `GET /api/tasks` carry `dirChangeable`, which `actionsFor` in `web/src/TaskActions.tsx` reads to offer it on a Ready agent's task.
 - A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
   Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.
   Its pull requests still open at the reopen are re-dated to it, so they carry over.
