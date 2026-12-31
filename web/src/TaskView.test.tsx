@@ -1186,6 +1186,19 @@ describe("A long description", () => {
       expect(posts[0]!.body.description).toBe(TABLE);
     });
 
+    it("keeps a description with task items byte for byte when saved untouched, and ignores a click on a box while the save is pending", async () => {
+      const ITEMS = "* [ ] todo\n* [x] done\n";
+      const { posts, release } = renderEditing(detail({ description: ITEMS }), true);
+      await fieldReady(await boxReady());
+      await waitFor(() => expect(within(box()).getAllByRole("checkbox")).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]!.body.description).toBe(ITEMS);
+      fireEvent.click(within(box()).getAllByRole("checkbox")[0]!);
+      expect(fieldText(box())).not.toContain("x] todo");
+      release();
+    });
+
     it("cannot be typed in while the save is pending", async () => {
       const { posts, release } = renderEditing(detail({ description: "Old" }), true);
       await fieldReady(await boxReady());
