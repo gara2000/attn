@@ -924,6 +924,33 @@
     border: none !important;
     margin: 0 !important;
   }
+  /* A task item: its checkbox (a native input, ticked by a click) in line with its first line, no bullet. */
+  & li[data-item-type="task"] {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5em;
+    list-style: none;
+    margin-left: -1.25em;
+  }
+  /* Level with the first line of the item's paragraph, which keeps the margin of `.markdown p`. */
+  & .task-item-mark {
+    display: flex;
+    align-items: center;
+    height: 1lh;
+    margin-top: 0.75em;
+    flex: none;
+  }
+  & .task-item-mark input {
+    accent-color: var(--color-accent);
+    cursor: pointer;
+    &:disabled {
+      cursor: not-allowed;
+    }
+  }
+  & .task-item-text {
+    flex: 1;
+    min-width: 0;
+  }
   /* The placeholder, while nothing is typed: drawn from the element's attribute, no inline style. */
   &.is-empty::before {
     content: attr(data-placeholder);
