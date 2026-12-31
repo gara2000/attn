@@ -359,6 +359,10 @@ The options:
 - `lead.conversation-limit` (for you or a project, the project's wins): the size in tokens, a whole number from 50000 to 1000000, default 300000, past which a lead's conversation is to be renewed.
   At the end of each run of a lead, sameboard keeps the size of its conversation; when it is over the limit at a wake for its slices, the lead is told once, after the events, to bring its Brief and its `In flight` up to date before the renewal, and a line in its conversation says so.
   The renewal itself comes with a later change: until then nothing is renewed.
+- `lead.wake-up` (for you or a project, the project's wins): `resume` or `fresh-when-cold`, default `resume`; how a lead is woken for its slices.
+  With `resume`, every wake-up resumes the lead's session, as before.
+  With `fresh-when-cold`, a wake-up that sameboard answers itself more than 55 minutes after the lead's last run starts a new session, which reads the lead's doc `Brief` (see [A lead's wake-up in a new session](leads.md#a-leads-wake-up-in-a-new-session)).
+  Turn it on for one lead with `sameboard config set lead.wake-up fresh-when-cold --project <name>`, and off again with `sameboard config unset lead.wake-up --project <name>`, at any time; it is read at each wake-up.
 - `agents.tasks-per-task` (for you or a project, the project's wins): how many tasks one task's agent may create with `create_task` and `file_triage` together, closed and dropped ones counted, a whole number from 1 to 1000, default 20.
   It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.

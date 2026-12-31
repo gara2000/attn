@@ -4340,34 +4340,162 @@ export function leadsToWake(db: DatabaseSync): number[] {
 export function wakeLead(
   db: DatabaseSync,
   leadId: number,
-  answer: (events: LeadEvent[], limit?: ConversationLimit) => string,
+  answer: (events: LeadEvent[], limit?: ConversationLimit, fresh?: FreshWake) => string,
   limitLine: (limit: ConversationLimit) => string = () => "",
-): { label: string; events: LeadEvent[]; limit?: ConversationLimit } | undefined {
+  freshLine: (fresh: FreshWake) => string = () => "",
+): { label: string; events: LeadEvent[]; limit?: ConversationLimit; fresh?: FreshWake } | undefined {
   return inTransaction(db, () => {
     const ask = db
       .prepare(
-        `SELECT q.id, q.task_id, ${SEQ_Q} FROM messages q JOIN tasks t ON t.id = q.task_id
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.created_at FROM messages q JOIN tasks t ON t.id = q.task_id
          WHERE t.id = ? AND t.state = 'attention' AND ${OPEN_Q} AND q.ask_kind = 'waiting'`,
       )
-      .get(leadId) as { id: number; task_id: number; seq: number } | undefined;
+      .get(leadId) as { id: number; task_id: number; seq: number; created_at: string } | undefined;
     if (ask === undefined) return undefined;
     const wakes = db.prepare(`SELECT 1 FROM lead_events e WHERE e.lead_id = ? AND e.told_at IS NULL AND ${WAKES}`).get(leadId);
     if (wakes === undefined) return undefined;
     const events = untoldEvents(db, leadId);
-    const limit = limitToTell(db, leadId);
-    const text = answer(events, limit).trim();
+    // Decided once, here: a fresh wake is told nothing of its limit (decision 6 of the doc `Decision` of kaizen#433).
+    const fresh = freshWake(db, leadId, ask, events);
+    const limit = fresh === undefined ? limitToTell(db, leadId) : undefined;
+    const text = answer(events, limit, fresh).trim();
     if (text === "") throw new EmptyAnswerError();
     storeAnswer(db, ask, text);
     db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
       leadId,
       events[events.length - 1]!.id,
     );
-    if (limit === undefined) return { label: `${ask.task_id}-${ask.seq}`, events };
+    const label = `${ask.task_id}-${ask.seq}`;
+    if (fresh !== undefined) {
+      // The new session's size is not the old one's, and it was told nothing: both marks start again.
+      db.prepare("UPDATE tasks SET limit_told_at = NULL, conversation_tokens = NULL WHERE id = ?").run(leadId);
+      const line = freshLine(fresh).trim();
+      if (line !== "") db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line);
+      return { label, events, fresh };
+    }
+    if (limit === undefined) return { label, events };
     db.prepare(`UPDATE tasks SET limit_told_at = ${NOW} WHERE id = ?`).run(leadId);
     const line = limitLine(limit).trim();
     if (line !== "") db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line);
-    return { label: `${ask.task_id}-${ask.seq}`, events, limit };
+    return { label, events, limit };
   });
+}
+
+/** The setting that says how a lead is woken for its slices: `resume` (its session resumed), or `fresh-when-cold`. */
+export const WAKE_UP_KEY = "lead.wake-up";
+
+/**
+ * How long after a lead's last run its wake-up is cold: just under the hour Claude Code's
+ * cache lasts. That run's end is taken as the `created_at` of the lead's open `waiting` ask,
+ * made by its last tool call.
+ */
+export const COLD_WAKE_MS = 55 * 60_000;
+
+/** How much of each of a lead's last answers a fresh wake quotes, in characters (cut where it is worded, `leadWakeAnswer`). */
+export const MAX_LAST_ANSWER = 2000;
+
+/** The lead's last answer to one task an event of a fresh wake names: what it wrote, where, and what the developer answered. */
+export interface LastLeadAnswer {
+  slice: { id: number; project: string; title: string };
+  /**
+   * `answered`: its last `answer_task`, `entry` being the answer's number in the task's
+   * conversation. `passed`: its last `pass_to_developer`, `entry` being the ask's, `text`
+   * the recommendation, and `developer` the developer's answer to that ask, when it has one
+   * (`told`: an event of this wake already shows it). Null when the lead never answered it.
+   */
+  last:
+    | { how: "answered"; ask: string; entry: number; text: string; verdict: Verdict | null }
+    | { how: "passed"; ask: string; entry: number; text: string; developer: { entry: number; text: string; told: boolean } | null }
+    | null;
+}
+
+/** A lead's wake that starts a new session: the number of its doc `Brief`, and its last answer to each task the events name. */
+export interface FreshWake {
+  brief: number;
+  lastAnswers: LastLeadAnswer[];
+}
+
+/** Whether a doc `Brief` has a section `In flight`: a Markdown heading of any level with that text, case not counted. */
+export function hasInFlight(brief: string): boolean {
+  return /^#{1,6}[ \t]+in flight[ \t]*#*[ \t]*$/im.test(brief);
+}
+
+// Whether the wake that answers the lead's open `waiting` ask `ask` starts a new session
+// (decisions 4 and 7 of the doc `Decision` of kaizen#433), and with what: the setting
+// `lead.wake-up` says `fresh-when-cold` for the lead's task, the ask is older than
+// COLD_WAKE_MS, it is not the lead's first `waiting` ask to be answered (the first wake
+// after scoping), and its task doc `Brief` has a section `In flight`. Only `wakeLead`
+// asks, so the developer's own answer never starts one.
+function freshWake(db: DatabaseSync, leadId: number, ask: { id: number; created_at: string }, events: readonly LeadEvent[]): FreshWake | undefined {
+  const row = db
+    .prepare(
+      `SELECT t.type, t.model, t.repository, p.name AS project,
+              (SELECT d.id FROM docs d WHERE d.task_id = t.id AND d.title = 'Brief') AS brief,
+              (SELECT d.body FROM docs d WHERE d.task_id = t.id AND d.title = 'Brief') AS body,
+              EXISTS (SELECT 1 FROM messages q JOIN messages d ON d.answers = q.id
+                      WHERE q.task_id = t.id AND q.ask_kind = 'waiting' AND q.id <> ?) AS woken_before
+       FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?`,
+    )
+    .get(ask.id, leadId) as
+    | { type: string; model: string | null; repository: string | null; project: string; brief: number | null; body: string | null; woken_before: number }
+    | undefined;
+  if (row === undefined || !isLead(row.type)) return undefined;
+  const how = settingValue(db, WAKE_UP_KEY, { task: { type: row.type, model: row.model, repository: row.repository, project: row.project } }).value;
+  if (how !== "fresh-when-cold") return undefined;
+  if (Date.now() - Date.parse(ask.created_at) <= COLD_WAKE_MS) return undefined;
+  if (row.woken_before !== 1) return undefined;
+  if (row.brief === null || row.body === null || !hasInFlight(row.body)) return undefined;
+  return { brief: row.brief, lastAnswers: lastLeadAnswers(db, leadId, events) };
+}
+
+// The lead's last answer to each task the events name, in the events' order, each once:
+// the newest of its last `answer_task` and its last `pass_to_developer` (with the
+// developer's answer to that passed ask), each text whole.
+function lastLeadAnswers(db: DatabaseSync, leadId: number, events: readonly LeadEvent[]): LastLeadAnswer[] {
+  const seen = new Set<number>();
+  const answers: LastLeadAnswer[] = [];
+  for (const event of events) {
+    const slice = { id: event.slice.id, project: event.slice.project, title: event.slice.title };
+    if (seen.has(slice.id)) continue;
+    seen.add(slice.id);
+    const answered = db
+      .prepare(
+        `SELECT d.id, d.body, d.verdict, d.created_at, q.task_id, ${SEQ_Q}
+         FROM messages d JOIN messages q ON q.id = d.answers
+         WHERE d.task_id = ? AND d.answered_by = ? ORDER BY d.id DESC LIMIT 1`,
+      )
+      .get(slice.id, leadId) as { id: number; body: string; verdict: Verdict | null; created_at: string; task_id: number; seq: number } | undefined;
+    const passed = db
+      .prepare(
+        `SELECT q.id, q.task_id, ${SEQ_Q}, q.passed_at, q.recommendation,
+                (SELECT d.id FROM messages d WHERE d.answers = q.id AND d.answered_by IS NULL) AS answer_id,
+                (SELECT d.body FROM messages d WHERE d.answers = q.id AND d.answered_by IS NULL) AS answer
+         FROM messages q WHERE q.task_id = ? AND q.kind = 'question' AND q.passed_at IS NOT NULL AND q.recommendation <> ?
+         ORDER BY q.passed_at DESC, q.id DESC LIMIT 1`,
+      )
+      // An ask sameboard passed on at a reopen is not the lead's.
+      .get(slice.id, REOPENED_RECOMMENDATION) as
+      | { id: number; task_id: number; seq: number; passed_at: string; recommendation: string; answer_id: number | null; answer: string | null }
+      | undefined;
+    if (passed !== undefined && (answered === undefined || passed.passed_at >= answered.created_at)) {
+      const told = events.some((e) => e.kind === "answered" && e.ask?.label === `${passed.task_id}-${passed.seq}`);
+      answers.push({
+        slice,
+        last: {
+          how: "passed",
+          ask: `${passed.task_id}-${passed.seq}`,
+          entry: passed.id,
+          text: passed.recommendation,
+          developer: passed.answer_id === null || passed.answer === null ? null : { entry: passed.answer_id, text: passed.answer, told },
+        },
+      });
+    } else if (answered !== undefined) {
+      answers.push({ slice, last: { how: "answered", ask: `${answered.task_id}-${answered.seq}`, entry: answered.id, text: answered.body, verdict: answered.verdict } });
+    } else {
+      answers.push({ slice, last: null });
+    }
+  }
+  return answers;
 }
 
 /** A lead's conversation over its limit: its size at the end of its last run, and the limit, in tokens. */
