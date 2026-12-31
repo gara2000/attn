@@ -70,6 +70,9 @@ test("New doc on a task's page saves a doc on that task, open or closed, of any 
     await expect(docs.locator("[data-doc]")).toHaveCount(1);
     await expect(docs.getByRole("link", { name: title })).toBeVisible();
     expect(daemon.sw("doc", "list", "--task", String(id))).toMatch(new RegExp(`^\\d+\\s+${title}\\s+pages#${id}\\s`, "m"));
+    // Typed, not filled: the Markdown is read as Markdown and saved as it was written (task 468).
+    const saved = Number(/^(\d+)/m.exec(daemon.sw("doc", "list", "--task", String(id)))![1]);
+    expect(daemon.sw("doc", "show", String(saved))).toContain("Written on the **task**.");
   }
   expect(problems).toEqual([]);
 });
