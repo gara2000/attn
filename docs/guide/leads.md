@@ -147,3 +147,15 @@ The lead's share: 67%.
 - **Cost:** the lead's estimate and tokens beside its slices' together, as in the section "Usage".
 - Where there is nothing to measure (no slice, no ask, nothing passed on, no usage), it says so in words instead of showing zeros.
 
+## A lead's wake-up in a new session
+
+A lead's session is resumed at each wake-up, and one that comes more than an hour after its last run pays for its whole conversation again.
+The setting `lead.wake-up` (for you or a project, default `resume`) can start a new session instead: `sameboard config set lead.wake-up fresh-when-cold --project <name>`.
+
+- A wake-up starts a new session when sameboard answers it itself (an event of a slice), the lead's last run ended more than 55 minutes before, it is not the lead's first wake-up after scoping, and its doc `Brief` has a section `In flight`.
+- Any other wake-up resumes the lead's latest session: a warm one, the first after scoping, one whose Brief has no `In flight`, and every answer or message of yours.
+- The new session is given a paragraph saying it is new and to read the doc `Brief`, `In flight` above all, then the events, then the lead's last answer to each task they name (its last answer, or its recommendation and your answer to it), each cut to 2000 characters, with its entry number to read on from with `task_read`.
+- A line in the lead's conversation says the wake-up started a new session, and `task show` still heads the wake-up as sameboard's automatic answer.
+- Such a wake-up is not told of `lead.conversation-limit` and is not renewed: the new session's size starts again.
+- The session before it is no longer resumed; what it knew and did not write in the Brief is lost to the lead, though each slice's conversation still holds what was said there.
+- Unset it at any time (`sameboard config unset lead.wake-up --project <name>`): the next wake-up resumes the latest session.

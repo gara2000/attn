@@ -40,7 +40,7 @@ function claimNextReadyTask(db: Parameters<typeof coreClaim>[0]): ReturnType<typ
 const lead = { ...core, claimNextReadyTask };
 import { askRows, TWO_DECISIONS } from "./asks.js";
 import { jsonLines } from "./json-lines.js";
-import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
+import { AUTOMATIC_ANSWER_START, CONFINEMENT_LINES, FRESH_SESSION_START, freshSessionLine, leadWakeAnswer, OLD_AUTOMATIC_ANSWER_START, confinementLines } from "../src/daemon/messages.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 let home: string;
@@ -3518,6 +3518,31 @@ describe("a lead and its slices (ADR 0010, task 137)", () => {
     expect(run("ask", "show", "2-1").out).toContain("Sameboard's automatic answer:\nAutomatic (sameboard)");
   });
 
+  it("says Sameboard's automatic answer over a lead's wake that started a new session, with its line, in task show; config sets lead.wake-up for the project", () => {
+    process.env.SAMEBOARD_HOME = home;
+    expect(run("config", "set", "lead.wake-up", "fresh-when-cold", "--project", "default").code).toBe(0);
+    expect(run("config", "get", "lead.wake-up", "--project", "default").out).toContain("fresh-when-cold");
+    led((db, id, slice) => {
+      lead.writeAgentDoc(db, id, "task", "Brief", "# Brief\n\n## In flight\n\nThe slice is released.");
+      lead.wakeLead(db, id, leadWakeAnswer);
+      lead.claimNextReadyTask(db);
+      lead.answerTaskForLead(db, id, slice, "Tabs.");
+      lead.askDeveloper(db, id, "waiting for #2", "waiting");
+      lead.claimNextReadyTask(db);
+      lead.askDeveloper(db, slice, "And the width?");
+      db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ? AND ask_kind = 'waiting' AND id = (SELECT max(id) FROM messages WHERE task_id = ? AND ask_kind = 'waiting')").run(
+        new Date(Date.now() - 2 * lead.COLD_WAKE_MS).toISOString(),
+        id,
+        id,
+      );
+      expect(lead.wakeLead(db, id, leadWakeAnswer, undefined, freshSessionLine)!.fresh).toBeDefined();
+    });
+    const shown = run("task", "show", "1").out;
+    expect(shown).toContain(`Sameboard's automatic answer (not handed over yet):\n${AUTOMATIC_ANSWER_START} one event on the tasks you lead since your last turn, oldest first.\n\n${FRESH_SESSION_START}`);
+    expect(shown).toContain(freshSessionLine());
+    expect(shown).not.toContain("Your answer");
+  });
+
   it("still says Sameboard's automatic answer over one stored before the rename, with the old start", () => {
     led((db, _id, slice) => {
       lead.tellTask(db, slice, `${OLD_AUTOMATIC_ANSWER_START} CI failed on a pull request.`);
@@ -3598,6 +3623,7 @@ describe("config", () => {
           "model.lead               the user's model                  default\n" +
           "plan.approval            when-needed                       default\n" +
           "lead.conversation-limit  300000                            default\n" +
+          "lead.wake-up             resume                            default\n" +
           "agents.tasks-per-task    20                                default\n" +
           "agents.max               10                                default\n" +
           "keep-awake               agents                            default\n" +
@@ -3622,10 +3648,10 @@ describe("config", () => {
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nlead.wake-up             resume       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nlead.wake-up             resume       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus                              user\n");
@@ -3633,7 +3659,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, review.conflicts, review.handback-checks, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, lead.wake-up, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, review.conflicts, review.handback-checks, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(

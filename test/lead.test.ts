@@ -68,10 +68,14 @@ import {
   WaitingNotLeadError,
   wakeLead,
   writeAgentDoc,
+  COLD_WAKE_MS,
+  hasInFlight,
+  MAX_LAST_ANSWER,
+  leadStats,
   type AskKind,
   type LeadEvent,
 } from "../src/core/index.js";
-import { AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer, renewalFailedLine, renewedLine, renewedParagraph } from "../src/daemon/messages.js";
+import { FRESH_SESSION_START, freshSessionLine, freshSessionParagraph, freshWakePrompt, isFreshWake, AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, isAutomaticAnswer, leadAnswerPrompt, leadWakeAnswer, renewalFailedLine, renewedLine, renewedParagraph } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
 import { BEFORE_CONVERSATION_SIZE, BEFORE_LEAD } from "./asks.js";
 
@@ -1169,4 +1173,234 @@ describe("the schema step of a lead's conversation size", () => {
     ]);
     expect(() => db.prepare("UPDATE tasks SET conversation_tokens = -1 WHERE id = ?").run(lead)).toThrow();
   });
+});
+
+describe("a lead's cold wake-up can start a fresh session (kaizen#466)", () => {
+  const BRIEF = "# Brief\n\n## Decisions\n\nNone.\n\n## In flight\n\nThe slice is released.";
+  const marks = (id: number) =>
+    db.prepare("SELECT conversation_tokens AS tokens, limit_told_at AS told FROM tasks WHERE id = ?").get(id) as { tokens: number | null; told: string | null };
+  const systemLines = (lead: number) => listConversation(db, lead).filter((m) => m.kind === "system").map((m) => m.body);
+  const lastAnswer = (lead: number) => listAsksForTask(db, lead).at(-1)!.answer!;
+  /** The lead's open `waiting` ask made `ms` old: what stands for the end of its last run. */
+  function aged(lead: number, ms = COLD_WAKE_MS + 60_000): void {
+    const at = new Date(Date.now() - ms).toISOString();
+    const r = db
+      .prepare("UPDATE messages SET created_at = ? WHERE task_id = ? AND ask_kind = 'waiting' AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = messages.id)")
+      .run(at, lead);
+    expect(Number(r.changes)).toBe(1);
+  }
+  const wakeNow = (lead: number) => wakeLead(db, lead, leadWakeAnswer, conversationLimitLine, freshSessionLine);
+  /** A lead with the setting on and its Brief, woken once already (its first wake after scoping), waiting again while its slice asks a second time. */
+  function secondWake(options: { brief?: string | null; setting?: boolean; first?: () => void } = {}): { lead: number; slice: number; brief: number | null } {
+    const { lead, slice } = leadWithSlice();
+    if (options.setting !== false) setSetting(db, "lead.wake-up", "fresh-when-cold", { level: "project", project: "default" });
+    const body = options.brief === undefined ? BRIEF : options.brief;
+    const brief = body === null ? null : writeAgentDoc(db, lead, "task", "Brief", body).doc.id;
+    sliceAsks(lead, slice);
+    wake(lead);
+    (options.first ?? (() => answerTaskForLead(db, lead, slice, "Tabs.")))();
+    askDeveloper(db, lead, "waiting for the slices", "waiting");
+    if (getTask(db, slice).state === "ready") {
+      doing(slice);
+      askDeveloper(db, slice, "And the width?");
+    }
+    return { lead, slice, brief };
+  }
+
+  it("tells a Brief with a heading `In flight` from one without", () => {
+    expect(hasInFlight(BRIEF)).toBe(true);
+    expect(hasInFlight("# Brief\n\n### in Flight ###\n\nx")).toBe(true);
+    expect(hasInFlight("# Brief\n\nNothing is In flight yet.")).toBe(false);
+    expect(hasInFlight("# Brief\n\n## In flight, later\n\nx")).toBe(false);
+  });
+
+  it("starts fresh with the setting on, a waiting ask older than the cold limit, an earlier wake and a Brief with In flight: the paragraph, the events, the lead's last answer with its entry number", () => {
+    const { lead, slice, brief } = secondWake();
+    aged(lead);
+    const woken = wakeNow(lead)!;
+    const entry = listConversation(db, slice).find((m) => m.body === "Tabs.")!.id;
+    expect(woken.fresh).toEqual({
+      brief,
+      lastAnswers: [{ slice: { id: slice, project: "default", title: "Add a tag" }, last: { how: "answered", ask: `${slice}-1`, entry, text: "Tabs.", verdict: null } }],
+    });
+    const answer = lastAnswer(lead);
+    expect(answer).toBe(
+      [
+        `${AUTOMATIC_ANSWER_START} one event on the tasks you lead since your last turn, oldest first.`,
+        freshSessionParagraph(brief!),
+        `Event 1 of 1. default#${slice} (Add a tag) asked, kind \`question\` (ask ${slice}-2):\n\nAnd the width?\n\nIt waits for you: answer it with \`answer_task\` or pass it on with \`pass_to_developer\`, task ${slice}.`,
+        "---",
+        `Your last answer to each task named above, written by an earlier session of yours:\n\ndefault#${slice} (Add a tag): you answered its ask ${slice}-1 (entry #${entry}):\n> Tabs.`,
+        "---",
+        "Handle each in order, as your routine says, then end your turn on `ask`, kind `waiting`, again.",
+      ].join("\n\n"),
+    );
+    expect(freshSessionParagraph(brief!)).toContain(`your doc \`Brief\` (doc ${brief})`);
+    expect(freshSessionParagraph(brief!).startsWith(FRESH_SESSION_START)).toBe(true);
+    // The new session's first text: the paragraph first, then the rest of the answer.
+    expect(isFreshWake(answer)).toBe(true);
+    const prompt = freshWakePrompt(answer);
+    expect(prompt.startsWith(`${freshSessionParagraph(brief!)}\n\n${AUTOMATIC_ANSWER_START} one event`)).toBe(true);
+    expect(prompt.length).toBe(answer.length);
+  });
+
+  it("is still sameboard's automatic answer, with a line in the lead's conversation saying the wake started a new session", () => {
+    const { lead } = secondWake();
+    aged(lead);
+    wakeNow(lead);
+    expect(isAutomaticAnswer(lastAnswer(lead))).toBe(true);
+    expect(lastAnswer(lead).startsWith(AUTOMATIC_ANSWER_START)).toBe(true);
+    expect(systemLines(lead).at(-1)).toBe(freshSessionLine());
+    // The stats read it as they read every wake: a lead's `waiting` ask is in no count of the developer's.
+    expect(flowStats(db, { isAutomatic: isAutomaticAnswer }).automatic).toBe(0);
+    expect(() => leadStats(db, lead, { isAutomatic: isAutomaticAnswer })).not.toThrow();
+  });
+
+  it("gets no limit paragraph, stamps nothing, clears the stamp and the size, and is not renewed", () => {
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    const { lead } = secondWake();
+    recordConversationSize(db, lead, 80_000);
+    aged(lead);
+    const woken = wakeNow(lead)!;
+    expect(woken.fresh).toBeDefined();
+    expect(woken.limit).toBeUndefined();
+    expect(lastAnswer(lead)).not.toContain("lead.conversation-limit");
+    expect(systemLines(lead).some((l) => l.includes("lead.conversation-limit"))).toBe(false);
+    expect(marks(lead)).toEqual({ tokens: null, told: null });
+    const claimed = claimNextReadyTask(db)!;
+    expect(leadRenewal(db, lead, claimed.resume!.askId)).toBeUndefined();
+  });
+
+  it("clears a stamp set by an earlier resumed wake, so the fresh session is not renewed either", () => {
+    setSetting(db, "lead.conversation-limit", "50000", { level: "user" });
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.wake-up", "fresh-when-cold", { level: "project", project: "default" });
+    writeAgentDoc(db, lead, "task", "Brief", BRIEF);
+    recordConversationSize(db, lead, 80_000);
+    sliceAsks(lead, slice);
+    expect(wakeNow(lead)!.limit).toBeDefined(); // the first wake after scoping: resumed, and told
+    doing(lead);
+    answerTaskForLead(db, lead, slice, "Tabs.");
+    askDeveloper(db, lead, "waiting for the slices", "waiting");
+    doing(slice);
+    askDeveloper(db, slice, "And the width?");
+    expect(marks(lead).told).not.toBeNull();
+    aged(lead);
+    expect(wakeNow(lead)!.fresh).toBeDefined();
+    expect(marks(lead)).toEqual({ tokens: null, told: null });
+    expect(leadRenewal(db, lead, claimNextReadyTask(db)!.resume!.askId)).toBeUndefined();
+  });
+
+  it("resumes with the default setting, however cold", () => {
+    const { lead } = secondWake({ setting: false });
+    aged(lead, 5 * 60 * 60_000);
+    const woken = wakeNow(lead)!;
+    expect(woken.fresh).toBeUndefined();
+    expect(isFreshWake(lastAnswer(lead))).toBe(false);
+    expect(systemLines(lead)).not.toContain(freshSessionLine());
+  });
+
+  it("resumes a warm wake: its waiting ask is younger than the cold limit", () => {
+    const { lead } = secondWake();
+    aged(lead, COLD_WAKE_MS - 60_000);
+    expect(wakeNow(lead)!.fresh).toBeUndefined();
+    expect(isFreshWake(lastAnswer(lead))).toBe(false);
+  });
+
+  it("is never fresh at the lead's first wake after scoping, cold or not", () => {
+    const { lead, slice } = leadWithSlice();
+    setSetting(db, "lead.wake-up", "fresh-when-cold", { level: "project", project: "default" });
+    writeAgentDoc(db, lead, "task", "Brief", BRIEF);
+    sliceAsks(lead, slice);
+    aged(lead);
+    expect(wakeNow(lead)!.fresh).toBeUndefined();
+    expect(isFreshWake(lastAnswer(lead))).toBe(false);
+  });
+
+  it("is never fresh when the lead has no Brief, or its Brief has no In flight section", () => {
+    const none = secondWake({ brief: null });
+    aged(none.lead);
+    expect(wakeNow(none.lead)!.fresh).toBeUndefined();
+    db.close();
+    rmSync(join(home, "sameboard.db"), { force: true });
+    for (const f of readdirSync(home)) if (f.startsWith("sameboard.db")) rmSync(join(home, f), { force: true });
+    db = openDatabase();
+    const without = secondWake({ brief: "# Brief\n\n## Decisions\n\nIn flight is to come." });
+    aged(without.lead);
+    expect(wakeNow(without.lead)!.fresh).toBeUndefined();
+    expect(isFreshWake(lastAnswer(without.lead))).toBe(false);
+  });
+
+  it("is never fresh when the developer answers: the lead's waiting ask, or a question of its own", () => {
+    const { lead } = secondWake();
+    aged(lead);
+    tellTask(db, lead, "Carry on.");
+    expect(isFreshWake(lastAnswer(lead))).toBe(false);
+    expect(systemLines(lead)).not.toContain(freshSessionLine());
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed.resume!.answer).toBe("Carry on.");
+    // A question of its own, answered hours later.
+    askDeveloper(db, lead, "Which way?", "question");
+    db.prepare("UPDATE messages SET created_at = ? WHERE task_id = ? AND body = 'Which way?'").run(new Date(Date.now() - 3 * COLD_WAKE_MS).toISOString(), lead);
+    tellTask(db, lead, "The first.");
+    expect(isFreshWake(claimNextReadyTask(db)!.resume!.answer)).toBe(false);
+    expect(systemLines(lead)).not.toContain(freshSessionLine());
+  });
+
+  it("names a pass-on as the last answer: the recommendation with the ask's entry, and the developer's answer with its own", () => {
+    const { lead, slice } = secondWake({
+      first: () => {
+        const s = 2;
+        passToDeveloper(db, lead0(), s, "Spaces, I think.");
+        tellTask(db, s, "Spaces.");
+      },
+    });
+    aged(lead);
+    const woken = wakeNow(lead)!;
+    const ask = listConversation(db, slice).find((m) => m.body === "Tabs or spaces?")!.id;
+    const answer = listConversation(db, slice).find((m) => m.body === "Spaces.")!.id;
+    // The developer's answer is an event of this wake too, so it is not quoted twice.
+    expect(woken.fresh!.lastAnswers[0]!.last).toEqual({ how: "passed", ask: `${slice}-1`, entry: ask, text: "Spaces, I think.", developer: { entry: answer, text: "Spaces.", told: true } });
+    expect(lastAnswer(lead)).toContain(
+      `default#${slice} (Add a tag): you passed its ask ${slice}-1 on to the developer (entry #${ask}) with this recommendation:\n> Spaces, I think.\nThe developer answered (entry #${answer}): their answer is in the events above.`,
+    );
+  });
+
+  it("quotes the developer's answer to a passed ask the lead was told of before, and cuts a long text naming its entry", () => {
+    const long = "x".repeat(MAX_LAST_ANSWER + 50);
+    const { lead, slice } = secondWake({ first: () => void passToDeveloper(db, lead0(), 2, long) });
+    tellTask(db, slice, "Wider.");
+    // Told of the developer's answer at an earlier wake: it is no event of this one.
+    expect(Number(db.prepare("UPDATE lead_events SET told_at = created_at WHERE kind = 'answered' AND told_at IS NULL").run().changes)).toBe(1);
+    doing(slice);
+    askDeveloper(db, slice, "Bold?");
+    aged(lead);
+    wakeNow(lead);
+    const answer = lastAnswer(lead);
+    const ask = listConversation(db, slice).find((m) => m.body === "Tabs or spaces?")!.id;
+    const answered = listConversation(db, slice).find((m) => m.body === "Wider.")!.id;
+    expect(answer).toContain(
+      `with this recommendation:\n> ${"x".repeat(MAX_LAST_ANSWER)}\n(cut at ${MAX_LAST_ANSWER} characters: read entry #${ask} whole with \`task_read\`)\nThe developer answered (entry #${answered}):\n> Wider.`,
+    );
+    expect(answer).not.toContain("x".repeat(MAX_LAST_ANSWER + 1));
+  });
+
+  it("says so for a task the lead never answered", () => {
+    const { lead } = secondWake();
+    const other = createTaskForAgentAndFail(lead);
+    aged(lead);
+    wakeNow(lead);
+    expect(lastAnswer(lead)).toContain(`default#${other} (Another): you have not answered it yet.`);
+  });
+
+  /** The lead of the test, the first task of the store. */
+  function lead0(): number {
+    return 1;
+  }
+  /** A second slice of `lead`, which fails: an event that names a task the lead never answered. */
+  function createTaskForAgentAndFail(lead: number): number {
+    const id = db.prepare("INSERT INTO tasks (description, title, state, dir, project_id, created_by, type) SELECT 'x', 'Another', 'doing', dir, project_id, id, 'investigator' FROM tasks WHERE id = ? RETURNING id").get(lead) as { id: number };
+    failTask(db, id.id, "it broke");
+    return id.id;
+  }
 });

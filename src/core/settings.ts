@@ -154,6 +154,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Agents",
   },
   {
+    key: "lead.wake-up",
+    kind: "choice",
+    choices: ["resume", "fresh-when-cold"],
+    default: "resume",
+    defaultText: "resume",
+    levels: ["user", "project"],
+    about: "How a lead is woken for its slices: resume (its session resumed, always) or fresh-when-cold (a new session that reads its doc Brief, when its last run ended more than 55 minutes before); read at each wake",
+    group: "Agents",
+  },
+  {
     key: "agents.tasks-per-task",
     kind: "number",
     range: { min: 1, max: 1000 },

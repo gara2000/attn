@@ -142,7 +142,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -746,9 +746,16 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // Paused, and told something since: its run starts with every message it does not
     // have, in one line. Written behind the prompt they would wait for an action.
     const afterPause = kept.some((m) => m.resumes);
+    // What continues the task (its permissions, its first start's lines, its session kept when
+    // a run never began) and what resumes its session are two things: a lead's wake that
+    // starts a new session (`isFreshWake`, decided in `wakeLead`) continues the first only.
     const continues = resume !== undefined || retry === true;
+    const fresh = resume !== undefined && resume.answeredBy === null && isFreshWake(resume.answer);
+    const resumes = continues && !fresh;
     const how =
-      resume !== undefined
+      fresh
+        ? `new session after a cold wake-up, with the answer to ask ${resume.label}`
+        : resume !== undefined
         ? `resumed with the answer to ask ${resume.label}`
         : retry
           ? afterPause
@@ -911,7 +918,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       // conversation is over its limit: this run renews it first (D1 of lead-optimization#195).
       // Never at the developer's own answer, a retry or a first start: only sameboard's wake.
       const renewal =
-        resume !== undefined && resume.answeredBy === null && isAutomaticAnswer(resume.answer)
+        !fresh && resume !== undefined && resume.answeredBy === null && isAutomaticAnswer(resume.answer)
           ? leadRenewal(db, task.id, resume.askId)
           : undefined;
       if (stopping) {
@@ -928,12 +935,20 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         dir,
         place,
         model,
-        sessionId: task.sessionId!,
+        // A fresh wake's session is a new one at each launch: an id from a launch whose prompt
+        // was never taken is one Claude Code does not know.
+        sessionId: fresh ? renewSession(db, task.id) : task.sessionId!,
         continues,
+        resumes,
+        fresh,
         // Built once the run's home is made and the PDFs copied into it (run).
         // A run resumed after a hold on a limit says so first, whichever answer it carries.
         opening: () =>
-          resume !== undefined
+          fresh
+            ? // A new session: its wake text, and what a first prompt says of where it runs. No hold
+              // paragraph: it has no previous run that was stopped.
+              [freshWakePrompt(resume.answer), ...(confinement !== undefined ? [CONFINED_LINE, ...(confinement.subdirectory !== undefined ? [subdirectoryLine(confinement.subdirectory)] : [])] : [])].join("\n\n")
+            : resume !== undefined
             ? joinContents([
                 task.held === "limit" ? HELD_PARAGRAPH : task.held === "stop" ? STOPPED_PARAGRAPH : "",
                 resume.answeredBy !== null
@@ -955,7 +970,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
                     : RETRY_PROMPT,
         // Nothing is being stopped for an urgent one here, and an agent that starts over
         // knows of no pause: both are plain.
-        inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && continues })) : [],
+        inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && resumes })) : [],
         kept: afterPause ? [] : kept,
         confinement,
         renewal,
@@ -1061,8 +1076,12 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     place: Place;
     model: string | null;
     sessionId: string;
-    /** It continues an existing session, rather than starting one. */
+    /** It continues the task, which has run before: its session id is kept when this run never takes its prompt. */
     continues: boolean;
+    /** It resumes an existing session, rather than starting one. */
+    resumes: boolean;
+    /** It is a lead's wake that starts a new session: its answer is delivered only once its prompt is taken. */
+    fresh?: boolean;
     /** What its first line, the prompt, starts with; empty when it is only messages. Built once the run's home is made. */
     opening: () => MessageContent;
     /** The developer's messages in that same line, handed over when it is taken. */
@@ -1080,7 +1099,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const cutInText = (task: number, m: KeptMessage) =>
     withAttachments(task, m.id, m.body, m.resumes ? pauseMessage : m.urgent ? urgentMessage : contextMessage);
 
-  function run({ task, dir, place, model, sessionId, continues, opening, inPrompt, kept, confinement, renewal }: Run): void {
+  function run({ task, dir, place, model, sessionId, continues, resumes, fresh, opening, inPrompt, kept, confinement, renewal }: Run): void {
     const { cwd } = place;
     const { resume } = task;
     const logPath = join(home, "logs", `task-${task.id}.log`);
@@ -1109,9 +1128,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (model) args.push("--model", model);
     // Its type's routine as it is at this run: a custom type's text read from the store now, so an edit reaches the next run.
     args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree, customType(db, task.type)), "--mcp-config", mcpConfig);
-    args.push(continues ? "--resume" : "--session-id", sessionId);
+    args.push(resumes ? "--resume" : "--session-id", sessionId);
     // A resumed agent reads its routine as it is now, not as its first run had it.
-    if (continues) args.push(...RESUME_ARGS);
+    if (resumes) args.push(...RESUME_ARGS);
 
     // The agent never gets the live data: its home is a directory of its own, which the
     // CLI refuses, and nothing it inherits reaches this daemon (its list of daemons, its port).
@@ -1374,7 +1393,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           // in the session; one it never took is carried by the next run, with that prompt.
           // A first start whose prompt was never taken starts again from its description.
           const held = hold ?? (why === NO_ASK && !agent.asked && !stopping ? activeHold(db) : undefined);
-          if (resume !== undefined && !compacting && (hold === undefined || promptTaken)) markDelivered(db, resume.askId);
+          // A fresh wake that never took its prompt keeps its answer, which is what starts it fresh again.
+          if (resume !== undefined && !compacting && (hold === undefined || promptTaken) && (!fresh || promptTaken)) markDelivered(db, resume.askId);
           if (hold !== undefined) {
             if (!agent.asked && holdTask(db, task.id, heldLine(hold), { forgetSession: !promptTaken && !continues })) {
               say(`Task ${task.id}: held on the ${hold.name} limit, resumes after ${holdTime(hold.until)}`);
@@ -1428,16 +1448,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // It also takes over from an agent that ended its turn without asking, with a
     // prompt (`unasked`) saying so.
     const again = (unasked?: string) => {
-      const knows = promptTaken || continues;
+      const knows = promptTaken || resumes;
       const messages = undeliveredContext(db, task.id).map((m) => ({ ...m, resumes: m.resumes && knows }));
       run({
         // Its answer, if it carried one, is dealt with: the next run has none.
-        task: unasked === undefined ? task : { ...task, resume: undefined },
+        // A fresh wake's answer that was never taken stays the run's: it is delivered once taken.
+        task: unasked === undefined || (fresh && !promptTaken) ? task : { ...task, resume: undefined },
         dir,
         place,
         model,
         sessionId: knows ? sessionId : renewSession(db, task.id),
-        continues: knows,
+        continues: continues || promptTaken,
+        resumes: knows,
+        fresh: fresh && !promptTaken,
         opening: !promptTaken ? opening : () => unasked ?? (messages.length > 0 ? "" : RETRY_PROMPT),
         inPrompt: messages,
         kept: [],
@@ -1969,8 +1992,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   function wakeLeads(): void {
     for (const id of leadsToWake(db)) {
       if (agents.has(id)) continue;
-      const woken = wakeLead(db, id, leadWakeAnswer, conversationLimitLine);
+      const woken = wakeLead(db, id, leadWakeAnswer, conversationLimitLine, freshSessionLine);
       if (woken !== undefined) say(`Task ${id}: woken with ${woken.events.length} event(s) of its slices (ask ${woken.label})`);
+      if (woken?.fresh !== undefined) say(`Task ${id}: its wake-up is cold, so it starts a new session`);
       if (woken?.limit !== undefined) say(`Task ${id}: its conversation, ${woken.limit.tokens} tokens, is over its limit of ${woken.limit.limit}: told so`);
     }
   }
