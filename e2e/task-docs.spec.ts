@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Docs on any task from the page (task 374): New doc on a task's page, New doc on the Docs screen with a choice of
 // place, and Move on a doc's page.
@@ -34,7 +34,7 @@ function doc(title: string, place: string[]): number {
 /** Writes a doc in the editor and saves it. */
 async function write(page: Page, title: string, text: string) {
   await page.getByRole("textbox", { name: "Title" }).fill(title);
-  await page.getByRole("textbox", { name: "Text (Markdown)" }).fill(text);
+  await typeInBox(page.getByRole("textbox", { name: "Text (Markdown)" }), text);
   await page.getByRole("button", { name: "Save" }).click();
 }
 
@@ -70,6 +70,9 @@ test("New doc on a task's page saves a doc on that task, open or closed, of any 
     await expect(docs.locator("[data-doc]")).toHaveCount(1);
     await expect(docs.getByRole("link", { name: title })).toBeVisible();
     expect(daemon.sw("doc", "list", "--task", String(id))).toMatch(new RegExp(`^\\d+\\s+${title}\\s+pages#${id}\\s`, "m"));
+    // Typed, not filled: the Markdown is read as Markdown and saved as it was written (task 468).
+    const saved = Number(/^(\d+)/m.exec(daemon.sw("doc", "list", "--task", String(id)))![1]);
+    expect(daemon.sw("doc", "show", String(saved))).toContain("Written on the **task**.");
   }
   expect(problems).toEqual([]);
 });
