@@ -336,13 +336,14 @@ function usageOf(m: { modelUsage?: unknown; num_turns?: unknown; duration_ms?: u
   };
 }
 
-// Whether Claude Code's account of a failed run is a network error: the API server could not be
-// reached (its text, as in task 270's failures: `API Error: Can't reach the API server — check
-// your internet or DNS (ENOTFOUND)`) or the error names a network code. An expired login and every
-// other error is not one: a new try would meet it again. Nothing else decides this.
+// Whether Claude Code's account of a failed run is a network error of its request to the API: the
+// API server could not be reached (its text, as in task 270's failures: `API Error: Can't reach the
+// API server — check your internet or DNS (ENOTFOUND)`), or an `API Error` that names a network code.
+// A code named by any other error (a command's, a tool's) does not count, nor an expired login or
+// any other error: a new try would meet it again. Nothing else decides this.
 const NETWORK_CODES = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT)\b/;
 export function isTransientError(text: string): boolean {
-  return text.startsWith("API Error: Can't reach the API server") || NETWORK_CODES.test(text);
+  return text.startsWith("API Error: Can't reach the API server") || (text.startsWith("API Error") && NETWORK_CODES.test(text));
 }
 
 // Claude Code's own account of a failure, on one line; nothing when there is none.

@@ -143,7 +143,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, holdText, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -550,7 +550,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const transientRetries = options.transientRetries ?? TRANSIENT_RETRIES;
   const transientWaits = options.transientWaitsMs ?? TRANSIENT_WAITS_MS;
   const retriedOnNetwork = new Map<number, number>();
-  const waitingToRetry = new Map<number, NodeJS.Timeout>();
+  // A task waiting keeps its place among the agents (`agents.max`) and its directory, as its agent
+  // did, so that its retry never runs one agent too many nor shares a directory.
+  const waitingToRetry = new Map<number, { timer: NodeJS.Timeout; busyDir?: string }>();
 
   // Closed tasks whose worktree was left because it had changes, told once per run.
   const keptWorktrees = new Set<number>();
@@ -567,23 +569,48 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     say(`Task ${id}: paused by the developer`);
     return true;
   };
-  // Start a Doing task's run again after `ms`, unless it is no longer Doing then (closed, failed,
-  // paused) or the daemon stops; a pause asked for meanwhile is done instead. Task 435.
-  const startAgainLater = (id: number, ms: number, start: () => void) => {
+  // Start a Doing task's run again after `ms`, unless it is no longer Doing then or the daemon stops.
+  // A pause asked for meanwhile is done at the next poll (`settleWaitingRetries`). A hold that acts
+  // when the wait ends holds the retry as it holds every start: the task goes back to Ready with the
+  // hold's line, and resumes when the hold lifts. Task 435.
+  const startAgainLater = (id: number, ms: number, busyDir: string | undefined, forgetSession: boolean, start: () => void) => {
     const timer = setTimeout(() => {
       waitingToRetry.delete(id);
       if (stopping || getTask(db, id).state !== "doing") return;
       if (pauseRequested(db, id)) {
+        retriedOnNetwork.delete(id);
         pause(id);
+        return;
+      }
+      const by = stopHold(db) ?? activeHold(db);
+      if (by !== undefined) {
+        retriedOnNetwork.delete(id);
+        const line = by.kind === "stop" ? stoppedLine(by, holdShare(db, by)) : holdText(by, holdShare(db, by));
+        if (holdTask(db, id, line, { forgetSession })) say(`Task ${id}: its retry after a network error is held, resumes after the hold`);
+        announce();
         return;
       }
       try {
         start();
       } catch (err) {
+        retriedOnNetwork.delete(id);
         fail(id, `could not start: ${(err as Error).message}`);
       }
     }, ms);
-    waitingToRetry.set(id, timer);
+    waitingToRetry.set(id, { timer, ...(busyDir === undefined ? {} : { busyDir }) });
+  };
+  // A task waiting to be started again that is paused, or is no longer Doing, is dealt with at
+  // once: its timer is cleared, and a pause asked for is done.
+  const settleWaitingRetries = () => {
+    for (const [id, waiting] of waitingToRetry) {
+      const gone = getTask(db, id).state !== "doing";
+      if (!gone && !pauseRequested(db, id)) continue;
+      clearTimeout(waiting.timer);
+      waitingToRetry.delete(id);
+      retriedOnNetwork.delete(id);
+      if (!gone) pause(id);
+      announce();
+    }
   };
   const interrupt = (id: number, options?: { forgetSession?: boolean }) => {
     if (pause(id, options)) return;
@@ -746,7 +773,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   let agentRan = false;
   let quietSeen = false;
   function checkQuiet(nothingToClaim: boolean): void {
-    const quiet = !stopping && nothingToClaim && agents.size + settingUp.size === 0;
+    const quiet = !stopping && nothingToClaim && agents.size + settingUp.size + waitingToRetry.size === 0;
     if (!quiet) {
       quietSeen = false;
       return;
@@ -1421,6 +1448,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           const why = reason();
           const retry = (resumedWithoutAsk.get(task.id) ?? 0) + 1;
           const networkRetry = (retriedOnNetwork.get(task.id) ?? 0) + 1;
+          const networkWait = transientWaits[Math.min(networkRetry, transientWaits.length) - 1] ?? 0;
           // Ended on the limit: back to Ready on its session, resumed after the hold with a
           // prompt saying so. The answer it carried is delivered once the agent took it, being
           // in the session; one it never took is carried by the next run, with that prompt.
@@ -1457,17 +1485,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             }
           } else if (
             result?.transient === true &&
-            promptTaken &&
             !agent.asked &&
             !stopping &&
             networkRetry <= transientRetries &&
             agents.get(task.id) === agent &&
-            recordNetworkRetry(db, task.id, networkRetry, transientRetries)
+            recordNetworkRetry(db, task.id, networkRetry, transientRetries, networkWait)
           ) {
             // Started again after a wait, the task staying Doing and holding the slices' asks of a lead.
+            // A run that never took its prompt (a fresh wake's included) gets it again, on a new session
+            // if it was starting one (`again`).
             say(`Task ${task.id}: network error, retried automatically (${networkRetry} of ${transientRetries})`);
             retriedOnNetwork.set(task.id, networkRetry);
-            startAgainLater(task.id, transientWaits[Math.min(networkRetry, transientWaits.length) - 1] ?? 0, () => again(compacting ? undefined : NETWORK_RETRY_PROMPT));
+            startAgainLater(task.id, networkWait, agent.busyDir, !promptTaken && !continues, () => again(compacting ? undefined : NETWORK_RETRY_PROMPT));
             agents.delete(task.id);
             keepAwake.update(agents.size);
             announce();
@@ -2066,6 +2095,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     keepAwake.update(agents.size);
     if (!stopping) closeMergedTasks();
     if (!stopping) wakeLeads();
+    if (!stopping) settleWaitingRetries();
     if (!stopping) tellRunningAgents();
     // Fill the free places. One launch at a time, so two worktrees are never
     // being added to the same repository at once.
@@ -2111,8 +2141,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       thresholdOn = threshold?.id;
     }
     let nothingToClaim = false;
-    while (!stopping && hold === undefined && agents.size + settingUp.size < maxAgents) {
-      const dirs = [...agents.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
+    while (!stopping && hold === undefined && agents.size + settingUp.size + waitingToRetry.size < maxAgents) {
+      const dirs = [...agents.values(), ...waitingToRetry.values()].flatMap((a) => (a.busyDir === undefined ? [] : [a.busyDir]));
       // A task whose agent has not exited yet, answered meanwhile, waits for it.
       const task = claimNextReadyTask(
         db,
@@ -2154,7 +2184,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         stopping = true;
         clearInterval(timer);
         clearInterval(checkTimer);
-        for (const timer of waitingToRetry.values()) clearTimeout(timer);
+        for (const { timer } of waitingToRetry.values()) clearTimeout(timer);
         waitingToRetry.clear();
         ghCalls.abort();
         await checking;

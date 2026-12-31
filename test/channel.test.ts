@@ -494,12 +494,14 @@ describe("a run that ends on a limit of the subscription", () => {
 describe("isTransientError (task 435)", () => {
   it.each([
     "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
-    "request failed: read ECONNRESET",
-    "connect ETIMEDOUT 1.2.3.4:443",
+    "API Error: request failed: read ECONNRESET",
+    "API Error: connect ETIMEDOUT 1.2.3.4:443",
   ])("is a network error: %s", (text) => expect(isTransientError(text)).toBe(true));
   it.each([
     "OAuth token has expired. Please run /login",
     "There's an issue with the selected model (nope).",
     "exit code 1",
+    "Bash failed: connect ECONNREFUSED 127.0.0.1:5432",
+    "getaddrinfo ENOTFOUND registry.npmjs.org",
   ])("is not: %s", (text) => expect(isTransientError(text)).toBe(false));
 });
