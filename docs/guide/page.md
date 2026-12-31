@@ -181,6 +181,7 @@ While the task is open, **Edit**, at the view's top right (so a long description
 **+ Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and the **×** at the right of a dependency's row, shown when the pointer or the keyboard is on the row, takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the panel of what waits or under it, above the conversation and the activity (below).
+The message box formats Markdown as you type it (a heading, bold, a list, a code block shown as such) and sends Markdown; see [Talking to a task from the page](talking.md#talking-to-a-task-from-the-page).
 
 ## Projects
 

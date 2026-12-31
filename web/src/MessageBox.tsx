@@ -1,8 +1,9 @@
-import { useEffect, useId, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { APPROVED } from "../../src/core/approval.js";
 import { Check, CheckCheck, Circle, GitPullRequest, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
+import { MarkdownField } from "./MarkdownField.js";
 import { approvePullRequest, closeTask, noteTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
 /** An open pull request of a hand-back that can be approved now: its head commit is known and not yet approved. */
@@ -332,6 +333,7 @@ export function MessageBox({
     });
     return queue.current;
   };
+  const formRef = useRef<HTMLFormElement>(null);
   const onPaste = (e: ClipboardEvent) => {
     const clipboard = e.clipboardData;
     const pasted = [...(clipboard?.files ?? [])];
@@ -397,6 +399,7 @@ export function MessageBox({
   const pinned = pinActions ? "lg:sticky lg:bottom-0 lg:z-10 lg:-mb-3 lg:bg-lane lg:pt-1 lg:pb-3" : undefined;
   return (
     <form
+      ref={formRef}
       aria-label={note ? `Note on ${name}` : `Message to ${name}`}
       data-situation={situation}
       className="flex flex-col gap-2"
@@ -474,22 +477,17 @@ export function MessageBox({
           })}
         </div>
       )}
-      <textarea
-        aria-label={choosing ? `Your comment on ask ${label}` : note ? `Your note on ${name}` : `Your message to ${name}`}
-        aria-describedby={hintId}
+      <MarkdownField
+        label={choosing ? `Your comment on ask ${label}` : note ? `Your note on ${name}` : `Your message to ${name}`}
+        describedBy={hintId}
         className={`field ${choosing ? "min-h-12" : "min-h-20"} w-full`}
         placeholder={choosing ? "Comment (optional)" : note ? "Your note" : "Your message"}
         value={text}
         disabled={busy}
-        onChange={(e) => setText(e.target.value)}
+        onChange={setText}
         onPaste={onPaste}
-        onKeyDown={(e) => {
-          // Cmd+Enter (Ctrl+Enter off a Mac) sends, through the form's own rules; Enter alone is a new line.
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            e.currentTarget.form?.requestSubmit();
-          }
-        }}
+        // Cmd+Enter (Ctrl+Enter off a Mac) sends, through the form's own rules; Enter alone is a new paragraph.
+        onSubmit={() => formRef.current?.requestSubmit()}
       />
       {refusals.length > 0 && (
         <ul data-field="attachment-refusals" role="alert" className="text-sm text-danger-ink">

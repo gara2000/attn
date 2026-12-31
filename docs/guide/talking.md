@@ -24,6 +24,8 @@ Its hint says what sending will do, from the task's situation as the daemon read
 | Backlog, Ready, Failed, or being paused | Kept until the agent next runs |
 
 **Send** (or Cmd+Enter, Ctrl+Enter) sends it.
+The box formats Markdown as you type it, as Slack does: `# ` makes a heading, `**bold**` bold text, `- ` a list, three backticks a code block; what is sent is stored as Markdown, and shown in the conversation as before.
+Enter makes a new paragraph or list item, Shift+Enter a line break; empty lines typed between paragraphs are not kept.
 The box has one primary button, filled, at its right end, and every button of its footer has an icon.
 While nothing is typed and nothing chosen, the answer that needs no typing is the primary: **Accept all recommended** when every decision of the ask recommends an option, else **Approve** on a plan or a hand-back; **Send** is not shown then, as it would send nothing.
 As soon as you type or choose an option, **Send** is the primary (enabled once it can send) and that quick answer stays beside it.

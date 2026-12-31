@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Pictures and PDFs attached from the message box (task 243): picked, listed, sent with a line,
 // kept, and shown in the conversation after a reload: a picture inline from memory, a PDF
@@ -59,7 +59,7 @@ test("answer an ask with a picture and a PDF picked in the box, see them after a
   await box.getByRole("button", { name: "Remove extra.png" }).click();
   await expect(picked).toHaveText([/screen\.png/, /spec\.pdf/]);
 
-  await box.getByRole("textbox").fill("The **header** overlaps the menu: see the screenshot and page 1.");
+  await typeInBox(box.getByRole("textbox"), "The **header** overlaps the menu: see the screenshot and page 1.");
   await box.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("overlaps the menu");
 
@@ -116,7 +116,7 @@ test("paste a picture and drop a PDF on the box, send, and see both after a relo
   expect(await fire("drop", "spec.pdf", "application/pdf", [...PDF])).toBe(true);
   await expect(box.getByRole("list", { name: "Attachments" }).getByRole("listitem")).toHaveText([/Pasted picture 1\.png/, /spec\.pdf/]);
 
-  await textbox.fill("The pasted screenshot and the dropped spec.");
+  await typeInBox(textbox, "The pasted screenshot and the dropped spec.");
   await box.getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("dropped spec");
   await page.reload();
@@ -132,10 +132,10 @@ test("the box refuses a file that is not a picture or a PDF by its content, sayi
   await page.goto(`${daemon.url}/tasks/${id}`);
   const box = page.getByRole("form", { name: `Message to default#${id}` });
   await box.getByLabel("Attach files").setInputFiles([{ name: "notes.png", mimeType: "image/png", buffer: Buffer.from("plain text") }]);
-  await box.getByRole("textbox").fill("see this");
+  await typeInBox(box.getByRole("textbox"), "see this");
   await expect(box.getByRole("alert")).toHaveText("notes.png is not a PNG, JPEG, GIF or WebP picture or a PDF, judged by its content.");
   await expect(box.getByLabel("Attachments")).toHaveCount(0);
-  await expect(box.getByRole("textbox")).toHaveValue("see this");
+  await expect(box.getByRole("textbox")).toHaveText("see this");
   expect(sw("ask", "list")).toContain(`${id}-1`);
 });
 
@@ -147,7 +147,7 @@ test("the attention view's box picks files too", async ({ page }) => {
   await page.locator(`[data-ask="${id}-1"]`).getByRole("button").click();
   const box = page.getByRole("form", { name: `Message to default#${id}` });
   await box.getByLabel("Attach files").setInputFiles([{ name: "queue.png", mimeType: "image/png", buffer: PNG }]);
-  await box.getByRole("textbox").fill("from the queue");
+  await typeInBox(box.getByRole("textbox"), "from the queue");
   await box.getByRole("button", { name: "Send", exact: true }).click();
   // Answered: the ask leaves the queue.
   await expect(page.locator(`[data-ask="${id}-1"]`)).toHaveCount(0);
@@ -225,7 +225,7 @@ test.describe("an agent's attachment", () => {
     await page.goto(`${agent.url}/tasks/${id}`);
     const box = page.getByRole("form", { name: `Message to default#${id}` });
     await box.getByLabel("Attach files").setInputFiles([{ name: "brief.pdf", mimeType: "application/pdf", buffer: PDF }]);
-    await box.getByRole("textbox").fill("Thanks, see the brief.");
+    await typeInBox(box.getByRole("textbox"), "Thanks, see the brief.");
     await box.getByRole("button", { name: "Send", exact: true }).click();
     await expect(page.locator(`[data-answer="${id}-1"]`)).toContainText("see the brief");
     await page.reload();

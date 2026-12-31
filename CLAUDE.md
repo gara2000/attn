@@ -309,6 +309,9 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - The daemon runs `gh` only through `src/daemon/github.ts`, as it runs `git` only through `src/daemon/git.ts`.
 - Everything that speaks Telegram (the Bot API's address, `fetch`, its methods, its errors, the token's file, the polling loop) lives in `src/daemon/telegram.ts` and nowhere else, for the daemon and the CLI alike.
   Every error text leaving it has the token replaced by `<token>`; never log an address, a request or an error object of it as it is.
+- Everything that speaks Milkdown (its editor, its presets and plugins, ProseMirror's view) lives in `web/src/MarkdownField.tsx` and nowhere else: the page's one box that edits Markdown, a string in and a string out, calling `onChange` only for a change the developer made.
+  Its look is `markdown-field` and `markdown-field-input` in `web/src/index.css`.
+- Tests type into a `MarkdownField` through one helper, never `fireEvent.change` or Playwright's `fill` (whose text Milkdown's input rules never see): `typeInto` in `web/src/typing.ts` for the component tests (with `pressKey`, `clearField` and `fieldText`), `typeInBox` in `e2e/sameboard.ts` for the browser flows, and `typeMarkdown` in `scripts/screenshots.mjs`.
 - The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
   The marks' classes are `chip` (with `chip-plain` and `chip-warn`) and `task-id`, and the buttons' kinds `btn-quiet`, `btn-danger` and `btn-danger-fill`.
   The shell is a sidebar, and its classes are `logo-mark`, `side-link`, `side-link-icon`, `project-swatch`, `project-swatch-all`, `count-pill`, `count-pill-warn` and `rail-dot`.

@@ -58,6 +58,20 @@ if (!existsSync(join(ROOT, "dist", "web", "index.html"))) {
 }
 
 /**
+ * Types into a Markdown box (web/src/MarkdownField.tsx) as e2e/sameboard.ts's `typeInBox` does: what it holds replaced,
+ * key by key, each `\n` the Enter key, so that it is formatted as the developer sees it.
+ */
+async function typeMarkdown(box, text) {
+  await box.click();
+  await box.press("ControlOrMeta+a");
+  await box.press("Delete");
+  for (const [i, line] of text.split("\n").entries()) {
+    if (i > 0) await box.press("Enter");
+    if (line !== "") await box.pressSequentially(line);
+  }
+}
+
+/**
  * Runs in the page: each visible text below WCAG AA, with its contrast. Colours are read through a canvas,
  * whatever their notation, and a background is the ancestors' colours laid over each other (images and
  * gradients are not seen).
@@ -114,6 +128,16 @@ function lowContrast({ only = false, fields = false } = {}) {
     const [l1, l2] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
     const ratio = (l1 + 0.05) / (l2 + 0.05);
     if (ratio < 4.5) found.push(`${ratio.toFixed(2)}:1 ${empty ? "placeholder" : "value"} of a field "${(empty ? el.placeholder : el.value).slice(0, 40)}"`);
+    window.__fields = (window.__fields ?? 0) + 1;
+  }
+  // A Markdown box's placeholder while it is empty, drawn by its `::before`, against the box's ground.
+  for (const el of fields || only ? document.querySelectorAll(only ? "[data-measure] .markdown-field-input.is-empty, .markdown-field-input.is-empty[data-measure]" : ".markdown-field-input.is-empty") : []) {
+    if (el.getAttribute("aria-disabled") === "true" || el.getClientRects().length === 0 || !el.dataset.placeholder) continue;
+    const bg = background(el);
+    const fg = over(rgba(getComputedStyle(el, "::before").color), bg);
+    const [l1, l2] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
+    const ratio = (l1 + 0.05) / (l2 + 0.05);
+    if (ratio < 4.5) found.push(`${ratio.toFixed(2)}:1 placeholder of a field "${el.dataset.placeholder.slice(0, 40)}"`);
     window.__fields = (window.__fields ?? 0) + 1;
   }
   for (const el of document.querySelectorAll(only ? "[data-measure], [data-measure] *" : "body *")) {
@@ -2312,10 +2336,10 @@ async function main(only) {
       })],
       // A plain question, nothing typed: Send the primary and disabled, Approve beside it.
       ["attention-question", `/attention?ask=${question}-1`, asksMarks()],
-      ["attention-question-typed", `/attention?ask=${question}-1`, asksMarks((p) => box(p).locator("textarea").fill("Take 4748, and say so in the daemon's log."))],
+      ["attention-question-typed", `/attention?ask=${question}-1`, asksMarks((p) => typeMarkdown(box(p).locator(".markdown-field-input"), "Take 4748, and say so in the daemon's log."))],
       // Files picked, one refused.
       ["attention-files", `/attention?ask=${question}-1`, asksMarks(async (p) => {
-        await box(p).locator("textarea").fill("Here is what I see.");
+        await typeMarkdown(box(p).locator(".markdown-field-input"), "Here is what I see.");
         await box(p).locator("input[type=file]").setInputFiles([
           { name: "ocelot.png", mimeType: "image/png", buffer: readFileSync(join(ROOT, "scripts", "fixtures", "ocelot.png")) },
           { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text, not a picture") },
@@ -2389,7 +2413,7 @@ async function main(only) {
       // Attention, a doc read in the pane (A3): the plan with its box and its draft; the hand-back's doc; many docs; a long doc; a doc named
       // in the address that is not the task's; one column; and the viewer over the queue, at three window heights, and over the Task page.
       ["attention-doc", `/attention?ask=${plan}-1`, asksMarks(readPlan)],
-      ["attention-doc-typed", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await readPlan(p); await box(p).locator("textarea").fill("Looks right, go ahead with the columns."); })],
+      ["attention-doc-typed", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await readPlan(p); await typeMarkdown(box(p).locator(".markdown-field-input"), "Looks right, go ahead with the columns."); })],
       ["attention-doc-handback", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator("[data-field=docs]").getByRole("button", { name: "Findings" }).click())],
       ["attention-doc-many", `/attention?ask=${plan}-1`, asksMarks((p) => p.locator("[data-field=docs]").getByRole("button", { name: "Acceptance criteria" }).click(), manyDocs)],
       // The oldest of twelve docs read (the row scrolls to show it), the row at its start, and mid-scroll; the fade says which side has more.
@@ -2523,15 +2547,17 @@ async function main(only) {
       ["task-box-no-recommended", `/tasks/${question}`, asked(question, { decisions: [DECIDE[0], { ...DECIDE[1], recommended: undefined }] })],
       // A plain question, nothing typed: Send the primary and disabled, Approve beside it.
       ["task-question", `/tasks/${question}`],
-      ["task-box-typed", `/tasks/${question}`, (p) => p.locator("form[data-situation] textarea").fill("Take 4748, and say so in the daemon's log.")],
+      // A message typed with Markdown, formatted as it was typed, not yet sent (MarkdownField, task 456).
+      ["task-box-markdown", `/tasks/${question}`, (p) => typeMarkdown(p.locator("form[data-situation] .markdown-field-input"), "# Title\n**bold** words\n- item\n\n```\nconst a = 1;")],
+      ["task-box-typed", `/tasks/${question}`, (p) => typeMarkdown(p.locator("form[data-situation] .markdown-field-input"), "Take 4748, and say so in the daemon's log.")],
       // A plan without decisions: Approve the primary, no Send until something is typed.
       ["task-box-plan", `/tasks/${question}`, asked(question, { askKind: "plan", text: "Plan: take the first free port from 4748, and say which in the daemon's log." })],
       // A hand-back with text typed: Send the primary, Approve beside it.
       ["task-box-handback-typed", `/tasks/${question}`, asked(question, { askKind: "handback", text: "Done: the dev server takes the first free port from 4748." },
-        (p) => p.locator("form[data-situation] textarea").fill("One more thing first."))],
+        (p) => typeMarkdown(p.locator("form[data-situation] .markdown-field-input"), "One more thing first."))],
       // Files picked, one refused: chips with their ×, the refusal under the text.
       ["task-box-files", `/tasks/${question}`, async (p) => {
-        await p.locator("form[data-situation] textarea").fill("Here is what I see.");
+        await typeMarkdown(p.locator("form[data-situation] .markdown-field-input"), "Here is what I see.");
         await p.locator("form[data-situation] input[type=file]").setInputFiles([
           { name: "ocelot.png", mimeType: "image/png", buffer: readFileSync(join(ROOT, "scripts", "fixtures", "ocelot.png")) },
           { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("plain text, not a picture") },
@@ -2553,7 +2579,7 @@ async function main(only) {
         };
       }],
       // The agent at work, text typed: Pause at the left; Attach files, Send now and Send at the right.
-      ["task-box-working", `/tasks/${doing}`, (p) => p.locator("form[data-situation] textarea").fill("Also log the reconnects.")],
+      ["task-box-working", `/tasks/${doing}`, (p) => typeMarkdown(p.locator("form[data-situation] .markdown-field-input"), "Also log the reconnects.")],
       // Being paused: "Pausing…" at the left, Send alone.
       ["task-box-pausing", `/tasks/${doing}`, changed(doing, (t) => {
         t.situation = "pausing";
@@ -2833,7 +2859,7 @@ async function main(only) {
       if (measuring("types")) await typesChecks(page, base, scheme);
       // The contrast above is measured at rest: the filled buttons (primary, danger) are measured again under the pointer.
       for (const [name, path, open, screen] of [
-        ["attention", "/attention", async () => box(page).locator("textarea").fill("Yes."), "attention"],
+        ["attention", "/attention", async () => typeMarkdown(box(page).locator(".markdown-field-input"), "Yes."), "attention"],
         ["new-task", "/", async () => {
           await page.getByRole("button", { name: "New task" }).click();
           const dialog = page.locator("dialog");
@@ -2911,7 +2937,7 @@ async function main(only) {
       }
       // The Task page's right column: the switch, the order, Expand all, Edit and what waits, measured under the pointer and walked
       // with the keyboard from the switch, on each kind of panel and on both views.
-      const right = "article > :is(div, section) :is(a, button, textarea, input):visible";
+      const right = "article > :is(div, section) :is(a, button, textarea, input, [contenteditable=true]):visible";
       underWay.what = "the Task page's right column under the pointer and the keyboard";
       if (measuring("task")) for (const [name, path, open] of [
         ["task", `/tasks/${plan}`, async () => enrich(plan)(page)],
@@ -2926,7 +2952,7 @@ async function main(only) {
         ["task-lead", `/tasks/${plan}`, async () => leadTask(page)],
         ["task-description", `/tasks/${plan}`, async () => page.getByRole("button", { name: /^Description/ }).click()],
         // The message box's footers: a plain question typed, decisions with one chosen, a plan, the close confirmation.
-        ["task-box-typed", `/tasks/${question}`, async () => page.locator("form[data-situation] textarea").fill("Take 4748.")],
+        ["task-box-typed", `/tasks/${question}`, async () => typeMarkdown(page.locator("form[data-situation] .markdown-field-input"), "Take 4748.")],
         ["task-box-chosen", `/tasks/${question}`, async () => asked(question, { decisions: DECIDE }, (p) => p.getByText("No, they wait on the page").click())(page)],
         ["task-box-plan", `/tasks/${question}`, async () => asked(question, { askKind: "plan" })(page)],
         ["task-box-close", `/tasks/${question}`, async () => page.locator("form[data-situation]").getByRole("button", { name: "Close task" }).click()],
@@ -2968,7 +2994,7 @@ async function main(only) {
       if (measuring("attention")) for (const [name, path, open] of [
         ["attention", "/attention", async (url) => asksMarks()(page, url)],
         ["attention-decide-one", `/attention?ask=${DECIDE_ID}-1`, async (url) => asksMarks((p) => box(p).getByText("No, they wait on the page").click())(page, url)],
-        ["attention-question-typed", `/attention?ask=${question}-1`, async (url) => asksMarks((p) => box(p).locator("textarea").fill("Take 4748."))(page, url)],
+        ["attention-question-typed", `/attention?ask=${question}-1`, async (url) => asksMarks((p) => typeMarkdown(box(p).locator(".markdown-field-input"), "Take 4748."))(page, url)],
         ["attention-handback", `/attention?ask=${HANDBACK_ID}-1`, async (url) => asksMarks()(page, url)],
         ["attention-paused", `/attention?ask=paused-${paused}`, async (url) => asksMarks()(page, url)],
         ["attention-close", `/attention?ask=${HANDBACK_ID}-1`, async (url) => asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).click())(page, url)],

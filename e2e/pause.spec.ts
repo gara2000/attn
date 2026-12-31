@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Pausing from the command line (ADR 0006, decision 4), and what the page shows of it: the
 // paused task in the queue and on its own page, each with the box whose message resumes it.
@@ -37,7 +37,7 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   await entry.getByRole("button").click();
   const picked = page.locator(`[data-pane][data-open-paused="${id}"]`);
   await expect(picked.locator("[data-message]")).toContainText("Paused by you");
-  await picked.getByRole("textbox").fill("go on");
+  await typeInBox(picked.getByRole("textbox"), "go on");
   await picked.getByRole("button", { name: "Send" }).click();
   await expect(entry).toHaveCount(0);
   await doing();
@@ -51,7 +51,7 @@ test("a paused task waits in the queue and is resumed from there, then from its 
   // The box is in the panel headed "Paused by you", under the switch; sameboard's line stays in the conversation too.
   await expect(page.locator("[data-callout=paused] header")).toContainText("Paused by you");
   await expect(page.locator("[data-callout=paused]").getByRole("form", { name: `Message to default#${id}` })).toHaveCount(1);
-  await box.getByRole("textbox").fill("and again");
+  await typeInBox(box.getByRole("textbox"), "and again");
   await box.getByRole("button", { name: "Send" }).click();
   await expect(box.locator("[data-field=hint]")).not.toHaveText("Resumes the paused agent");
   await expect(page.locator(`[data-ask="${id}-1"]`)).toContainText("Resumed twice", { timeout: 30_000 });

@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 import { jsonLines } from "../test/json-lines.js";
 
 // An ask with decisions, answered with clicks in a real browser: the page sends the
@@ -95,7 +95,7 @@ test("an ask with two decisions is answered with clicks, and the agent resumes w
   await expect(send).toBeDisabled();
   await first.getByRole("radio", { name: /^As soon as any one check fails/ }).check();
   await expect(send).toBeEnabled();
-  await first.getByRole("textbox").fill("and log each nudge");
+  await typeInBox(first.getByRole("textbox"), "and log each nudge");
   await send.click();
   await expect(entry).toHaveCount(0);
 
@@ -128,7 +128,7 @@ test("free text alone answers an ask with decisions", async ({ page }) => {
   const id = create("Ask me again");
   await page.goto(`${daemon.url}/attention`);
   const first = await open(page, `${id}-1`);
-  await first.getByRole("textbox").fill("neither: wait for me");
+  await typeInBox(first.getByRole("textbox"), "neither: wait for me");
   await first.getByRole("textbox").press("ControlOrMeta+Enter");
   await expect(ask(page, `${id}-1`)).toHaveCount(0);
   expect(sw("ask", "show", `${id}-1`)).toContain("neither: wait for me");
