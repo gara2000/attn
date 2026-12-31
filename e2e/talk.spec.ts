@@ -151,4 +151,56 @@ test.describe("the formatted box", () => {
     await field.evaluate((el) => el.setAttribute("style", "color: red"));
     await expect.poll(refusals).toEqual([expect.stringMatching(/^style-src-attr/)]);
   });
+
+  test("a rich paste keeps its structure and raises no policy refusal", async ({ page }) => {
+    // Rich paste and task items (slice 2 of task 455): every refusal of the policy and every console error, from the first script on.
+    await page.addInitScript(() => {
+      const w = window as unknown as { refusals: string[] };
+      w.refusals = [];
+      document.addEventListener("securitypolicyviolation", (e) => w.refusals.push(`${e.violatedDirective}: ${e.sample}`));
+    });
+    const refusals = () => page.evaluate(() => (window as unknown as { refusals: string[] }).refusals);
+    const problems: string[] = [];
+    page.on("console", (m) => m.type() === "error" && problems.push(m.text()));
+    page.on("pageerror", (e) => problems.push(e.message));
+    const { id, field } = await waitingTask(page);
+    // A task item typed at a line's start, ticked by a click.
+    await typeInBox(field, "[ ] todo");
+    const todo = field.getByRole("checkbox");
+    await expect(todo).not.toBeChecked();
+    await todo.click();
+    await expect(todo).toBeChecked();
+    // Out of the list (Enter on the new empty item leaves it), then HTML pasted as a web page gives it, styles and all.
+    await field.press("End");
+    await field.press("Enter");
+    await field.press("Enter");
+    const html =
+      '<meta charset="utf-8"><style>td { color: red }</style>' +
+      '<table><thead><tr><th>Name</th><th style="text-align:right">Size</th></tr></thead><tbody><tr><td>one</td><td style="text-align:right">1</td></tr></tbody></table>' +
+      '<p>Some <b style="color:red">bold</b> text</p><ul style="margin:0"><li style="color:blue">first</li><li>second</li></ul>';
+    const prevented = await field.evaluate((el, html) => {
+      const data = new DataTransfer();
+      data.setData("text/html", html);
+      data.setData("text/plain", "Name Size one 1 Some bold text first second");
+      const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    }, html);
+    expect(prevented).toBe(true);
+    await expect(field.locator("table td").first()).toHaveText("one");
+    await expect(field.locator("strong")).toHaveText("bold");
+    await expect(field.locator("[style]")).toHaveCount(0);
+    await field.press("ControlOrMeta+Enter");
+    await expect(field).toHaveText("");
+    const detail = (await (await page.request.get(`${daemon.url}/api/tasks/${id}`)).json()) as { conversation: { text?: string }[] };
+    const stored = detail.conversation.map((entry) => entry.text ?? "").find((text) => text.includes("todo"));
+    expect(stored).toMatch(/^- \[x\] todo\n/);
+    expect(stored).toMatch(/\| Name +\| Size +\|/);
+    expect(stored).toMatch(/\| one +\| 1 +\|/);
+    expect(stored).toContain("Some **bold** text");
+    expect(stored).toContain("- first\n- second");
+    expect(await refusals()).toEqual([]);
+    expect(await page.locator("style").count()).toBe(0);
+    expect(problems).toEqual([]);
+  });
 });

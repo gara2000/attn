@@ -182,6 +182,8 @@ While the task is open, **Edit**, at the view's top right (so a long description
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the panel of what waits or under it, above the conversation and the activity (below).
 The message box formats Markdown as you type it (a heading, bold, a list, a code block shown as such) and sends Markdown; see [Talking to a task from the page](talking.md#talking-to-a-task-from-the-page).
+Something copied from a web page or a mail and pasted there keeps its structure (tables, lists, bold, links, code), stored as Markdown; its colours, styles and a table's column alignment are left out, and plain text pasted is read as Markdown.
+A task item (`- [ ] todo`, or `[ ] ` typed at a line's start) shows as a checkbox in the box, ticked or unticked by a click, and is stored as `- [x]` or `- [ ]`.
 
 ## Projects
 
@@ -305,11 +307,11 @@ The tree follows changes by itself: a doc written by an agent or from the comman
   The open doc is in the address (`/tasks/12?doc=4`, beside the board's choices): the browser's Back closes it, a reload keeps it open, and the address can be pasted; a number that is not a doc of that task shows the task page alone.
   **Edit** comes back to the task page with the doc open; **Delete**, once confirmed in its popover, closes the viewer.
 - On the Attention queue, a waiting task's doc opens in the same viewer over the queue from **Open in the viewer** (`/attention?ask=12-1&read=4&doc=4`, beside the entry picked, the doc read and the chosen kind), closed the same ways; what you typed in a box stays, and **Edit** comes back to the queue with the doc open.
-- **New doc** writes a project doc: a title and the text as Markdown, opening **Side by side**: the text at the left and its preview at the right, following what you type (the preview is made in the page; nothing is sent).
-  **Write** shows the text alone and **Preview** the rendering alone.
-  The rule is the form's width: when it is narrower than 40 rem the preview goes under the text.
-  With the sidebar and the tree open that is a window under about 1250 px, and under about 1070 px with the sidebar collapsed.
-  From 960 to 1023 px the tree is above the form, which is 40 rem or wider again, so the two sit side by side there.
+- **New doc** writes a project doc: a title and the text as Markdown, in one box that formats as you type (a heading, bold text, a list, a table or a code block is drawn as you write it).
+  There is no preview to switch to: the box is the preview.
+  The box fills the window under the title, at least 24 rem tall, and scrolls inside.
+  A doc you open with **Edit** and save without typing is stored exactly as it was; the first save after a change writes the text as the box writes Markdown (a table re-padded, `*` bullets as `-`), and `sameboard doc show` prints it.
+  HTML in a doc stays text in the box.
   **Save** opens the new doc.
   Its **Place**, above the title, says where the doc goes: **Project demo** (the default) or one of the project's tasks, open or closed, newest first (`demo#12 Its title`).
   From a task page's **New doc** it is that task, and **Save** goes back to the task page, the doc in its Docs.

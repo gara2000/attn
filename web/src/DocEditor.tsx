@@ -1,15 +1,14 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { Columns2, Eye, Pencil } from "lucide-react";
 import { addDoc, addTaskDoc, docQuery, editDoc, isNotFound, tasksQuery, type DocDetail, type TaskCard } from "./api.js";
 import { DocsLayout } from "./DocsView.js";
-import { Markdown } from "./Markdown.js";
+import { MarkdownField } from "./MarkdownField.js";
 
 /**
- * Writing a doc: its title, its Markdown in a plain text box, and its preview, rendered here in the browser
- * without a request: Side by side (first), Write or Preview. `save` sends it; a refusal is shown as said and
- * what was typed stays. Cancel, then Save, at the form's end.
+ * Writing a doc: its title and its Markdown in one formatted box (`MarkdownField`: the box is the preview).
+ * The body stays the very string the doc had until the developer types, so an untouched doc is saved as it is.
+ * `save` sends it; a refusal is shown as said and what was typed stays. Cancel, then Save, at the form's end.
  */
 export function DocEditor(props: {
   heading: string;
@@ -27,8 +26,6 @@ export function DocEditor(props: {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(props.initial.title);
   const [body, setBody] = useState(props.initial.body);
-  // Side by side first (the developer's choice); Write and Preview one click away. Not remembered.
-  const [view, setView] = useState<View>("both");
   const save = useMutation({
     mutationFn: () => props.save(title, body),
     onSuccess: async (doc) => {
@@ -37,38 +34,6 @@ export function DocEditor(props: {
     },
   });
   const empty = title.trim() === "" || body.trim() === "";
-  // Alone, the box or the preview fills the window under the form's head, at least 24 rem. Side by side needs the
-  // form at least 40 rem wide (each column 19.5 rem); narrower, the preview goes under the text, each at least 16 rem.
-  const tall =
-    view === "both" ? "h-[max(16rem,calc(50vh-11rem))] @[40rem]:h-[max(24rem,calc(100vh-22rem))]" : "h-[max(24rem,calc(100vh-22rem))]";
-  // One text box for the three views, always the first child of the same wrapper, so that Write and Side by side keep the
-  // caret and the box's scroll. Preview alone hides it (`hidden`) and gives its scroll back when it returns.
-  const boxRef = useRef<HTMLTextAreaElement>(null);
-  const scrolled = useRef(0);
-  useLayoutEffect(() => {
-    const el = boxRef.current;
-    if (el !== null && view !== "preview") el.scrollTop = scrolled.current;
-  }, [view]);
-  const box = (
-    <textarea
-      ref={boxRef}
-      hidden={view === "preview"}
-      onScroll={(e) => {
-        if (view !== "preview") scrolled.current = e.currentTarget.scrollTop;
-      }}
-      aria-label="Text (Markdown)"
-      className={`field block w-full resize-none px-4 py-3 font-mono text-[13px] leading-relaxed ${tall}`}
-      placeholder="Write in Markdown: # headings, - lists, ``` code blocks, | tables |"
-      value={body}
-      disabled={save.isPending}
-      onChange={(e) => setBody(e.target.value)}
-    />
-  );
-  const preview = (
-    <div data-preview role="region" aria-label="Preview of the text" className={`overflow-y-auto overscroll-contain rounded-(--radius-control) border border-line bg-surface px-5 py-4 ${tall}`}>
-      {body.trim() === "" ? <p className="text-sm text-ink-muted">Nothing to preview.</p> : <Markdown text={body} />}
-    </div>
-  );
 
   return (
     <form
@@ -93,22 +58,19 @@ export function DocEditor(props: {
         Title
         <input className="field text-base" value={title} disabled={save.isPending} onChange={(e) => setTitle(e.target.value)} />
       </label>
-      <div className="flex items-center gap-2">
-        <span className="text-[13px] font-medium text-ink">Text</span>
-        <span className="text-xs text-ink-muted">Markdown</span>
-        <span className="flex-1" />
-        <div role="group" aria-label="Write or preview" className="segmented">
-          {VIEWS.map(([key, label, Icon]) => (
-            <button key={key} type="button" aria-pressed={view === key} className="segment relative focus-visible:z-10" onClick={() => setView(key)}>
-              <Icon aria-hidden="true" className="size-3.5" />
-              {label}
-            </button>
-          ))}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] font-medium text-ink">Text</span>
+          <span className="text-xs text-ink-muted">Markdown</span>
         </div>
-      </div>
-      <div data-view={view} className={view === "both" ? "grid grid-cols-1 gap-4 @[40rem]:grid-cols-2" : undefined}>
-        {box}
-        {view !== "write" && preview}
+        <MarkdownField
+          value={body}
+          onChange={setBody}
+          label="Text (Markdown)"
+          placeholder="Write in Markdown: # headings, - lists, ``` code blocks, | tables |"
+          disabled={save.isPending}
+          className="field doc-field"
+        />
       </div>
       {save.error !== null && (
         <p role="alert" className="text-[13px] text-danger-ink">
@@ -126,13 +88,6 @@ export function DocEditor(props: {
     </form>
   );
 }
-
-type View = "write" | "both" | "preview";
-const VIEWS: [View, string, typeof Pencil][] = [
-  ["write", "Write", Pencil],
-  ["both", "Side by side", Columns2],
-  ["preview", "Preview", Eye],
-];
 
 /** A task as the Place and Move choices name it: `demo#12 Its title`. */
 export const placeLabel = (project: string, task: Pick<TaskCard, "id" | "title">) => `${project}#${task.id} ${task.title}`;

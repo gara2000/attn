@@ -1,0 +1,1 @@
+- 2026-12-30 — Docs' editor is the formatted MarkdownField box alone: it replaces the side by side of 2026-12-22 (Write, Preview and the preview pane go), because the same text would be shown formatted twice; the raw Markdown of a doc is read with `sameboard doc show`.
