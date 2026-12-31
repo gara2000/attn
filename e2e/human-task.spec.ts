@@ -21,7 +21,7 @@ test("a human task is created in the form and moved Ready, Doing, Ready, Doing, 
   await form.getByLabel("Type").selectOption("human");
   await expect(form.getByLabel("Model (optional)")).toHaveCount(0);
   await form.getByLabel("Title (optional)").fill("Rotate the key");
-  await form.getByLabel(/^Description/).fill("Rotate the deploy key");
+  await typeInBox(form.getByRole("textbox", { name: /^Description/ }), "Rotate the deploy key");
   await form.getByLabel("Directory").fill(daemon.home);
   await form.getByRole("button", { name: "Create task" }).click();
   await page.waitForURL(/\/tasks\/\d+|\/$/);

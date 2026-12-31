@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { BoardView } from "./BoardView.js";
 import { Task, TaskView } from "./TaskView.js";
 import type { TaskCard, TaskDetail } from "./api.js";
-import { fieldText, typeInto } from "./typing.js";
+import { clearField, fieldReady, fieldText, typeInto } from "./typing.js";
 
 afterEach(() => {
   cleanup();
@@ -1063,13 +1063,14 @@ describe("A long description", () => {
     showDescription();
     expect(screen.queryByRole("radio", { name: /^Two/ })).toBeNull();
     fireEvent.click(within(section("Description")).getByRole("button", { name: "Edit description" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Half a description" } });
+    await clearField(await screen.findByRole("textbox", { name: "Description" }));
+    await typeInto(screen.getByRole("textbox", { name: "Description" }), "Half a description");
     fireEvent.click(view("Conversation"));
     expect((screen.getByRole("radio", { name: /^Two/ }) as HTMLInputElement).checked).toBe(true);
     expect(fieldText(await screen.findByRole("textbox", { name: "Your comment on ask 12-2" }))).toBe("Half an answer");
     expect(document.querySelector("[data-callout] [data-attachment='shot.png']")).not.toBeNull();
     showDescription();
-    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("Half a description");
+    expect(fieldText(await screen.findByRole("textbox", { name: "Description" }))).toBe("Half a description");
   });
 
   it("keeps the focus on the switch's button pressed, by the keyboard as by the mouse", () => {
@@ -1082,7 +1083,7 @@ describe("A long description", () => {
     }
   });
 
-  it("settles the view when the page opens and never changes it but by the switch: an entry arriving moves nothing", () => {
+  it("settles the view when the page opens and never changes it but by the switch: an entry arriving moves nothing", async () => {
     const client = new QueryClient();
     vi.stubGlobal("fetch", async () => Response.json(PROJECTS));
     const page = (task: TaskDetail) => (
@@ -1096,11 +1097,12 @@ describe("A long description", () => {
     const { rerender } = render(page(bare({ state: "backlog", description: LONG })));
     expect(view("Description").getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(within(section("Description")).getByRole("button", { name: "Edit description" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Typed" } });
+    await clearField(await screen.findByRole("textbox", { name: "Description" }));
+    await typeInto(screen.getByRole("textbox", { name: "Description" }), "Typed");
     // Then it starts and asks: the rule would now open it on the conversation, but this page stays where it is.
     rerender(page(bare({ state: "attention", situation: "question", description: LONG, conversation: [question(1)] })));
     expect(view("Description").getAttribute("aria-pressed")).toBe("true");
-    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("Typed");
+    expect(fieldText(await screen.findByRole("textbox", { name: "Description" }))).toBe("Typed");
     // And the other way: a page open on the conversation stays there.
     cleanup();
     const second = render(page(bare({ state: "doing", situation: "working" })));
@@ -1109,15 +1111,102 @@ describe("A long description", () => {
     expect(view("Conversation").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("has Edit at the Description view's top, which shows the whole text in the box", () => {
+  it("has Edit at the Description view's top, which shows the whole text in the box", async () => {
     renderTask(detail({ description: LONG }));
     showDescription();
     const edit = within(section("Description")).getByRole("button", { name: "Edit description" });
     expect(edit.textContent).toBe("Edit");
     expect(edit.previousElementSibling?.tagName).toBe("H2");
     fireEvent.click(edit);
-    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe(LONG);
+    await fieldReady(await screen.findByRole("textbox", { name: "Description" }));
+    expect(fieldText(await screen.findByRole("textbox", { name: "Description" }))).toContain("Line 60");
     expect(within(section("Description")).queryByRole("button", { name: "Edit description" })).toBeNull();
+  });
+
+  describe("editing the description in a MarkdownField", () => {
+    const TABLE = "* one\n* two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    function renderEditing(task: TaskDetail, hold = false) {
+      const posts: { path: string; body: { description?: string } }[] = [];
+      let release = () => {};
+      vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+        if (init?.method !== "POST") return Response.json(PROJECTS);
+        posts.push({ path, body: JSON.parse(String(init.body)) });
+        if (hold) await new Promise<void>((resolve) => (release = resolve));
+        return Response.json({ id: task.id, project: task.project, state: task.state });
+      });
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>
+            <Task task={task} now={NOW} />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      showDescription();
+      fireEvent.click(within(section("Description")).getByRole("button", { name: "Edit description" }));
+      return { posts, release: () => release() };
+    }
+    const box = () => screen.getByRole("textbox", { name: "Description" });
+    const boxReady = async () => {
+      await screen.findByRole("textbox", { name: "Description" });
+      return box();
+    };
+
+    it("formats what is typed and focuses the box at opening", async () => {
+      renderEditing(detail({ description: "Old" }));
+      await fieldReady(await boxReady());
+      await waitFor(() => expect(document.activeElement).toBe(box()));
+      await clearField(box());
+      await typeInto(box(), "# Goal\n- one");
+      expect(box().querySelector("h1")?.textContent).toBe("Goal");
+      expect(box().querySelector("ul > li")?.textContent).toBe("one");
+    });
+
+    it("saves the Markdown typed", async () => {
+      const { posts } = renderEditing(detail({ description: "Old" }));
+      await clearField(await boxReady());
+      await typeInto(box(), "# Goal\n- one");
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]!.body.description).toBe("# Goal\n\n- one");
+    });
+
+    it("cancelling an edit sends nothing", async () => {
+      const { posts } = renderEditing(detail({ description: TABLE }));
+      await typeInto(await boxReady(), "more");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
+      expect(posts).toEqual([]);
+    });
+
+    it("saving an untouched description keeps its text", async () => {
+      const { posts } = renderEditing(detail({ description: TABLE }));
+      await fieldReady(await boxReady());
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]!.body.description).toBe(TABLE);
+    });
+
+    it("keeps a description with task items byte for byte when saved untouched, and ignores a click on a box while the save is pending", async () => {
+      const ITEMS = "* [ ] todo\n* [x] done\n";
+      const { posts, release } = renderEditing(detail({ description: ITEMS }), true);
+      await fieldReady(await boxReady());
+      await waitFor(() => expect(within(box()).getAllByRole("checkbox")).toHaveLength(2));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0]!.body.description).toBe(ITEMS);
+      fireEvent.click(within(box()).getAllByRole("checkbox")[0]!);
+      expect(fieldText(box())).not.toContain("x] todo");
+      release();
+    });
+
+    it("cannot be typed in while the save is pending", async () => {
+      const { posts, release } = renderEditing(detail({ description: "Old" }), true);
+      await fieldReady(await boxReady());
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      await waitFor(() => expect(box().getAttribute("contenteditable")).toBe("false"));
+      release();
+    });
   });
 });
 
@@ -1883,14 +1972,15 @@ describe("Edit description", () => {
   it("edits the description from its current text, and sends what was typed", async () => {
     const posts = renderEditable(bare({ state: "backlog", description: "Old text" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
-    const box = screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
-    expect(box.value).toBe("Old text");
+    const box = await screen.findByRole("textbox", { name: "Description" });
+    expect(fieldText(box)).toBe("Old text");
     expect(screen.queryByText(/keeps the description it started with/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(posts).toEqual([]);
     expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "New text" } });
+    await clearField(await screen.findByRole("textbox", { name: "Description" }));
+    await typeInto(screen.getByRole("textbox", { name: "Description" }), "New text");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(posts).toEqual([{ path: "/api/tasks/12/edit", body: { description: "New text" } }]));
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Description" })).toBeNull());
@@ -1936,10 +2026,10 @@ describe("Edit description", () => {
     showDescription();
     fireEvent.click(screen.getByRole("button", { name: "Edit description" }));
     expect(screen.getByText("Its agent has started and keeps the description it started with.")).toBeTruthy();
-    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "  " } });
+    await clearField(await screen.findByRole("textbox", { name: "Description" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect((await screen.findByRole("alert")).textContent).toBe("A task description is required");
-    expect((screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value).toBe("  ");
+    expect(fieldText(screen.getByRole("textbox", { name: "Description" }))).toBe("");
   });
 
   it("is not offered for a closed task", () => {

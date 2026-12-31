@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Dependencies in the page, in a real browser: set in the New task form and on the task page,
 // seen on the held card, gone without a reload once the task depended on is Done.
@@ -22,7 +22,7 @@ test.afterAll(async () => {
 async function create(page: Page, description: string, state: "Backlog" | "Ready", dependsOn = "") {
   await page.getByRole("button", { name: "New task" }).click();
   const form = page.getByRole("form", { name: "New task" });
-  await form.getByLabel("Description (Markdown)").fill(description);
+  await typeInBox(form.getByRole("textbox", { name: "Description (Markdown)" }), description);
   await form.getByLabel("Directory").fill(dir);
   await form.getByLabel("Type").selectOption("investigator");
   await form.getByLabel("Depends on (optional)").fill(dependsOn);
