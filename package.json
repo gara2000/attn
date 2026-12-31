@@ -1,6 +1,6 @@
 {
   "name": "sameboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sameboard is a local task workspace for you and your Claude Code agents: your tasks and theirs on one board.",
   "license": "MIT",
   "repository": {
