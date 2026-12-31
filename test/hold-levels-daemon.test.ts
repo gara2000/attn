@@ -24,7 +24,7 @@ import { removeHome } from "./remove-home.js";
 // `usage.hold-at.stop` every agent at work is also stopped at once, resumed after the reset.
 const FAKE_AGENT = join(import.meta.dirname, "fixtures", "fake-agent.mjs");
 const FAKE_NOTIFIER = join(import.meta.dirname, "fixtures", "fake-notifier.mjs");
-const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "SAMEBOARD_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
+const ENV_KEYS = ["SAMEBOARD_CLAUDE_BIN", "FAKE_AGENT_RECORD", "FAKE_AGENT_RUNS", "FAKE_AGENT_RESUME_DELAY_MS", "SAMEBOARD_NOTIFY_CMD", "FAKE_NOTIFIER_RECORD"];
 
 let home: string;
 let work: string;
@@ -200,6 +200,9 @@ describe("level 3, usage.hold-at.stop", () => {
   it("stops an agent at work at once, puts its task back to Ready, and resumes it after the reset saying why", async () => {
     withDb((db) => setSetting(db, "usage.hold-at", "90", { level: "user" }, { part: 3 }));
     runs({ ...at(0.96, 4), limitsFirst: true, sleepMs: 30_000 }, { ask: "done?" });
+    // After the reset the stopped task and the one never started start in the same poll; its resumed process
+    // boots late here, as on a loaded runner, so the other records its start first (task 464).
+    process.env.FAKE_AGENT_RESUME_DELAY_MS = "300";
     addTask("one");
     await start({ interruptMs: 2000 });
     await until(() => stateOf(1).state === "ready" && kinds().includes("stop"), "the agent to be stopped");
