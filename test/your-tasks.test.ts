@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import {
   addProject,
+  backlogTask,
   closeTask,
   closedLine,
   createTask,
@@ -15,7 +16,10 @@ import {
   leadStats,
   openDatabase,
   PUT_BACK_LINE,
+  PUT_BACK_TO_BACKLOG_LINE,
+  readyTask,
   REOPENED_LINE,
+  startTask,
   STARTED_LINE,
 } from "../src/core/index.js";
 import { RUN_HOME } from "./run-home.js";
@@ -160,5 +164,25 @@ describe("sameboard stats --lead with a human slice", () => {
     expect(head).toMatch(/^Slice +State +Plan +Hand-back +Questions +Cost/);
     expect(column(row, "Cost")).toBe("-");
     expect(row).toMatch(/^default#\d+ +ready +- +- +0 +- +Publish to npm$/);
+  });
+});
+
+describe("Your tasks, for a human task put back to the Backlog (S1 of dragging-tasks#476)", () => {
+  // Criterion 6 of task 477: the time in the Backlog between two starts is not counted as Doing.
+  it("reads a task gone Ready → Doing → Backlog → Ready → Doing → Done by the moves' own lines", () => {
+    const id = createTask(db, "Write the launch story", work, "human", undefined, "ready").id;
+    startTask(db, id);
+    backlogTask(db, id);
+    readyTask(db, id);
+    startTask(db, id);
+    closeTask(db, id, "done");
+    // The moves' real lines, in order, dated in minutes around NOW.
+    const lines = db.prepare("SELECT id, body FROM messages WHERE task_id = ? AND kind = 'system' ORDER BY id").all(id) as { id: number; body: string }[];
+    expect(lines.map((l) => l.body)).toEqual([STARTED_LINE, PUT_BACK_TO_BACKLOG_LINE, STARTED_LINE, CLOSED]);
+    const minutes = [-250, -200, -100, -10];
+    lines.forEach((l, i) => db.prepare("UPDATE messages SET created_at = ? WHERE id = ?").run(at(minutes[i]!), l.id));
+    db.prepare("UPDATE tasks SET created_at = ?, state_since = ? WHERE id = ?").run(at(-300), at(-10), id);
+    const [t] = stats().yours.tasks;
+    expect(t).toMatchObject({ id, totalMs: 290 * MIN, notStartedMs: 50 * MIN, doingMs: 140 * MIN });
   });
 });

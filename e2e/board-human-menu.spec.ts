@@ -27,7 +27,7 @@ test("a human card's menu starts the task and puts it back to Ready", async ({ p
   if (shots) mkdirSync(shots, { recursive: true });
 
   await card.getByRole("button", { name: "Menu of default#1" }).click();
-  await expect(menu.getByRole("button")).toHaveText(["Start", "Close as done", "Drop"]);
+  await expect(menu.getByRole("button")).toHaveText(["Start", "Put back to Backlog", "Close as done", "Drop"]);
   await expect(menu.getByRole("button", { name: "Change model…" })).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, "human-menu-ready.png") });
   await menu.getByRole("button", { name: "Start" }).click();
@@ -35,7 +35,7 @@ test("a human card's menu starts the task and puts it back to Ready", async ({ p
   expect(daemon.sw("task", "show", "1")).toContain("doing");
 
   await card.getByRole("button", { name: "Menu of default#1" }).click();
-  await expect(menu.getByRole("button")).toHaveText(["Put back to Ready", "Close as done", "Drop"]);
+  await expect(menu.getByRole("button")).toHaveText(["Put back to Ready", "Put back to Backlog", "Close as done", "Drop"]);
   if (shots) await page.screenshot({ path: join(shots, "human-menu-doing.png") });
   await menu.getByRole("button", { name: "Put back to Ready" }).click();
   await expect(page.getByRole("region", { name: "Ready" }).locator("li[data-task='1']")).toBeVisible();

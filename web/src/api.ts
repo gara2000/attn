@@ -32,6 +32,7 @@ import type {
   ReadyRequest,
   RetryRequest,
   StartRequest,
+  BacklogRequest,
   LinkRequest,
   ReopenRequest,
   ReopenPreview,
@@ -344,8 +345,11 @@ export const readyTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}
 export const closeTask = (id: number, drop = false) =>
   postJson<TaskChanged>(`/api/tasks/${id}/close`, (drop ? { drop } : {}) satisfies CloseRequest);
 
-/** Start a Ready human task: it goes to Doing (the developer works it). */
+/** Start a human task, Ready or in the Backlog: it goes to Doing (the developer works it). */
 export const startTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/start`, {} satisfies StartRequest);
+
+/** Put a task back to the Backlog: a Ready task never started, or a human task in Doing. */
+export const backlogTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/backlog`, {} satisfies BacklogRequest);
 
 /** Link a pull request of the developer's, by its address, to the human task `id`. */
 export const linkPullRequest = (id: number, url: string) =>

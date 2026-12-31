@@ -56,7 +56,12 @@ cd /work/app                                        # a git repository: a builde
 sameboard task create --backlog --type builder "Add a --json option"  # Created task default#2 (backlog, builder) in /work/app
 sameboard task list                                    # default#2  backlog  [👷 builder] Add a --json option
 sameboard task ready 2                                 # Task 2 is ready.
+sameboard task backlog 2                               # Task 2 is back in the Backlog.
 ```
+
+`task backlog <task-id>` puts a Ready task back to the Backlog while it has never started (held by a dependency or not), keeping its dependencies, priority, model and directory, and writes `Put back to Backlog by you` in its conversation.
+A Ready task whose agent has started before (answered, retried, or put back by a usage hold) is refused (`default#2 has started before: its agent has a session and work behind it, so it cannot go back to the Backlog. …`), as is a task in any other state but a human task in Doing.
+A lead is not told when its slice goes back to the Backlog: the slice waits there until it is made ready again.
 
 To have every task you create wait in the backlog unless you say otherwise, set `sameboard config set task.start backlog`; `--ready` then creates one Ready, and `--backlog` with `--ready` is refused.
 Tasks created by agents (`create_task`, `file_triage`) start in the backlog whatever it says.
@@ -195,14 +200,17 @@ sameboard task note 1 "Asked ops for the new key"                               
 sameboard task create --type investigator --depends-on 1 "Say hello"                # held until default#1 is Done
 sameboard task start 1      # Started default#1: it is Doing. …
 sameboard task ready 1      # back from Doing to Ready
+sameboard task backlog 1    # back from Ready or Doing to the Backlog
 sameboard task close 1      # Done (--drop: Dropped), from the Backlog, Ready or Doing
 sameboard task reopen 1     # back to the Backlog
 sameboard task list --mine  # only your tasks; --agents: only the agents'
 ```
 
 `task start` takes a Ready human task to Doing.
+A human task in the Backlog is started in one move, made Ready and then Doing; while a dependency holds it, the whole move is refused and it stays in the Backlog.
 It is refused on a task of another type (`default#2 is an investigator task: the daemon starts it when it is Ready. …`), and on a held one (`default#3 is held: it waits for default#2 to be Done.`).
 Each move (start, back to Ready, close, reopen) writes a line in the task's conversation: `Started by you`, `Put back to Ready by you`, `Closed as Done by you`, `Reopened by you`.
+A move back to the Backlog writes `Put back to Backlog by you`, and a start from the Backlog writes `Started by you` alone.
 Dependencies work both ways: an agent's task that depends on yours is held until yours is Done, and yours, made Ready while it depends on an open task, is shown held in `task list` and `task show` and cannot be started.
 `task pause`, `task retry` and `task watch` refuse a human task: it has no agent.
 `sameboard task note 1 "Called the bank"` writes your note on a human task in the Backlog, Ready or Doing (`Noted on default#1.`), and `task show` heads it `Your note (<time>)`.
@@ -211,6 +219,7 @@ A note changes no state and withdraws no approval; a closed task refuses it, and
 On the page, the New task form offers `human`: with it chosen there is no Model field, and Ready means you start it.
 A human task's page has a box for your note instead, with Attach files and Add note, until the task is closed; each note shows at once in its conversation as **You noted**.
 A human task's page shows no Model, Permissions or usage and no box for telling an agent, and its buttons are Start (Ready; disabled while it is held, the page saying what it waits for), Put back to Ready (Doing) and Close as done or Drop (from any open state), each the same move as the command.
+It also offers Start in the Backlog, beside Make ready, and Put back to Backlog in Ready and in Doing.
 `task list --mine` lists only human tasks and `--agents` only the others, each with the other options of `task list`; both together are refused.
 An agent's `create_task` can create a human task for you, in the Backlog with no model, and a lead is told when you close its human slice, as for any slice.
 `file_triage` refuses the type `human`, and `edit_task` refuses a change of type to or from it.

@@ -387,9 +387,10 @@ describe("moving a human task", () => {
     expect(() => startTask(db, h)).toThrow(TaskHeldError);
     const r = cli("task", "start", String(h));
     expect(r.err).toBe(`default#${h} is held: it waits for default#${a} to be Done.\n`);
-    const b = human("in the backlog", "backlog");
+    const b = human("closed", "backlog");
+    closeTask(db, b, "done");
     expect(() => startTask(db, b)).toThrow(TaskNotReadyError);
-    expect(cli("task", "start", String(b)).err).toBe(`default#${b} is in backlog, not Ready: only a Ready task can be started.\n`);
+    expect(cli("task", "start", String(b)).err).toBe(`default#${b} is done: only a Ready task, or your own task in the Backlog, can be started.\n`);
     expect(systemLines(h)).toEqual([]);
   });
 
