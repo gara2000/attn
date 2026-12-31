@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Creating a task from the page, in a real browser: the write carries the browser's own proof
 // of where it comes from, and the board shows the new task without a reload.
@@ -38,7 +38,7 @@ test("a task created in the page appears on the board, and its menu makes it rea
   expect(await page.locator("dialog[data-new-task]").evaluate((d) => d.matches(":modal"))).toBe(true);
   expect(await controls.boundingBox()).toEqual(before);
   await expect(form.getByLabel("Project")).toHaveValue("demo");
-  await form.getByLabel("Description (Markdown)").fill("Ask me a colour, then tell me which I chose");
+  await typeInBox(form.getByRole("textbox", { name: "Description (Markdown)" }), "Ask me a colour, then tell me which I chose");
   await form.getByLabel("Directory").fill(join(dir, "missing"));
   await form.getByLabel("Type").selectOption("investigator");
   await form.getByRole("button", { name: "Create task" }).click();
