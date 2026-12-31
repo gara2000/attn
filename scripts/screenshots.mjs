@@ -3010,14 +3010,14 @@ async function main(only) {
         ["attention-close", `/attention?ask=${HANDBACK_ID}-1`, async (url) => asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).click())(page, url)],
         ["attention-filtered", "/attention?kind=plan", async (url) => asksMarks()(page, url)],
         ["attention-doc", `/attention?ask=${plan}-1`, async (url) => asksMarks(readPlan)(page, url)],
-        ["attention-doc-typed", `/attention?ask=${plan}-1`, async (url) => asksMarks(async (p) => { await readPlan(p); await box(p).locator("textarea").fill("Looks right."); })(page, url)],
+        ["attention-doc-typed", `/attention?ask=${plan}-1`, async (url) => asksMarks(async (p) => { await readPlan(p); await typeMarkdown(box(p).locator(".markdown-field-input"), "Looks right."); })(page, url)],
         // The viewer is modal: only its own controls are reachable, hovered and walked with Tab from its first.
         ["attention-viewer", `/attention?ask=${plan}-1`, async (url) => asksMarks(viewPlan)(page, url)],
       ]) {
         const undo = await open(base + path);
         await settle(page);
         const viewer = name.endsWith("viewer");
-        const controls = page.locator(viewer ? "dialog[open] :is(a, button):visible" : "main section :is(a, button, textarea, input[type=radio], label.btn):visible");
+        const controls = page.locator(viewer ? "dialog[open] :is(a, button):visible" : "main section :is(a, button, textarea, [contenteditable=true], input[type=radio], label.btn):visible");
         for (let i = 0; i < (await controls.count()); i++) {
           if (!(await controls.nth(i).hover({ timeout: 1500 }).then(() => true, () => false))) continue;
           hovered++;
@@ -3066,7 +3066,7 @@ async function main(only) {
         const reach = () => {
           const clips = (el) => { const s = getComputedStyle(el); return s.overflowX !== "visible" || s.overflowY !== "visible"; };
           const out = [];
-          const controls = [...document.querySelectorAll("[data-box]:not([hidden]) :is(button, textarea, input:not([type=file]), label.btn)")];
+          const controls = [...document.querySelectorAll("[data-box]:not([hidden]) :is(button, textarea, [contenteditable=true], input:not([type=file]), label.btn)")];
           for (const el of controls) {
             el.scrollIntoView({ block: "nearest", inline: "nearest" });
             const r = el.getBoundingClientRect();
@@ -3145,12 +3145,12 @@ async function main(only) {
             const jumps = [];
             if (what !== "the close confirmation") {
               const radio = () => box(page).locator("[data-decision='1'] input[type=radio]").first();
-              const comment = () => box(page).locator("textarea");
+              const comment = () => box(page).locator(".markdown-field-input");
               const steps = [
                 ["the first option", radio, async () => radio().click()],
                 ["the first option again", radio, async () => radio().click()],
-                ["the comment", comment, async () => comment().fill("a")],
-                ["the comment again", comment, async () => comment().fill("ab")],
+                ["the comment", comment, async () => typeMarkdown(comment(), "a")],
+                ["the comment again", comment, async () => typeMarkdown(comment(), "ab")],
               ];
               for (const [name, target, step] of steps) {
                 // Brought into view first, as a person scrolls to it: what is measured is the action alone.
