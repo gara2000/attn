@@ -1470,7 +1470,7 @@ async function main(only) {
     cli("task", "start", String(story));
     const review = create("Read the load-time findings.", "--type", "human", "--title", "Read the load-time findings", "--depends-on", String(doing));
     cli("task", "ready", String(review));
-    create("Publish the release to npm.", "--type", "human", "--title", "Publish to npm");
+    const humanBacklog = create("Publish the release to npm.", "--type", "human", "--title", "Publish to npm");
     cli("task", "close", String(create("Book the domain.", "--type", "human", "--title", "Book the domain")));
     // A doc of the project, and one of the plan's task.
     const docFile = join(home, "doc.md");
@@ -2327,6 +2327,17 @@ async function main(only) {
         await page.getByText("Actions for sameboard#11").waitFor();
         await frames(page);
       }, "window"],
+      // The ⋯ menus with the moves of task 477 (S1 of dragging-tasks#476): an agent's Ready card never started (held), Put back to Backlog;
+      // a human card in Doing, Put back to Ready and to Backlog; a human card in the Backlog, Make ready and Start.
+      ...[["board-menu-backlog-ready", held], ["board-menu-human-doing", humanDoing], ["board-menu-human-backlog", humanBacklog]].map(([name, id]) => [name, "/", async (page) => {
+        // Scrolled first, the card in the middle of the window: a scroll closes an open popover.
+        const menu = page.getByRole("button", { name: `Menu of sameboard#${id}` });
+        await menu.evaluate((el) => el.scrollIntoView({ block: "center" }));
+        await frames(page);
+        await menu.click();
+        await page.getByText(`Actions for sameboard#${id}`).waitFor();
+        await frames(page);
+      }, "window"]),
       // Attention, the two-pane inbox: the plan picked, its decision recommended (Accept all recommended the primary).
       ["attention", "/attention", asksMarks()],
       // One option of two chosen: Send the primary, disabled; Accept all recommended beside it; "1 of 2 chosen".

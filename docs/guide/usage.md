@@ -58,7 +58,9 @@ It lists each one closed as Done in the same period, with three times and their 
 - **Total:** from the task's creation to Done.
 - **Not started:** from its creation to the first time you started it (`task start`); all of its time when you closed it without starting it.
 - **In Doing:** the sum of its times in Doing, each from a start to the put back to Ready or to the close, so a task started, put back and started again adds both.
+  A put back to the Backlog (`task backlog`) ends a time in Doing too, and the time it then spends in the Backlog is not counted as Doing.
   The times are read from the lines sameboard writes at each move (`Started by you`, `Put back to Ready by you`, `Closed as Done by you`), and a reopened task by its last close.
+  `Put back to Backlog by you` is read as `Put back to Ready by you` is.
 
 With no such task the section says so in a line.
 A Dropped human task is not counted, and a human task has no cost: the usage tables never list it.

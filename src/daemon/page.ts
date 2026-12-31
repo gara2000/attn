@@ -102,6 +102,8 @@ import {
   ProjectArchivedError,
   removeDoc,
   readyTask,
+  backlogTask,
+  TaskNotBackloggableError,
   startTask,
   NotHumanTaskError,
   linkPullRequest,
@@ -469,6 +471,8 @@ export interface TaskCard {
    * and has never started. Empty when it is not held.
    */
   heldBy: TaskRef[];
+  /** In the Backlog, or Ready and never started (`dirChangeable` in the core): what the ⋯ menu reads to offer Put back to Backlog on a Ready task. */
+  dirChangeable: boolean;
   /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
   approved: boolean;
   /** The lead its open ask is with (ADR 0010): not in the developer's queue until the lead passes it on; null when it is with none. */
@@ -948,6 +952,10 @@ export type ReadyRequest = z.infer<typeof ReadyRequest>;
 /** The body of `POST /api/tasks/<number>/start`: nothing to say. */
 export const StartRequest = z.object({});
 export type StartRequest = z.infer<typeof StartRequest>;
+
+/** The body of `POST /api/tasks/<number>/backlog`: nothing to say. */
+export const BacklogRequest = z.object({});
+export type BacklogRequest = z.infer<typeof BacklogRequest>;
 /** The body of `POST /api/tasks/<number>/link`: the address of the pull request the developer links to a human task. */
 export const LinkRequest = z.strictObject({ url: z.string() });
 export type LinkRequest = z.infer<typeof LinkRequest>;
@@ -1236,6 +1244,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof TaskDirFixedError ||
     err instanceof NotHumanTaskError ||
     err instanceof TaskNotReadyError ||
+    err instanceof TaskNotBackloggableError ||
     err instanceof TaskHeldError ||
     err instanceof HumanTaskNoAgentError ||
     err instanceof DeveloperWorkingError ||
@@ -1534,6 +1543,7 @@ export function pageApp(
           filedBy: filedBy(db, t),
           seen: seen.get(t.id) ?? 0,
           heldBy: held.get(t.id) ?? [],
+          dirChangeable: dirChangeable(t),
           approved: approved.has(t.id),
           withLead: withLead.get(t.id) ?? null,
           leadWaiting: leading.has(t.id),
@@ -1941,8 +1951,10 @@ export function pageApp(
 
   // Release a Backlog task, as `sameboard task ready` does.
   taskAction("ready", ReadyRequest, (id) => readyTask(db, id));
-  // Start a Ready human task, as `sameboard task start` does: the developer's own task goes to Doing.
+  // Start a human task, Ready or in the Backlog, as `sameboard task start` does: the developer's own task goes to Doing.
   taskAction("start", StartRequest, (id) => startTask(db, id));
+  // Put a task back to the Backlog, as `sameboard task backlog` does: a Ready task never started, or a human task in Doing.
+  taskAction("backlog", BacklogRequest, (id) => backlogTask(db, id));
   // Link a pull request of the developer's to a human task, as `sameboard task link` does.
   taskAction("link", LinkRequest, (id, { url }) => {
     const linked = linkPullRequest(db, id, url);

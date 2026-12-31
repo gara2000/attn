@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BUTTON, PLAIN } from "./MessageBox.js";
-import { closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reopenPreviewQuery, reopenTask, retryTask, startTask, typesQuery, type TaskReopened, type TaskState } from "./api.js";
+import { backlogTask, closeTask, dirsQuery, editTask, moveTask, projectsQuery, readyTask, reopenPreviewQuery, reopenTask, retryTask, startTask, typesQuery, type TaskReopened, type TaskState } from "./api.js";
 
 /** What can be done to a task from the page, each the same as a CLI command. */
-export type Action = "start" | "ready" | "putback" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
+export type Action = "start" | "ready" | "putback" | "backlog" | "done" | "drop" | "retry" | "fresh" | "move" | "model" | "type";
 
 /** The task page's own controls, beside the actions: the hand-over and its reverse (ADR 0018), offered by `handOverable` and `makeMineable`. */
 const LABEL: Record<Action | "handover" | "mine", string> = {
   start: "Start",
   putback: "Put back to Ready",
+  backlog: "Put back to Backlog",
   ready: "Make ready",
   done: "Close as done",
   drop: "Drop",
@@ -27,33 +28,36 @@ const LABEL: Record<Action | "handover" | "mine", string> = {
  * would refuse the others. Closing needs no agent at work; moving is always possible;
  * the model can be changed while the task is open, the type while it is in the Backlog
  * (the core allows it until the task first starts, and refuses it after).
+ * `neverStarted` (the core's `dirChangeable`) lets a Ready task go back to the Backlog.
  */
-export function actionsFor(state: TaskState, developer = false): Action[] {
-  return developer ? developerActionsFor(state) : agentActionsFor(state);
+export function actionsFor(state: TaskState, developer = false, neverStarted = false): Action[] {
+  return developer ? developerActionsFor(state) : agentActionsFor(state, neverStarted);
 }
 
 /**
- * The developer's own task (ADR 0018): started and put back by the developer, closed from any open state,
- * with no model (it has no agent). Its type changes in the Backlog only, as an agent's does.
+ * The developer's own task (ADR 0018): started (from Ready or the Backlog) and put back (to Ready or the Backlog) by
+ * the developer, closed from any open state, with no model (it has no agent). Its type changes in the Backlog only, as an agent's does.
+ * A human task never starts in the core's sense, so it always goes back from Ready to the Backlog.
  */
 function developerActionsFor(state: TaskState): Action[] {
   switch (state) {
     case "backlog":
-      return ["ready", "done", "drop", "move", "type"];
+      return ["ready", "start", "done", "drop", "move", "type"];
     case "ready":
-      return ["start", "done", "drop", "move"];
+      return ["start", "backlog", "done", "drop", "move"];
     case "doing":
-      return ["putback", "done", "drop", "move"];
+      return ["putback", "backlog", "done", "drop", "move"];
     default:
       return ["move"];
   }
 }
 
-function agentActionsFor(state: TaskState): Action[] {
+function agentActionsFor(state: TaskState, neverStarted: boolean): Action[] {
   switch (state) {
     case "backlog":
       return ["ready", "done", "drop", "move", "model", "type"];
     case "ready":
+      return neverStarted ? ["backlog", "done", "drop", "move", "model"] : ["done", "drop", "move", "model"];
     case "attention":
       return ["done", "drop", "move", "model"];
     case "failed":
@@ -66,7 +70,7 @@ function agentActionsFor(state: TaskState): Action[] {
   }
 }
 
-export type Request = { action: "start" | "ready" | "putback" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
+export type Request = { action: "start" | "ready" | "putback" | "backlog" | "done" | "drop" | "retry" | "fresh" } | { action: "move"; project: string }
   | { action: "model"; model: string | null } | { action: "type"; type: string; developer?: boolean } | { action: "dir"; dir: string } | { action: "priority"; priority: string }
   | { action: "handover"; type: string; model: string | null };
 
@@ -77,6 +81,8 @@ function perform(id: number, request: Request) {
     case "ready":
     case "putback":
       return readyTask(id);
+    case "backlog":
+      return backlogTask(id);
     case "done":
       return closeTask(id);
     case "drop":
@@ -119,7 +125,7 @@ type Task = {
   type: string;
   developer?: boolean;
   heldBy?: readonly { id: number; project: string }[];
-  /** On the task page: whether it is in the Backlog, or Ready and never started (`dirChangeable`). */
+  /** Whether it is in the Backlog, or Ready and never started (`dirChangeable`), on the task page and on a card. */
   dirChangeable?: boolean;
 };
 
@@ -422,7 +428,7 @@ export function TaskActions(props: { task: Task; onDone?: () => void }) {
   const others = useOtherProjects(task.project);
   const action = useAction(task, onDone);
   const name = `${task.project}#${task.id}`;
-  const offered = actionsFor(task.state, task.developer === true).filter((a) => a !== "move" || others.length > 0);
+  const offered = actionsFor(task.state, task.developer === true, task.dirChangeable === true).filter((a) => a !== "move" || others.length > 0);
   const done = () => {
     setOpen(undefined);
     onDone?.();
@@ -521,7 +527,7 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
  * Moving and changing the model, the type and the priority are done in the details. A refusal by the daemon is shown under the group it came from.
  */
 export function RailActions({ task }: { task: Task }) {
-  const offered = actionsFor(task.state, task.developer === true);
+  const offered = actionsFor(task.state, task.developer === true, task.dirChangeable === true);
   const next = useAction(task);
   const [confirming, setConfirming] = useState<"done" | "drop" | undefined>(undefined);
   const [reopening, setReopening] = useState(false);
@@ -535,7 +541,7 @@ export function RailActions({ task }: { task: Task }) {
   const [reopened, setReopened] = useState<TaskReopened | undefined>(undefined);
   const name = `${task.project}#${task.id}`;
   const busy = next.isPending;
-  const stepping = offered.includes("ready") || offered.includes("retry") || offered.includes("start") || offered.includes("putback");
+  const stepping = (["ready", "retry", "start", "putback", "backlog"] as const).some((a) => offered.includes(a));
   // A held human task cannot be started: the core refuses it, and the page says what it waits for.
   const held = (task.heldBy ?? []).length > 0;
   const closing = (["done", "drop"] as const).filter((a) => offered.includes(a));
@@ -576,15 +582,22 @@ export function RailActions({ task }: { task: Task }) {
         <div className="flex flex-col gap-2">
           <div role="group" aria-label={`Next step for ${name}`} className="grid grid-cols-2 gap-2">
             {offered.includes("ready") && (
-              <button type="button" data-next className={`${NEXT} col-span-2 h-8 w-full`} disabled={busy} onClick={() => next.mutate({ action: "ready" })}>
+              // A human task in the Backlog also starts in one move: Make ready and Start share the row.
+              <button
+                type="button"
+                data-next
+                className={`${NEXT} ${offered.includes("start") ? "" : "col-span-2"} h-8 w-full`}
+                disabled={busy}
+                onClick={() => next.mutate({ action: "ready" })}
+              >
                 {LABEL.ready}
               </button>
             )}
             {offered.includes("start") && (
               <button
                 type="button"
-                data-next
-                className={`${NEXT} col-span-2 h-8 w-full`}
+                {...(offered.includes("ready") ? {} : { "data-next": true })}
+                className={offered.includes("ready") ? cell : `${NEXT} col-span-2 h-8 w-full`}
                 disabled={busy || held}
                 title={heldTitle(task)}
                 onClick={() => next.mutate({ action: "start" })}
@@ -593,8 +606,13 @@ export function RailActions({ task }: { task: Task }) {
               </button>
             )}
             {offered.includes("putback") && (
-              <button type="button" className={`${cell} col-span-2`} disabled={busy} onClick={() => next.mutate({ action: "putback" })}>
+              <button type="button" className={offered.includes("backlog") ? cell : `${cell} col-span-2`} disabled={busy} onClick={() => next.mutate({ action: "putback" })}>
                 {LABEL.putback}
+              </button>
+            )}
+            {offered.includes("backlog") && (
+              <button type="button" className={offered.includes("putback") ? cell : `${cell} col-span-2`} disabled={busy} onClick={() => next.mutate({ action: "backlog" })}>
+                {LABEL.backlog}
               </button>
             )}
             {offered.includes("retry") && (

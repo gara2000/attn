@@ -51,7 +51,7 @@ function Details({ task }: { task: TaskDetail }) {
   const types = useQuery(typesQuery).data;
   const icon = iconOf(types, task.type);
   const others = useOtherProjects(task.project);
-  const offered = actionsFor(task.state, task.developer);
+  const offered = actionsFor(task.state, task.developer, task.dirChangeable);
   const picked = useAction(task);
   const busy = picked.isPending;
   const stop = () => setEditing(undefined);
