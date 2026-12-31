@@ -108,10 +108,10 @@ const notifications = (): string[][] => jsonLines<string[]>(notified);
 const said = (text: string) => () => lines.some((l) => l.includes(text));
 
 // One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.
-async function start(runs: object[], pullRequestCheckMs = 60_000, maxAgents = 1): Promise<void> {
+async function start(runs: object[], pullRequestCheckMs = 60_000, maxAgents = 1, more: object = {}): Promise<void> {
   process.env.FAKE_AGENT_RUNS = JSON.stringify(runs);
   inDb((db) => createTask(db, "lead the tags", work, "lead"));
-  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents, noAskRetries: 0 });
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents, noAskRetries: 0, ...more });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemon = started.daemon;
 }
@@ -506,4 +506,47 @@ describe("a lead through a merge, with the daemon", () => {
     // Seven agent runs, each a process: under load (task 208, about 5 s a run at a load average of 450)
     // they outlast the 30 s that suits the other tests.
   }, 120_000);
+});
+
+describe("a lead whose run ends on an error result (task 435)", () => {
+  const NETWORK = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+  const LOGIN = "OAuth token has expired. Please run /login";
+  const stateOf = () => inDb((db) => getTask(db, 1).state);
+  const systemLines = () => inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body));
+  const starts = () => records().filter((r) => r.event === "start").length;
+  const quick = { transientRetries: 3, transientWaitsMs: [20, 20, 20] };
+  const retryLine = (n: number) => `The agent's request failed on a network error; sameboard will start it again in a moment (${n} of 3).`;
+  const settled = () => ["attention", "failed"].includes(stateOf());
+
+  it("a lead whose run ends on a network error is started again, and says so", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "waiting for nothing", askKind: "waiting" }], 60_000, 1, quick);
+    await until(settled, "the lead to settle");
+    expect(stateOf()).toBe("attention");
+    expect(starts()).toBe(2);
+    expect(systemLines()).toEqual([retryLine(1)]);
+  });
+
+  it("fails the lead, as before, when the retries run out", async () => {
+    await start([{ errorResult: NETWORK }, { errorResult: NETWORK }, { errorResult: NETWORK }, { errorResult: NETWORK }], 60_000, 1, quick);
+    await until(() => stateOf() === "failed", "the lead to fail");
+    expect(starts()).toBe(4);
+    expect(systemLines()).toEqual([retryLine(1), retryLine(2), retryLine(3), `Failed: ${NETWORK}`]);
+  });
+
+  it("retries nothing that is not a network error: an expired login fails at once", async () => {
+    await start([{ errorResult: LOGIN }, { ask: "never", askKind: "waiting" }], 60_000, 1, quick);
+    await until(settled, "the lead to settle");
+    expect(stateOf()).toBe("failed");
+    expect(starts()).toBe(1);
+    expect(systemLines()).toEqual([`Failed: ${LOGIN}`]);
+  });
+
+  it("does not start a lead again that was paused during the wait", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "never", askKind: "waiting" }], 60_000, 1, { transientRetries: 3, transientWaitsMs: [600, 600, 600] });
+    await until(() => systemLines().length === 1, "the retry to be announced");
+    inDb((db) => requestPause(db, 1));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(starts()).toBe(1);
+    expect(stateOf()).toBe("attention");
+  });
 });
