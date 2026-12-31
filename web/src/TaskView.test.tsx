@@ -2205,7 +2205,7 @@ describe("the window after sending (task 453)", () => {
     const calls = scrolls();
     renderAt("/tasks/12", answering());
     const box = await screen.findByRole("textbox", { name: "Your message to demo#12" });
-    fireEvent.change(box, { target: { value: "Rename the file" } });
+    await typeInto(box, "Rename the file");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(calls.map((c) => c.entry)).toEqual(["4"]));
     expect(calls[0]!.options).toEqual({ behavior: "smooth", block: "start" });
@@ -2225,9 +2225,9 @@ describe("the window after sending (task 453)", () => {
       return bare({ state: "doing", situation: "working", conversation: [] });
     });
     const box = await screen.findByRole("textbox", { name: "Your message to demo#12" });
-    fireEvent.change(box, { target: { value: "Rename the file" } });
+    await typeInto(box, "Rename the file");
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
-    await waitFor(() => expect((box as HTMLTextAreaElement).value).toBe(""));
+    await waitFor(() => expect(fieldText(box)).toBe(""));
     await act(async () => {});
     expect(calls).toEqual([]);
   });
