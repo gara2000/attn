@@ -76,6 +76,11 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   They are popovers in the top layer, shown again after each of the page's modal dialogs opens, so no dialog covers them.
   It is never part of `npm test` or `npm run verify`.
   Before a release it is run by hand, and the new `docs/demo.webp` is committed in the release's pull request.
+- The lead's walk-through in the README: `npm run demo -- --scenario lead [<directory>]` (the same script and set-up, task 448), leaving `demo-lead.webp` and `demo-lead.webm` (ignored by git).
+  The daemon runs two agents at most, so the fake agent's runs come in a known order.
+  The scenario: a lead cuts a feature into three slices, answers a slice's ask with `answer_task`, passes another's hand-back on to you with `pass_to_developer`, you approve its pull request and it merges, the board counts 1 of 3 slices done, and it ends on `sameboard stats --lead` drawn in a terminal panel over the page.
+  `--scenario first` is the default; any other name is refused.
+  Before a release it is run by hand too, and the new `docs/demo-lead.webp` is committed in the release's pull request.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `sameboard --version` says which build is installed.

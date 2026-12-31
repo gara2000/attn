@@ -17,6 +17,10 @@ The walk-through is recorded by a script on sample data, with a stand-in agent i
 - **The outcome held.** A builder that hands back without its pull request is refused ("Not recorded: this is a builder task, and its hand-back needs a pull request, registered with the pull_request tool, and none is."); the pull request is then followed through failed checks, review comments and the merge queue ("✓ Approved · 2nd to merge"), and the merge closes the task.
 - **The lead.** A lead cuts a feature into slices and answers their asks first; `sameboard stats --lead <task-id>` counts the asks it answered and the ones it passed on to you ("Passed on: 3.").
 
+  ![A walk-through of about a minute on the page: a lead cuts a feature into three slices; a slice's ask goes to the lead, under With lead, and the lead answers it; another slice's hand-back is passed on to you with the lead's recommendation; you approve its pull request, the queue merges it and the lead's card says 1 of 3 slices done; sameboard stats --lead counts the two asks that went to the lead and the one passed on to you.](docs/demo-lead.webp)
+
+  The walk-through is recorded by a script on sample data, with a stand-in agent in place of Claude Code (`npm run demo -- --scenario lead`).
+
 ## Try it
 
 ```bash
