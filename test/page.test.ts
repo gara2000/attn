@@ -2215,6 +2215,36 @@ describe("the actions' API", () => {
       expect(model.status).toBe(400);
     });
 
+    // Task 477 (S1 of dragging-tasks#476): back to the Backlog, and a human task started from it.
+    it("puts a Ready task never started and a human task in Doing back to the Backlog, starts a human task from the Backlog, and refuses what the core refuses", async () => {
+      const { agent, human, mine, base, held } = withDb((db) => {
+        const base = createTask(db, "The base", work, "investigator", undefined, "backlog").id;
+        return {
+          base,
+          agent: createTask(db, "Theirs", work, "investigator", undefined, "ready").id,
+          human: createTask(db, "Mine", work, "human", undefined, "backlog").id,
+          mine: createTask(db, "Mine too", work, "human", undefined, "ready").id,
+          held: createTask(db, "Held", work, "human", undefined, "backlog", undefined, [base]).id,
+        };
+      });
+      const url = await serve();
+      // The cards say which Ready task never started, for the ⋯ menu.
+      const cards = (await get(`${url}/api/tasks`)).body as { id: number; dirChangeable: boolean }[];
+      expect(cards.find((c) => c.id === agent)).toMatchObject({ dirChangeable: true });
+      expect((await post(`${url}/api/tasks/${agent}/backlog`, {})).body).toEqual({ id: agent, project: "default", state: "backlog" });
+      // A human task in the Backlog starts in one move, and goes back from Doing to the Backlog.
+      expect((await post(`${url}/api/tasks/${human}/start`, {})).body).toEqual({ id: human, project: "default", state: "doing" });
+      expect((await post(`${url}/api/tasks/${human}/backlog`, {})).body).toEqual({ id: human, project: "default", state: "backlog" });
+      expect((await post(`${url}/api/tasks/${mine}/backlog`, {})).status).toBe(200);
+      // A task already in the Backlog is refused, with the core's words; so is a held start, which stays in the Backlog.
+      const again = await post(`${url}/api/tasks/${agent}/backlog`, {});
+      expect(again).toEqual({ status: 409, body: { error: `default#${agent} is in backlog: only a Ready task never started, or your own task in Doing, can go back to the Backlog.` } });
+      const refused = await post(`${url}/api/tasks/${held}/start`, {});
+      expect(refused).toEqual({ status: 409, body: { error: `default#${held} is held: it waits for default#${base} to be Done.` } });
+      expect((await get(`${url}/api/tasks/${held}`)).body).toMatchObject({ state: "backlog" });
+      expect((await post(`${url}/api/tasks/999/backlog`, {})).status).toBe(404);
+    });
+
     // Task 397: the daemon checks a linked pull request at once, as it does one an agent registers.
     it("tells the daemon when a pull request is linked to a human task, once, and not for a refused or repeated link", async () => {
       const PR = "https://github.com/acme/widgets/pull/7";
