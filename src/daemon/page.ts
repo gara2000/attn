@@ -104,6 +104,12 @@ import {
   readyTask,
   backlogTask,
   TaskNotBackloggableError,
+  BOARD_LANES,
+  dropFacts,
+  dropLanes,
+  dropTask,
+  DropRefusedError,
+  type BoardLane,
   startTask,
   NotHumanTaskError,
   linkPullRequest,
@@ -473,6 +479,8 @@ export interface TaskCard {
   heldBy: TaskRef[];
   /** In the Backlog, or Ready and never started (`dirChangeable` in the core): what the ⋯ menu reads to offer Put back to Backlog on a Ready task. */
   dirChangeable: boolean;
+  /** The lanes of the Board that take the card when it is dropped there (`dropLanes` in the core, ADR 0021), by the Board's names. */
+  dropLanes: BoardLane[];
   /** Waits to merge, not for the developer (ADR 0009): in Attention on a hand-back or paused, every open pull request approved. */
   approved: boolean;
   /** The lead its open ask is with (ADR 0010): not in the developer's queue until the lead passes it on; null when it is with none. */
@@ -956,6 +964,9 @@ export type StartRequest = z.infer<typeof StartRequest>;
 /** The body of `POST /api/tasks/<number>/backlog`: nothing to say. */
 export const BacklogRequest = z.object({});
 export type BacklogRequest = z.infer<typeof BacklogRequest>;
+/** A drop on the Board (ADR 0021): the lane the card is dropped on, by the Board's names (`BOARD_LANES`). */
+export const DropRequest = z.object({ to: z.enum(BOARD_LANES) });
+export type DropRequest = z.infer<typeof DropRequest>;
 /** The body of `POST /api/tasks/<number>/link`: the address of the pull request the developer links to a human task. */
 export const LinkRequest = z.strictObject({ url: z.string() });
 export type LinkRequest = z.infer<typeof LinkRequest>;
@@ -1245,6 +1256,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
     err instanceof NotHumanTaskError ||
     err instanceof TaskNotReadyError ||
     err instanceof TaskNotBackloggableError ||
+    err instanceof DropRefusedError ||
     err instanceof TaskHeldError ||
     err instanceof HumanTaskNoAgentError ||
     err instanceof DeveloperWorkingError ||
@@ -1547,6 +1559,7 @@ export function pageApp(
           approved: approved.has(t.id),
           withLead: withLead.get(t.id) ?? null,
           leadWaiting: leading.has(t.id),
+          dropLanes: dropLanes(dropFacts(db, t, { approved, withLead, leading, waited })),
           lead: leads.get(t.id) ?? null,
           slicesDone: counts.get(t.id) ?? null,
           mergeQueue: queued.has(t.id) ? queuePlaceWords(queued.get(t.id)!) : null,
@@ -1955,6 +1968,8 @@ export function pageApp(
   taskAction("start", StartRequest, (id) => startTask(db, id));
   // Put a task back to the Backlog, as `sameboard task backlog` does: a Ready task never started, or a human task in Doing.
   taskAction("backlog", BacklogRequest, (id) => backlogTask(db, id));
+  // A drop on the Board (ADR 0021): the matrix's move for the task and the lane, or its refusal (`dropTask`).
+  taskAction("drop", DropRequest, (id, { to }) => dropTask(db, id, to));
   // Link a pull request of the developer's to a human task, as `sameboard task link` does.
   taskAction("link", LinkRequest, (id, { url }) => {
     const linked = linkPullRequest(db, id, url);
