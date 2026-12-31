@@ -2537,6 +2537,22 @@ export function recordAutomaticRetry(db: DatabaseSync, id: number, retry: number
   });
 }
 
+/** The line sameboard writes in a task's conversation when its run ended on a network error and it will start it again. */
+export const networkRetryLine = (retry: number, max: number): string =>
+  `The agent's request failed on a network error; sameboard will start it again in a moment (${retry} of ${max}).`;
+
+// Record that a Doing task's run ended on a network error and will be started again by
+// sameboard itself: a line in its conversation, the task staying Doing. Returns whether
+// anything was recorded: a task no longer Doing is not started again.
+export function recordNetworkRetry(db: DatabaseSync, id: number, retry: number, max: number): boolean {
+  return inTransaction(db, () => {
+    const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(id) as { state: TaskState } | undefined;
+    if (task?.state !== "doing") return false;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, networkRetryLine(retry, max));
+    return true;
+  });
+}
+
 // Put a Doing task whose run the daemon interrupted back to Ready. Its session id
 // stays, so the next run resumes it (with the undelivered answer, if it carried
 // one); with `forgetSession` it is cleared, for a first start whose agent never

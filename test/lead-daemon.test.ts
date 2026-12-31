@@ -531,6 +531,9 @@ describe("a lead whose run ends on an error result (task 435)", () => {
     await until(() => stateOf() === "failed", "the lead to fail");
     expect(starts()).toBe(4);
     expect(systemLines()).toEqual([retryLine(1), retryLine(2), retryLine(3), `Failed: ${NETWORK}`]);
+    // The developer is told as before: once, at the end.
+    await until(() => notifications().length > 0, "the failure's notification");
+    expect(notifications()).toHaveLength(1);
   });
 
   it("retries nothing that is not a network error: an expired login fails at once", async () => {
@@ -539,6 +542,7 @@ describe("a lead whose run ends on an error result (task 435)", () => {
     expect(stateOf()).toBe("failed");
     expect(starts()).toBe(1);
     expect(systemLines()).toEqual([`Failed: ${LOGIN}`]);
+    await until(() => notifications().length > 0, "the failure's notification");
   });
 
   it("does not start a lead again that was paused during the wait", async () => {

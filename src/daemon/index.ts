@@ -71,6 +71,7 @@ import {
   countTasksToResume,
   failTask,
   recordAutomaticRetry,
+  recordNetworkRetry,
   interruptDoingTasks,
   interruptTask,
   pauseRequested,
@@ -142,7 +143,7 @@ import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, se
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -180,6 +181,10 @@ export interface DaemonOptions {
   interruptMs?: number;
   /** How many times in a row an agent that ended its turn without asking is resumed before its task fails. Default 2. */
   noAskRetries?: number;
+  /** How many times in a row a run that ended on a network error is started again before its task fails. Default 3. */
+  transientRetries?: number;
+  /** For tests only: the wait before each of those tries, in milliseconds (the last is used for any later). Default 30 s, 2 min, 5 min. */
+  transientWaitsMs?: number[];
   /** For tests only, never set by a command: shorter waits of the phone's loops (`watchMs`, `retryMs`, `pollTimeoutS`, `sendGapMs`). */
   telegram?: Partial<Pick<TelegramLoopOptions, "watchMs" | "retryMs" | "pollTimeoutS" | "sendGapMs">>;
   /** For tests only, never set by a command: replaces the settings string of a confined run, to show that a bad one is not launched. */
@@ -290,6 +295,10 @@ async function stopLeftoverAgents(runs: string): Promise<string[]> {
 
 // The reason of a run that ended by itself, in order, with nothing asked.
 const NO_ASK = "exited without asking";
+/** How many times in a row a run that ends on a network error is started again (task 435), and the waits before each. */
+export const TRANSIENT_RETRIES = 3;
+export const TRANSIENT_WAITS_MS = [30_000, 120_000, 300_000];
+
 /** How many times in a row such a run is resumed by the daemon itself before the task fails. */
 export const NO_ASK_RETRIES = 2;
 
@@ -537,6 +546,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   // without asking. Forgotten once a run of the task ends any other way (an ask, a
   // failure, a pause, an interruption), and with the daemon.
   const resumedWithoutAsk = new Map<number, number>();
+  // The same for runs that ended on a network error, and the timer of each task waiting to be started again.
+  const transientRetries = options.transientRetries ?? TRANSIENT_RETRIES;
+  const transientWaits = options.transientWaitsMs ?? TRANSIENT_WAITS_MS;
+  const retriedOnNetwork = new Map<number, number>();
+  const waitingToRetry = new Map<number, NodeJS.Timeout>();
 
   // Closed tasks whose worktree was left because it had changes, told once per run.
   const keptWorktrees = new Set<number>();
@@ -552,6 +566,24 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (!pauseTask(db, id, options)) return false;
     say(`Task ${id}: paused by the developer`);
     return true;
+  };
+  // Start a Doing task's run again after `ms`, unless it is no longer Doing then (closed, failed,
+  // paused) or the daemon stops; a pause asked for meanwhile is done instead. Task 435.
+  const startAgainLater = (id: number, ms: number, start: () => void) => {
+    const timer = setTimeout(() => {
+      waitingToRetry.delete(id);
+      if (stopping || getTask(db, id).state !== "doing") return;
+      if (pauseRequested(db, id)) {
+        pause(id);
+        return;
+      }
+      try {
+        start();
+      } catch (err) {
+        fail(id, `could not start: ${(err as Error).message}`);
+      }
+    }, ms);
+    waitingToRetry.set(id, timer);
   };
   const interrupt = (id: number, options?: { forgetSession?: boolean }) => {
     if (pause(id, options)) return;
@@ -1369,6 +1401,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
           // carried by the next run, which does not renew (`again`) or tries again (a retry).
           const why = reason();
           const retry = (resumedWithoutAsk.get(task.id) ?? 0) + 1;
+          const networkRetry = (retriedOnNetwork.get(task.id) ?? 0) + 1;
           // Ended on the limit: back to Ready on its session, resumed after the hold with a
           // prompt saying so. The answer it carried is delivered once the agent took it, being
           // in the session; one it never took is carried by the next run, with that prompt.
@@ -1402,10 +1435,29 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             } catch (err) {
               fail(task.id, `could not start: ${(err as Error).message}`);
             }
+          } else if (
+            result?.transient === true &&
+            promptTaken &&
+            !agent.asked &&
+            !stopping &&
+            networkRetry <= transientRetries &&
+            agents.get(task.id) === agent &&
+            recordNetworkRetry(db, task.id, networkRetry, transientRetries)
+          ) {
+            // Started again after a wait, the task staying Doing and holding the slices' asks of a lead.
+            say(`Task ${task.id}: network error, retried automatically (${networkRetry} of ${transientRetries})`);
+            retriedOnNetwork.set(task.id, networkRetry);
+            startAgainLater(task.id, transientWaits[Math.min(networkRetry, transientWaits.length) - 1] ?? 0, () => again(compacting ? undefined : NETWORK_RETRY_PROMPT));
+            agents.delete(task.id);
+            keepAwake.update(agents.size);
+            announce();
+            resolve();
+            return;
           } else {
             fail(task.id, why);
           }
         }
+        retriedOnNetwork.delete(task.id);
         resumedWithoutAsk.delete(task.id);
         agents.delete(task.id);
         keepAwake.update(agents.size);
@@ -2078,6 +2130,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         stopping = true;
         clearInterval(timer);
         clearInterval(checkTimer);
+        for (const timer of waitingToRetry.values()) clearTimeout(timer);
+        waitingToRetry.clear();
         ghCalls.abort();
         await checking;
         await polling?.catch(() => undefined);
