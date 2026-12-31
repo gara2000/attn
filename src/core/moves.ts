@@ -158,14 +158,18 @@ function rowOf(f: DropFacts): Row | undefined {
 
 /**
  * The matrix: whether a task with these facts, dropped on `to`, is taken and which move it makes,
- * or why not. A drop on the lane the card is drawn in, or on its state's lane, is refused as being
- * there already (the page sends none, m2). A held human task's start is taken here: `startTask`
+ * or why not. A drop on the lane the card is drawn in is refused as being there already (the page
+ * sends none, m2); a lane that never takes a drop gives its own reason, also when it is the card's
+ * state (a Merging card dropped on Attention); a card drawn under a condition's lane dropped on its
+ * state's lane is told it is already in that state. A held human task's start is taken here: `startTask`
  * refuses it with its own words, and `dropLanes` leaves Doing out for it.
  */
 export function dropRule(f: DropFacts, to: BoardLane): DropRule {
-  if (to === laneOf(f) || to === f.state) return { taken: false, why: `It is already in ${LANE_TITLES[laneOf(f)]}.` };
+  if (to === laneOf(f)) return { taken: false, why: `It is already in ${LANE_TITLES[to]}.` };
   const never = NEVER_TAKES[to];
   if (never !== undefined) return { taken: false, why: never };
+  // A card drawn under a condition's lane (a human task under Agents wait for you) dropped on its state's lane.
+  if (to === f.state) return { taken: false, why: `It is already ${LANE_TITLES[to]}: it shows under ${LANE_TITLES[laneOf(f)]}.` };
   const row = rowOf(f);
   if (row === undefined) return { taken: false, why: `Your own task is ${f.state}, a state no drop moves a task from.` };
   const cell = MATRIX[row][to as Target];

@@ -171,9 +171,10 @@ const ROWS: { name: string; lane: BoardLane; make: () => number }[] = [
 ];
 
 // The doc `Moves matrix`, cell by cell: a move where the drop is taken, "no" where it is refused,
-// "here" for the lane the card is in (refused as being there already). With lead, Merging,
+// "here" for the lane the card is drawn in (refused as being there already), "state" for its state's
+// lane when it is drawn elsewhere (refused as being in that state already). With lead, Merging,
 // Attention, Failed and Agents wait for you never take a drop (its third table).
-type Cell = DropMove | "no" | "here";
+type Cell = DropMove | "no" | "here" | "state";
 const AGREED: Record<string, Record<"backlog" | "ready" | "doing" | "done" | "dropped", Cell>> = {
   Backlog: { backlog: "here", ready: "ready", doing: "no", done: "done", dropped: "dropped" },
   "Ready, never started": { backlog: "backlog", ready: "here", doing: "no", done: "done", dropped: "dropped" },
@@ -192,8 +193,17 @@ const AGREED: Record<string, Record<"backlog" | "ready" | "doing" | "done" | "dr
   "human, Doing": { backlog: "backlog", ready: "ready", doing: "here", done: "done", dropped: "dropped" },
   "human, Done": { backlog: "no", ready: "no", doing: "no", done: "here", dropped: "no" },
   "human, Dropped": { backlog: "no", ready: "no", doing: "no", done: "no", dropped: "here" },
-  "human, Ready, under Agents wait for you": { backlog: "backlog", ready: "here", doing: "start", done: "done", dropped: "dropped" },
-  "human, Doing, under Agents wait for you": { backlog: "backlog", ready: "ready", doing: "here", done: "done", dropped: "dropped" },
+  "human, Ready, under Agents wait for you": { backlog: "backlog", ready: "state", doing: "start", done: "done", dropped: "dropped" },
+  "human, Doing, under Agents wait for you": { backlog: "backlog", ready: "ready", doing: "state", done: "done", dropped: "dropped" },
+};
+
+// The third table of the doc `Moves matrix`, as the sentences a refused drop on each of those lanes says.
+const NEVER_TAKES_WORDS: Partial<Record<BoardLane, string>> = {
+  withLead: "No drop puts a task in With lead: a task is there because its ask is with its lead.",
+  merging: "No drop puts a task in Merging: a task is there because its pull request is approved; approve it on its page.",
+  attention: "No drop puts a task in Attention: a task is there because its agent asked.",
+  failed: "No drop puts a task in Failed: a task is there because its run failed.",
+  waited: "No drop puts a task in Agents wait for you: a task is there because an agent's task depends on it.",
 };
 
 /** The state each move leaves the task in. */
@@ -213,7 +223,7 @@ describe("the moves matrix, cell by cell (ADR 0021)", () => {
         const facts = dropFacts(db, getTask(db, id));
         const taking = BOARD_LANES.filter((lane) => {
           const cell = cellOf(row.name, lane);
-          return cell !== "no" && cell !== "here";
+          return cell !== "no" && cell !== "here" && cell !== "state";
         });
         expect(dropLanes(facts)).toEqual(taking);
         // The board's facts, read for every task at once, say the same.
@@ -226,12 +236,12 @@ describe("the moves matrix, cell by cell (ADR 0021)", () => {
       });
       for (const lane of BOARD_LANES) {
         const cell = cellOf(row.name, lane);
-        const label = cell === "here" ? "nothing, it is there" : cell === "no" ? "refused" : `taken: ${cell}`;
+        const label = cell === "here" ? "nothing, it is there" : cell === "state" ? "refused, already in that state" : cell === "no" ? "refused" : `taken: ${cell}`;
         it(`→ ${LANE_TITLES[lane]}: ${label}`, () => {
           const id = row.make();
           const before = getTask(db, id);
           const entries = listConversation(db, id).length;
-          if (cell === "no" || cell === "here") {
+          if (cell === "no" || cell === "here" || cell === "state") {
             let refusal: unknown;
             try {
               dropTask(db, id, lane);
@@ -241,6 +251,9 @@ describe("the moves matrix, cell by cell (ADR 0021)", () => {
             expect(refusal).toBeInstanceOf(DropRefusedError);
             const why = (refusal as Error).message;
             if (cell === "here") expect(why).toBe(`It is already in ${LANE_TITLES[row.lane]}.`);
+            else if (cell === "state") expect(why).toBe(`It is already ${LANE_TITLES[lane]}: it shows under ${LANE_TITLES[row.lane]}.`);
+            // A lane that never takes a drop gives its own reason, word for word, whatever the card's state.
+            else if (NEVER_TAKES_WORDS[lane] !== undefined) expect(why).toBe(NEVER_TAKES_WORDS[lane]);
             else expect(why).toMatch(/^[A-Z].*\.$/);
             expect(getTask(db, id)).toEqual(before);
             expect(listConversation(db, id)).toHaveLength(entries);

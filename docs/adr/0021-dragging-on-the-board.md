@@ -90,7 +90,8 @@ A human card shown under **Agents wait for you** is Ready or Doing: it moves by 
 - `dropFacts` in `src/core/index.ts` reads those facts from what the core already knows: the state, the type's `developer`, "never started" as `dirChangeable` reads it, the Attention conditions (`WAITS_TO_MERGE`, `WAITS_FOR_LEAD`, a lead's `waiting` ask), `waitedForBy`, and for a human task in the Backlog or Ready whether a dependency is not Done; no schema step, no stored data.
 - `dropTask` there makes each taken cell's move through `readyTask`, `backlogTask`, `startTask`, `retryTask` (never `fresh`) or `closeTask`, which check their own rules again: a refusal of theirs (a dependency holds the start, the task changed meanwhile) is answered with their own words.
 - A held human task's Doing is taken by the matrix and refused by `startTask` with its words (m1); the card's `dropLanes` leaves Doing out while it is held.
-- A drop on the card's own lane, or its state's, is refused in the core with "It is already in <lane>.", so that the route changes nothing; the page sends none (m2).
+- A drop on the lane the card is drawn in is refused in the core with "It is already in <lane>.", so that the route changes nothing; the page sends none (m2).
+- A drop on a lane that never takes one gives that lane's reason, also when the lane is the card's state (a Merging, With lead or waiting lead's card dropped on Attention); a human card under Agents wait for you dropped on its state's lane is told "It is already <state>: it shows under Agents wait for you."
 
 ## Consequences
 
