@@ -60,6 +60,7 @@ Every task has a type, and each type ends on its outcome:
 - Claude Code's agent view shows your sessions; sameboard runs your tasks.
 - Tools that run several agent sessions side by side run sessions; sameboard follows the work to its end.
 - Your team's plan stays in Linear, Jira or GitHub Issues; sameboard is your own desk, what you and your agents do now, on your machine.
+- What was checked in each of them, and where each is the better choice, is on [the comparison page](docs/comparison.md).
 
 ## Is it safe
 
