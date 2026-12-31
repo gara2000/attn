@@ -55,6 +55,9 @@
 //                         its sleep, the tool's result (the second failed, `is_error`), and the lines that came
 //                         meanwhile taken (echoed, recorded as "message"), each followed by an assistant text
 //                         "Got your message: <text>". No `usage` on these lines. Without it: none of them
+//   FAKE_AGENT_RESUME_DELAY_MS  a run started with --resume has claimed its run, then waits that long before it records
+//                         its start, as a process that boots late on a loaded machine: an agent launched after it then
+//                         records its start first (default: none)
 //   FAKE_AGENT_RUNS       JSON array, one entry per run in order (counted by marker files beside the record file):
 //                         {"ask": "q", "askTimes": n, "usage": {...}, "askKind": "plan", "decisions": [...], "sleepMs": n, "exit": n, "size": n,
 //                          "pullRequests": ["url", ...], "notes": ["text", ...], "askAttachments": ["path", ...],
@@ -187,6 +190,8 @@ try {
 } catch {
   // Kept as given.
 }
+const resumeDelay = Number(process.env.FAKE_AGENT_RESUME_DELAY_MS ?? 0);
+if (resumeDelay > 0 && args.includes("--resume")) await new Promise((r) => setTimeout(r, resumeDelay));
 note("start", {
   mcpConfig,
   // The directories given with --add-dir, in order.
