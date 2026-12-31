@@ -401,7 +401,7 @@ const LONG_ADR = [
 // `main` hovered and then focused with the keyboard's ring, and each state's texts, field values and focus ring measured.
 const MEASURED = ["projects", "status", "types", "type-"];
 // The Docs screens measured the same way: the tree, the list, a doc, a task's doc, Delete's popover open.
-const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow", "doc-edit", "doc-new", "doc-edit-write", "doc-edit-preview"];
+const DOCS_MEASURED = ["docs", "docs-empty", "doc-long", "doc-task", "doc-delete", "doc-missing", "doc-narrow", "doc-edit", "doc-new"];
 // The Settings screens measured the same way: the full pages and the editors, not the same page again at another width.
 const SETTINGS_MEASURED = ["settings", "settings-project", "settings-repo", "settings-choice", "settings-multi", "settings-onoff", "settings-warn", "settings-refused", "settings-list-add"];
 const lows = [];
@@ -435,6 +435,8 @@ async function measureHoverAndFocus(page, name, scheme) {
   for (let i = 0; i < n; i++) {
     const c = controls.nth(i);
     if (await c.isDisabled().catch(() => true)) continue;
+    // A link in the text of a Markdown box is the text's, not a control: the editor takes back an attribute set on it.
+    if (await c.evaluate((el) => el.closest("[contenteditable]") !== null).catch(() => true)) continue;
     const signature = await c.evaluate(controlSignature).catch(() => null);
     if (signature !== null) {
       if (measuredControls[scheme].has(signature)) continue;
@@ -2597,17 +2599,14 @@ async function main(only) {
       ["doc-long-title", `/docs/${docNumber(LONG_TITLE)}`, undefined, "window"],
       ["doc-edit", `/docs/${docNumber("Theme tokens")}/edit`, undefined, "window"],
       ["doc-new", "/docs/new?project=sameboard", undefined, "window"],
-      // The editor (DC-2): by width (the form is side by side from 40 rem), one view alone, a long text typed, hover and focus.
+      // The editor (DC-2): one formatted box, by width, a long text typed, hover and focus.
+      ["doc-edit-700", `/docs/${docNumber("Theme tokens")}/edit`, width(700), "window"],
       ["doc-edit-1024", `/docs/${docNumber("Theme tokens")}/edit`, width(1024), "window"],
       ["doc-edit-1100", `/docs/${docNumber("Theme tokens")}/edit`, width(1100), "window"],
       ["doc-edit-1280", `/docs/${docNumber("Theme tokens")}/edit`, width(1280), "window"],
-      ["doc-edit-write", `/docs/${docNumber("Theme tokens")}/edit`, (page) => page.getByRole("button", { name: "Write", exact: true }).click(), "window"],
-      ["doc-edit-preview", `/docs/${docNumber("Theme tokens")}/edit`, (page) => page.getByRole("button", { name: "Preview", exact: true }).click(), "window"],
       ["doc-edit-long", `/docs/${docId}/edit`, undefined, "window"],
-      ["doc-edit-hover-segment", `/docs/${docNumber("Theme tokens")}/edit`, hover('.segment[aria-pressed="false"]'), "window"],
       ["doc-edit-hover-cancel", `/docs/${docNumber("Theme tokens")}/edit`, hover("form a.btn-quiet"), "window"],
       ["doc-edit-focus-title", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("textbox", { name: "Title" })), "window"],
-      ["doc-edit-focus-segment", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("button", { name: "Write", exact: true })), "window"],
       ["doc-edit-focus-cancel", `/docs/${docNumber("Theme tokens")}/edit`, tabTo((p) => p.getByRole("link", { name: "Cancel" })), "window"],
       ["doc-delete", `/docs/${docNumber("Theme tokens")}`, pressDelete, "window"],
       ["doc-delete-long", `/docs/${docNumber(LONG_TITLE)}`, pressDelete, "window"],
@@ -2766,17 +2765,18 @@ async function main(only) {
         const box = page.getByRole("textbox", { name: "Text (Markdown)" });
         await box.focus();
         await page.keyboard.press("Control+End");
-        await page.keyboard.insertText(`\n\n${Array.from({ length: 60 }, (_, i) => `Line ${i + 1} of the text typed, with **bold** words.`).join("\n\n")}`);
+        for (let i = 1; i <= 60; i++) {
+          await page.keyboard.press("Enter");
+          await page.keyboard.insertText(`Line ${i} of the text typed, with bold words.`);
+        }
         await page.waitForTimeout(200);
         const found = [];
         const laid = await page.evaluate(() => {
           const rect = (el) => el.getBoundingClientRect();
-          const text = document.querySelector("textarea");
-          const preview = document.querySelector("[data-preview]");
+          const text = document.querySelector("[role=textbox][aria-label='Text (Markdown)']");
           const doc = document.documentElement;
-          return { text: rect(text), preview: rect(preview), sideways: doc.scrollWidth > doc.clientWidth, tall: doc.scrollHeight, caret: text.selectionStart === text.value.length };
+          return { text: rect(text), sideways: doc.scrollWidth > doc.clientWidth, tall: doc.scrollHeight };
         });
-        const side = Math.abs(laid.text.top - laid.preview.top) < 2;
         if (laid.sideways) found.push("page scrolls sideways");
         for (const name of ["Save", "Cancel"]) {
           const control = name === "Save" ? page.getByRole("button", { name }) : page.getByRole("link", { name });
@@ -2784,7 +2784,7 @@ async function main(only) {
           const r = await control.boundingBox();
           if (r === null || r.y < -0.5 || r.y + r.height > height + 0.5) found.push(`${name} out of the window after scrolling to it (${JSON.stringify(r)})`);
         }
-        editorLines.push(`${width}x${height} ${scheme}: ${side ? "side by side" : "stacked"}, text ${Math.round(laid.text.width)}x${Math.round(laid.text.height)} px, preview ${Math.round(laid.preview.width)}x${Math.round(laid.preview.height)} px${found.length ? `; PROBLEMS: ${found.join("; ")}` : ", Save and Cancel reachable"}`);
+        editorLines.push(`${width}x${height} ${scheme}: box ${Math.round(laid.text.width)}x${Math.round(laid.text.height)} px${found.length ? `; PROBLEMS: ${found.join("; ")}` : ", Save and Cancel reachable"}`);
         for (const m of found) docsReport.push(`editor ${width}x${height} ${scheme}: ${m}`);
       }
       await page.setViewportSize({ width: WIDTH, height: HEIGHT });

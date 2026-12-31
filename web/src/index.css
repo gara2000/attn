@@ -890,6 +890,17 @@
     flex-direction: column;
   }
 }
+/* The Docs editor's box: as tall as the window allows under the form's head (at least 24rem), the editable element scrolling in it. */
+.doc-field {
+  height: max(24rem, calc(100vh - 22rem));
+  & > .milkdown {
+    min-height: 0;
+  }
+  & .markdown-field-input {
+    min-height: 0;
+    max-height: none;
+  }
+}
 /* ProseMirror's rules (prosemirror-view/style/prosemirror.css), given here once, on the theme. */
 .markdown-field-input {
   position: relative;
