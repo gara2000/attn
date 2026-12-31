@@ -5,7 +5,7 @@ import { history } from "@milkdown/kit/plugin/history";
 import { commonmark, remarkPreserveEmptyLinePlugin } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
 import { InputRule, inputRules } from "@milkdown/kit/prose/inputrules";
-import { Plugin, type EditorState } from "@milkdown/kit/prose/state";
+import { Plugin, TextSelection, type EditorState } from "@milkdown/kit/prose/state";
 import { DOMSerializer, Fragment, Slice, type Node as ProseNode } from "@milkdown/kit/prose/model";
 import { canJoin, findWrapping } from "@milkdown/kit/prose/transform";
 import type { EditorView, NodeView, ViewMutationRecord } from "@milkdown/kit/prose/view";
@@ -20,6 +20,12 @@ const views = new WeakMap<Element, EditorView>();
 /** The editor view of a field's editable element (its `textbox`), for the tests' typing helper. */
 export function viewOf(element: Element): EditorView | undefined {
   return views.get(element);
+}
+
+/** Selects the whole document of an editor view and deletes it, for the tests' typing helper. */
+export function clearView(view: EditorView): void {
+  const { doc } = view.state;
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, 0, doc.content.size)).deleteSelection());
 }
 
 /** Whether a document holds nothing a developer typed: one empty paragraph. */
