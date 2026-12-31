@@ -93,7 +93,7 @@ const readJsonLines = <T,>(path: string): T[] =>
           }
         })
     : [];
-type AgentRecord = { event: string; pid: number; args: string[]; text?: string };
+type AgentRecord = { event: string; pid: number; args: string[]; cwd: string; text?: string };
 const records = () => readJsonLines<AgentRecord>(record);
 const starts = () => records().filter((r) => r.event === "start");
 const promptOf = (s: AgentRecord) => records().find((r) => r.event === "prompt" && r.pid === s.pid)?.text;
@@ -199,7 +199,8 @@ describe("level 2, usage.hold-at.turns", () => {
 describe("level 3, usage.hold-at.stop", () => {
   it("stops an agent at work at once, puts its task back to Ready, and resumes it after the reset saying why", async () => {
     withDb((db) => setSetting(db, "usage.hold-at", "90", { level: "user" }, { part: 3 }));
-    runs({ ...at(0.96, 4), limitsFirst: true, sleepMs: 30_000 }, { ask: "done?" });
+    // Either task may take either later plan: they start in the same poll.
+    runs({ ...at(0.96, 4), limitsFirst: true, sleepMs: 30_000 }, { ask: "done?" }, { ask: "done?" });
     // After the reset the stopped task and the one never started start in the same poll; its resumed process
     // boots late here, as on a loaded runner, so the other records its start first (task 464).
     process.env.FAKE_AGENT_RESUME_DELAY_MS = "300";
@@ -215,7 +216,10 @@ describe("level 3, usage.hold-at.stop", () => {
     expect(lines.filter((l) => l.includes("The 5-hour window is at 96%: every agent at work is stopped"))).toHaveLength(1);
     // After the reset, it resumes on its session with the prompt saying sameboard stopped it.
     await until(waitingFor(1), "the stopped task to resume after the reset", 10_000);
-    const resumed = starts()[1]!;
+    // Its start, found by its directory: the record keeps the order the processes reach it, not the launch order.
+    const ofOne = starts().filter((s) => s.cwd === join(work, "one"));
+    expect(ofOne).toHaveLength(2);
+    const resumed = ofOne[1]!;
     expect(resumed.args.includes("--resume")).toBe(true);
     expect(promptOf(resumed)).toBe(STOPPED_RESUME_PROMPT);
     await sleep(200);
