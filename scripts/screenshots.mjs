@@ -2357,11 +2357,11 @@ async function main(only) {
         const a = asks.find((x) => x.label === `${question}-1`);
         if (a !== undefined) Object.assign(a, { passedBy: { id: plan, project: "sameboard" }, recommendation: "Take 4748: it is free on every machine I checked, and the log names it." });
       })],
-      // Busy: Approve pressed on the hand-back, its request held in the browser: every control of its box disabled. Aborted after.
+      // Busy: Approve PR #263 pressed on the hand-back, its request held in the browser: every control of its box disabled. Aborted after.
       ["attention-busy", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
         let held;
-        await p.route((u) => u.pathname === `/api/tasks/${HANDBACK_ID}/messages`, (route) => void (held = route));
-        await box(p).getByRole("button", { name: "Approve" }).click();
+        await p.route((u) => u.pathname === `/api/tasks/${HANDBACK_ID}/approve`, (route) => void (held = route));
+        await box(p).getByRole("button", { name: "Approve PR #263", exact: true }).click();
         await frames(p);
         return async () => {
           await held?.abort().catch(() => {});
@@ -2400,7 +2400,7 @@ async function main(only) {
       ["attention-tall", `/attention?ask=${HANDBACK_ID}-1`, sized(WIDTH, 1200, asksMarks()), "window"],
       // Hover and focus.
       ["attention-hover-item", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator("[data-ask] button").nth(1).hover())],
-      ["attention-hover-toggle", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => p.locator(".approve-toggle").hover())],
+      ["attention-hover-toggle", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => box(p).locator(".approve-toggle").hover())],
       ["attention-hover-close", `/attention?ask=${HANDBACK_ID}-1`, asksMarks((p) => box(p).getByRole("button", { name: "Close task" }).hover())],
       ["attention-focus", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
         await p.locator("[data-ask] button").nth(1).focus();
@@ -2408,7 +2408,7 @@ async function main(only) {
         await p.keyboard.press("Shift+Tab");
       })],
       ["attention-focus-toggle", `/attention?ask=${HANDBACK_ID}-1`, asksMarks(async (p) => {
-        await p.locator(".approve-toggle").focus();
+        await box(p).locator(".approve-toggle").focus();
         await p.keyboard.press("Shift+Tab");
         await p.keyboard.press("Tab");
       })],
