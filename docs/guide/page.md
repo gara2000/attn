@@ -67,7 +67,7 @@ Every lane and each part of Needs you lists its cards highest priority first, th
 **New task** opens a form in a pop-up over the board (the board dimmed behind, not moved; ✕, Esc or Cancel close it, a click outside does not), what `sameboard task create` takes:
 
 - **Title**, optional: a short name for the card, at most 80 characters.
-- **Description**, Markdown, in a large box.
+- **Description**, Markdown, in a large box that formats as you type (`# ` makes a heading, `**bold**` bold, `- ` a list), and is stored as Markdown.
 - **Project**, the one the board shows to begin with (the default project when it shows all).
 - **Directory**, an absolute path (`~/` is your home).
   It suggests the directories the project's tasks already use, most recent first; there is no file browser.
@@ -177,7 +177,7 @@ The breadcrumb's **Board** returns to the board with the choices you had made, a
 A number that is not a task says "No such task", with "← Back to the board".
 Under the heading are the task's actions, a grid of equal buttons in two columns: the next step first (**Make ready** across the grid in Backlog, **Retry**, filled, with **Retry from scratch** beside it when Failed; the other states have none), then **Close as done** and **Drop** where they apply; the confirmation opens under the grid, across it, and a refusal shows beside what was attempted.
 The Description view shows the whole description, never clipped.
-While the task is open, **Edit**, at the view's top right (so a long description need not be scrolled), opens the whole text in a box, saved as `sameboard task edit --description` does; a blank one is refused and what you typed stays.
+While the task is open, **Edit**, at the view's top right (so a long description need not be scrolled), opens the whole text in a box that formats as you type and has the focus, saved as Markdown as `sameboard task edit --description` does, and a description you did not change is saved as it was; a blank one is refused and what you typed stays.
 **+ Add dependency**, under the dependencies, takes task names as the New task form does, with the same suggestions (without the task itself and those it already depends on), and the **×** at the right of a dependency's row, shown when the pointer or the keyboard is on the row, takes it off at once, without a confirmation: a Ready task held by it alone starts.
 Each changes only the tasks it names, so a dependency set meanwhile in the terminal stays; a refusal (an unknown task, itself, a circle) is shown as said.
 While the task is open, its message box is in the panel of what waits or under it, above the conversation and the activity (below).
@@ -359,6 +359,10 @@ The options:
 - `lead.conversation-limit` (for you or a project, the project's wins): the size in tokens, a whole number from 50000 to 1000000, default 300000, past which a lead's conversation is to be renewed.
   At the end of each run of a lead, sameboard keeps the size of its conversation; when it is over the limit at a wake for its slices, the lead is told once, after the events, to bring its Brief and its `In flight` up to date before the renewal, and a line in its conversation says so.
   The renewal itself comes with a later change: until then nothing is renewed.
+- `lead.wake-up` (for you or a project, the project's wins): `resume` or `fresh-when-cold`, default `resume`; how a lead is woken for its slices.
+  With `resume`, every wake-up resumes the lead's session, as before.
+  With `fresh-when-cold`, a wake-up that sameboard answers itself more than 55 minutes after the lead's last run starts a new session, which reads the lead's doc `Brief` (see [A lead's wake-up in a new session](leads.md#a-leads-wake-up-in-a-new-session)).
+  Turn it on for one lead with `sameboard config set lead.wake-up fresh-when-cold --project <name>`, and off again with `sameboard config unset lead.wake-up --project <name>`, at any time; it is read at each wake-up.
 - `agents.tasks-per-task` (for you or a project, the project's wins): how many tasks one task's agent may create with `create_task` and `file_triage` together, closed and dropped ones counted, a whole number from 1 to 1000, default 20.
   It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.

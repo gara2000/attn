@@ -95,7 +95,7 @@ test("an Attention task opens on Conversation, its open ask on the first screen;
   // Edit, at the view's top, holds the whole text.
   await page.evaluate(() => window.scrollTo(0, 0));
   await description.getByRole("button", { name: "Edit description" }).click();
-  await expect(description.getByRole("textbox", { name: "Description" })).toHaveValue(SIXTY.replaceAll("\n", "\n\n"));
+  await expect(description.getByRole("textbox", { name: "Description" })).toContainText("Row 60 of sixty.");
   await description.getByRole("button", { name: "Cancel" }).click();
 
   await views.getByRole("button", { name: /^Conversation/ }).click();
@@ -213,4 +213,39 @@ test("acting in the pinned left column never moves the window: the title's form,
   await expect(rail.getByRole("alert")).toBeInViewport({ ratio: 1 });
   expect(await y()).toBe(at);
   expect(await rail.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});
+
+test("a description is edited formatted and stored as Markdown", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const own = Number(/#(\d+)/.exec(daemon.sw("task", "create", "--type", "investigator", "--backlog", "Old text"))![1]);
+  await page.goto(`${daemon.url}/tasks/${own}`);
+  const description = page.getByRole("region", { name: "Description" });
+  await description.getByRole("button", { name: "Edit description" }).click();
+  const box = description.getByRole("textbox", { name: "Description" });
+  await expect(box).toBeFocused();
+  await typeInBox(box, "# Goal\n- one");
+  await expect(box.getByRole("heading", { name: "Goal" })).toBeVisible();
+  await expect(box.getByRole("listitem")).toHaveText("one");
+  await description.getByRole("button", { name: "Save" }).click();
+  await expect(description.getByRole("textbox")).toHaveCount(0);
+  await expect(description.getByRole("heading", { name: "Goal" })).toBeVisible();
+  expect(daemon.sw("task", "show", String(own))).toContain("# Goal\n\n- one");
+});
+
+test("a new task's description is typed formatted", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${daemon.url}/`);
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = page.getByRole("form", { name: "New task" });
+  const box = form.getByRole("textbox", { name: "Description (Markdown)" });
+  await typeInBox(box, "# Goal\n- one");
+  await expect(box.getByRole("heading", { name: "Goal" })).toBeVisible();
+  await form.getByLabel("Directory").fill(daemon.home);
+  await form.getByLabel("Type").selectOption("investigator");
+  await form.getByLabel("Backlog").check();
+  await form.getByRole("button", { name: "Create task" }).click();
+  await expect(form).toHaveCount(0);
+  const list = daemon.sw("task", "list");
+  const created = Number(/#?(\d+)\s+.*Goal/.exec(list)?.[1]);
+  expect(daemon.sw("task", "show", String(created))).toContain("# Goal\n\n- one");
 });

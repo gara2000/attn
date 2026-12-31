@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { MarkdownField } from "./MarkdownField.js";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, levelSettingsQuery, settingsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
 import { DEFAULT_PRIORITY, type Priority } from "../../src/core/priority.js";
@@ -104,17 +105,12 @@ export function NewTaskForm(props: {
             onChange={(e) => setTitle(e.target.value)}
           />
         </label>
-        <label className={LABEL}>
+        <div className={LABEL}>
           <span>
             Description <span className={HINT}>(Markdown)</span>
           </span>
-          <textarea
-            className={`${FIELD} min-h-36 resize-y font-mono text-[13px] leading-relaxed`}
-            value={description}
-            disabled={busy}
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </label>
+          <MarkdownField label="Description (Markdown)" className="field min-h-36" value={description} disabled={busy} onChange={setDescription} />
+        </div>
         <div className="grid grid-cols-1 gap-x-4 gap-y-4 sm:grid-cols-2">
           <label className={LABEL}>
             Project

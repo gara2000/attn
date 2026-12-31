@@ -13,14 +13,16 @@ import {
   listConversation,
   listOpenAsks,
   openDatabase,
+  readyTask,
   requestPause,
+  COLD_WAKE_MS,
   retryTask,
   tellTask,
   setSetting,
   waitsForLead,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
+import { CONFINED_LINE, freshSessionLine, freshSessionParagraph, freshWakePrompt, isFreshWake, AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
 import { jsonLines } from "./json-lines.js";
@@ -417,6 +419,212 @@ describe("a lead renewed at its conversation's limit, with the daemon (task 224)
     expect(eventsOf(4)[0]!.text).toContain("Carry on.");
     expect(records().some((r) => r.event === "compact")).toBe(false);
     expect(marks().told).not.toBeNull();
+  });
+});
+
+describe("a lead's cold wake-up can start a fresh session, with the daemon (kaizen#466)", () => {
+  const BRIEF = "# Brief\n\nWhat was agreed.\n\n## In flight\n\nThe slice is released.";
+  const WAITS = { ask: "waiting for #2", askKind: "waiting" };
+  // The lead scopes (its Brief written, with In flight), its slice asks, the lead is woken (its
+  // first wake after scoping) and passes the ask on, then waits: nothing wakes it until the
+  // developer has answered the slice and the slice asks again, which the test decides. Run 5 is that wake.
+  const ANSWERS = { calls: [{ name: "answer_task", arguments: { task: 2, text: "80 columns." } }], ...WAITS };
+  const AT_WORK = { sleepMs: 60_000 }; // the slice, resumed
+  const passedOn = () => until(() => notifications().length === 1, "the notification of the ask passed on");
+  const runs = (fifth: object = ANSWERS, more: object[] = [AT_WORK], brief = BRIEF) => [
+    { ...SCOPED, calls: [{ name: "doc_write", arguments: { title: "Brief", body: brief } }, ...SCOPED.calls] },
+    { ask: "Tabs or spaces?" },
+    { calls: [{ name: "pass_to_developer", arguments: { task: 2, recommendation: "Spaces, I think." } }], ...WAITS },
+    { ask: "And the width?" },
+    fifth,
+    ...more,
+  ];
+  const argsOf = (run: number) => records().find((r) => r.event === "start" && r.run === run)!.args!;
+  const after = (run: number, flag: string) => (argsOf(run).includes(flag) ? argsOf(run)[argsOf(run).indexOf(flag) + 1] : undefined);
+  const started = (n: number) => () => records().some((r) => r.event === "start" && r.run === n);
+  const waitingAsks = () => inDb((db) => listAsksForTask(db, 1).filter((a) => a.kind === "waiting"));
+  const systemLines = () => inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body));
+  const briefNumber = () => inDb((db) => (db.prepare("SELECT id FROM docs WHERE task_id = 1 AND title = 'Brief'").get() as { id: number }).id);
+  const on = () => inDb((db) => setSetting(db, "lead.wake-up", "fresh-when-cold", { level: "project", project: "default" }));
+  /** The lead's open ask made `ms` old: what stands for the end of its last run. */
+  const aged = (ms = COLD_WAKE_MS + 60_000) =>
+    inDb((db) => {
+      const r = db
+        .prepare("UPDATE messages SET created_at = ? WHERE task_id = 1 AND kind = 'question' AND NOT EXISTS (SELECT 1 FROM messages d WHERE d.answers = messages.id)")
+        .run(new Date(Date.now() - ms).toISOString());
+      expect(Number(r.changes)).toBe(1);
+    });
+  /** The lead waits on its second `waiting` ask, its first wake behind it, the slice's ask with the developer. */
+  async function waitsAgain(): Promise<void> {
+    await until(() => waitingAsks().length === 2 && inDb((db) => getTask(db, 1).state) === "attention" && ended(3)(), "the lead to wait again", 3);
+  }
+  /** The developer answers the slice, which asks again: what wakes the lead. */
+  const sliceAsksAgain = () => inDb((db) => tellTask(db, 2, "Spaces."));
+
+  it("a cold wake with the default setting runs with --resume, as today", async () => {
+    await start(runs());
+    await waitsAgain();
+    aged(5 * 60 * 60_000);
+    sliceAsksAgain();
+    await until(ended(5), "the lead's second wake", 2);
+    expect(after(5, "--resume")).toBe(after(3, "--resume"));
+    expect(argsOf(5)).not.toContain("--session-id");
+    expect(promptOf(5)).toBe(resumePrompt("waiting for #2", waitingAsks()[1]!.answer!));
+    expect(isFreshWake(waitingAsks()[1]!.answer!)).toBe(false);
+    expect(systemLines()).not.toContain(freshSessionLine());
+    await passedOn();
+  });
+
+  it("with fresh-when-cold, a cold wake starts a new session: --session-id with a new id, no --resume, and its first text is the fresh paragraph, the events and the lead's last answer", async () => {
+    on();
+    await start(runs());
+    await waitsAgain();
+    aged();
+    sliceAsksAgain();
+    await until(ended(5), "the lead's second wake", 2);
+    const first = after(1, "--session-id")!;
+    expect(after(3, "--resume")).toBe(first);
+    const fresh = after(5, "--session-id")!;
+    expect(fresh).toBeDefined();
+    expect(fresh).not.toBe(first);
+    expect(argsOf(5)).not.toContain("--resume");
+    expect(inDb((db) => getTask(db, 1).sessionId)).toBe(fresh);
+    // Its first text, whole.
+    const answer = waitingAsks()[1]!.answer!;
+    const ask = inDb((db) => listConversation(db, 2).find((m) => m.body === "Tabs or spaces?")!.id);
+    const answered = inDb((db) => listConversation(db, 2).find((m) => m.body === "Spaces.")!.id);
+    expect(promptOf(5)).toBe(`${freshWakePrompt(answer)}\n\n${CONFINED_LINE}`);
+    expect(promptOf(5)).toBe(
+      [
+        freshSessionParagraph(briefNumber()),
+        `${AUTOMATIC_ANSWER_START} 2 events on the tasks you lead since your last turn, oldest first.`,
+        "Event 1 of 2. The developer answered ask 2-1 (question) of default#2 (Add a tag) themselves, which you had passed on. Nothing to answer: take it into account, and correct the Brief if it changes what was agreed.\n\nThe ask:\nTabs or spaces?\n\nThe developer's answer:\nSpaces.",
+        "---",
+        "Event 2 of 2. default#2 (Add a tag) asked, kind `question` (ask 2-2):\n\nAnd the width?\n\nIt waits for you: answer it with `answer_task` or pass it on with `pass_to_developer`, task 2.",
+        "---",
+        `Your last answer to each task named above, written by an earlier session of yours:\n\ndefault#2 (Add a tag): you passed its ask 2-1 on to the developer (entry #${ask}) with this recommendation:\n> Spaces, I think.\nThe developer answered (entry #${answered}): their answer is in the events above.`,
+        "---",
+        "Handle each in order, as your routine says, then end your turn on `ask`, kind `waiting`, again.",
+        CONFINED_LINE,
+      ].join("\n\n"),
+    );
+    // Still sameboard's automatic answer, with its line in the conversation.
+    expect(answer.startsWith(AUTOMATIC_ANSWER_START)).toBe(true);
+    expect(systemLines()).toContain(freshSessionLine());
+    expect(said("Task 1: its wake-up is cold, so it starts a new session")()).toBe(true);
+    expect(records().some((r) => r.event === "compact")).toBe(false);
+    await passedOn();
+  });
+
+  it("with fresh-when-cold, a warm wake resumes", async () => {
+    on();
+    await start(runs());
+    await waitsAgain();
+    aged(COLD_WAKE_MS - 5 * 60_000);
+    sliceAsksAgain();
+    await until(ended(5), "the lead's second wake", 2);
+    expect(after(5, "--resume")).toBe(after(1, "--session-id"));
+    expect(argsOf(5)).not.toContain("--session-id");
+    expect(systemLines()).not.toContain(freshSessionLine());
+    await passedOn();
+  });
+
+  it("the first wake after scoping resumes, even cold", async () => {
+    on();
+    // The lead creates its slice and waits; the slice is released hours later.
+    await start([{ calls: [{ name: "doc_write", arguments: { title: "Brief", body: BRIEF } }, SCOPED.calls[0]], ...WAITS }, { ask: "Tabs or spaces?" }, ANSWERS, AT_WORK]);
+    await until(() => waitingAsks().length === 1 && inDb((db) => getTask(db, 1).state) === "attention" && ended(1)(), "the lead to wait");
+    aged();
+    inDb((db) => readyTask(db, 2));
+    await until(ended(3), "the lead's first wake", 2);
+    expect(after(3, "--resume")).toBe(after(1, "--session-id"));
+    expect(argsOf(3)).not.toContain("--session-id");
+    expect(systemLines()).not.toContain(freshSessionLine());
+  });
+
+  it("a Brief with no In flight section resumes, even cold", async () => {
+    on();
+    await start(runs(ANSWERS, [AT_WORK], "# Brief\n\nWhat was agreed."));
+    await waitsAgain();
+    aged();
+    sliceAsksAgain();
+    await until(ended(5), "the lead's second wake", 2);
+    expect(after(5, "--resume")).toBe(after(1, "--session-id"));
+    expect(systemLines()).not.toContain(freshSessionLine());
+    await passedOn();
+  });
+
+  it("the developer's own answer resumes, even cold: to the waiting ask, to a question of the lead's own, and a message to the paused lead", async () => {
+    on();
+    await start([...runs().slice(0, 3), { ask: "Which way?" }, AT_WORK, AT_WORK]);
+    await waitsAgain();
+    const first = after(1, "--session-id");
+    // The waiting ask, answered by the developer hours later.
+    aged();
+    inDb((db) => tellTask(db, 1, "Carry on."));
+    await until(ended(4), "the lead's run on the developer's answer");
+    expect(after(4, "--resume")).toBe(first);
+    expect(promptOf(4)).toContain("Carry on.");
+    // A question of its own, answered hours later.
+    await until(() => inDb((db) => getTask(db, 1).state) === "attention", "the lead to ask");
+    aged();
+    inDb((db) => tellTask(db, 1, "The first."));
+    await until(started(5), "the lead's run on the answer to its question");
+    expect(after(5, "--resume")).toBe(first);
+    // Paused at work, then told something hours later: a message, which resumes its session.
+    await until(() => records().some((r) => r.event === "prompt" && r.run === 5), "the lead to take its prompt");
+    inDb((db) => requestPause(db, 1));
+    await until(() => inDb((db) => getTask(db, 1).state) === "attention", "the lead to be paused");
+    inDb((db) => tellTask(db, 1, "Go on."));
+    await until(started(6), "the lead's run on the message");
+    expect(after(6, "--resume")).toBe(first);
+    for (const run of [4, 5, 6]) expect(argsOf(run)).not.toContain("--session-id");
+    expect(systemLines()).not.toContain(freshSessionLine());
+    await until(() => notifications().length === 2, "the notifications of the ask passed on and of the lead's question");
+  });
+
+  it("a fresh run stopped before its first prompt is started again without --resume, on an id Claude Code never took", async () => {
+    on();
+    await start(runs({ noPrompt: true }, [ANSWERS, AT_WORK]));
+    await waitsAgain();
+    aged();
+    sliceAsksAgain();
+    await until(started(5), "the fresh run to start", 2);
+    const never = after(5, "--session-id")!;
+    expect(argsOf(5)).not.toContain("--resume");
+    // The daemon stops: the run never took its prompt.
+    await daemon!.stop();
+    daemon = undefined;
+    expect(records().some((r) => r.event === "prompt" && r.run === 5)).toBe(false);
+    expect(inDb((db) => getTask(db, 1).state)).toBe("ready");
+    const again = await startDaemon({ pollMs: 20, pullRequestCheckMs: 60_000, print: (l) => lines.push(l), maxAgents: 1, noAskRetries: 0 });
+    if ("alreadyRunning" in again) throw new Error("daemon already running");
+    daemon = again.daemon;
+    await until(ended(6), "the fresh run started again");
+    const third = after(6, "--session-id")!;
+    expect(third).toBeDefined();
+    expect(third).not.toBe(never);
+    expect(third).not.toBe(after(1, "--session-id"));
+    expect(argsOf(6)).not.toContain("--resume");
+    expect(promptOf(6)).toBe(`${freshWakePrompt(waitingAsks()[1]!.answer!)}\n\n${CONFINED_LINE}`);
+    expect(inDb((db) => getTask(db, 1).sessionId)).toBe(third);
+    await passedOn();
+  });
+
+  it("a fresh run that took its prompt and failed is retried on its new session, resumed", async () => {
+    on();
+    await start(runs({ exit: 1 }, [ANSWERS, AT_WORK]));
+    await waitsAgain();
+    aged();
+    sliceAsksAgain();
+    await until(() => inDb((db) => getTask(db, 1).state) === "failed", "the fresh run to fail", 2);
+    const fresh = after(5, "--session-id")!;
+    expect(records().some((r) => r.event === "prompt" && r.run === 5)).toBe(true);
+    inDb((db) => retryTask(db, 1));
+    await until(ended(6), "the retry");
+    expect(after(6, "--resume")).toBe(fresh);
+    expect(argsOf(6)).not.toContain("--session-id");
+    await until(() => notifications().length === 2, "the notifications of the ask passed on and of the failure");
   });
 });
 

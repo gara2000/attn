@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { TaskView } from "./TaskView.js";
 import type { TaskCard, TaskDetail } from "./api.js";
+import { typeInto } from "./typing.js";
 
 const SINCE = "2026-11-27T12:00:00.000Z";
 type Ref = TaskDetail["dependsOn"][number];
@@ -217,7 +218,7 @@ describe("a task's dependencies", () => {
     await screen.findByRole("heading", { level: 1, name: "default#1" });
     // Both tasks are known now, so the next link changes the task without a "Loading…" in between.
     fireEvent.click(button("Edit description"));
-    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), { target: { value: "Meant for task 1" } });
+    await typeInto(await screen.findByRole("textbox", { name: "Description" }), "Meant for task 1");
     startAdding("99");
     fireEvent.click(screen.getByRole("link", { name: "default#2" }));
     await screen.findByRole("heading", { level: 1, name: "default#2" });

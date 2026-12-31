@@ -1,6 +1,6 @@
 {
   "name": "sameboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Sameboard is a local task workspace for you and your Claude Code agents: your tasks and theirs on one board.",
   "license": "MIT",
   "repository": {
@@ -45,6 +45,7 @@
     "prepack": "npm run build",
     "install-global": "f=$(npm pack --silent) && { npm install -g ./$f; s=$?; rm -f $f; exit $s; }",
     "screenshots": "node scripts/screenshots.mjs",
+    "demo": "node scripts/demo.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test -c e2e",
     "verify": "npm run build && npm run typecheck && npm test && npm run test:e2e && npm run check:package",

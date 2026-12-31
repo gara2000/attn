@@ -69,6 +69,13 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   `task-activity-waits` is a task in Attention on Activity (task 395): the second entry of `RUNS` has `activity: true` too, so that its run shows under the one line of what waits.
   Light and dark run at the same time, each in a process of its own with its own daemon and home, both stopped and removed however the run ends; what they print comes at the end, light's first, then one report.
   It waits for the page's answers from the daemon (`settle`) and for the next frame (`frames`), never a fixed delay, but for a CSS transition.
+- The walk-through in the README: `npm run demo [-- <directory>]` (`scripts/demo.mjs`; build first, `npx playwright install chromium` once, and `brew install ffmpeg webp` once).
+  It plays one scenario on the real page in a throwaway home with the fake agent and the fake `gh`, the daemon in its own process with its pull request check every second, and leaves `demo.webp` and `demo.webm` in the directory, default `docs/` (`docs/demo.webm` is ignored by git).
+  The scenario: your task and an agent's waiting for it, yours closed and the agent started, its doc read from the ask and a decision picked, a pull request sent back by a failed check, approved, merged once its checks pass.
+  Its captions and pointer are drawn by the script over the recorded page, through the CSSOM (the page's CSP refuses a `<style>`), and its only holds are a caption's reading time after the page shows what it says.
+  They are popovers in the top layer, shown again after each of the page's modal dialogs opens, so no dialog covers them.
+  It is never part of `npm test` or `npm run verify`.
+  Before a release it is run by hand, and the new `docs/demo.webp` is committed in the release's pull request.
 - Install a stable copy on your PATH: `npm run install-global` (build, `npm pack`, `npm install -g` the tarball).
   Agents never run it: upgrading the installed copy is the developer's action.
   `sameboard --version` says which build is installed.
@@ -168,6 +175,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   What only a lead may do reads `leads` on its type's entry (`isLead` in `src/core/task-types.ts`), never the type's name or its routine's key.
 - A lead's conversation size is read from the stream only in `src/daemon/channel.ts` (`size`), kept at a run's end on the lead's task (`conversation_tokens`) and compared with `lead.conversation-limit` at a wake for its slices in `wakeLead` (`src/core/index.ts`), which tells it once (`limit_told_at`); the texts are `conversationLimitParagraph` and `conversationLimitLine` in `src/daemon/messages.ts`.
   The lead is renewed at the next wake sameboard answers after that (`leadRenewal` there): the daemon's `run` writes `/compact` and `RENEWAL_INSTRUCTIONS` through `Channel.compact`, then the wake text with `renewedParagraph` first when it worked; the lines are `renewedLine` and `renewalFailedLine` in `src/daemon/messages.ts`.
+- A lead's wake can start a new session (task 466): whether it does is decided once, in `wakeLead` (`freshWake` in `src/core/index.ts`), and nowhere else, from the setting `lead.wake-up`, `COLD_WAKE_MS`, an earlier answered `waiting` ask and `hasInFlight` of its doc `Brief`.
+  The store marks such a wake only by its answer's second paragraph (`FRESH_SESSION_START`, read by `isFreshWake` in `src/daemon/messages.ts`), after the automatic first line, so `isAutomaticAnswer` still holds.
+  The daemon's `launch` splits what continues the task (`continues`) from what resumes its session (`resumes`): a fresh wake takes a new id from `renewSession` at each launch and runs with `--session-id`, and its answer is delivered only once its prompt is taken.
+  Its texts are `freshSessionParagraph`, `freshWakePrompt` and `freshSessionLine` in `src/daemon/messages.ts`; the lead's last answers are `lastLeadAnswers` in the core, cut to `MAX_LAST_ANSWER` where they are worded.
 - Settings are options listed as data in `src/core/settings.ts` (`SETTING_OPTIONS`) and values in the store's `settings` table, set with `config set <key> <value> [--project <name>]`.
   What acts for a task or at a level, and where it comes from, is `settingValue` there, and nowhere else.
   What notifies is read at each notification by `notifySettings` in `src/daemon/notify.ts`: `notify.enabled`, `notify.events`, `notify.command`.

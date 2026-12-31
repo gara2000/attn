@@ -4,7 +4,7 @@
 import { firstLine } from "./notify.js";
 import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
 import { HELD_LINE_START, NO_ASK_HELD_LINE_START, STOP_HELD_LINE_START } from "../core/index.js";
-import { commitLink, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type LeadEvent, type ToldThread } from "../core/index.js";
+import { COLD_WAKE_MS, commitLink, MAX_LAST_ANSWER, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type FreshWake, type LastLeadAnswer, type LeadEvent, type ToldThread } from "../core/index.js";
 
 /** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
 export function attachedLine(attachments: readonly Pick<Attachment, "name" | "kind" | "size">[]): string {
@@ -397,17 +397,78 @@ It waits for you: answer it with \`answer_task\` or pass it on with \`pass_to_de
 // first line says the developer did not write it.
 // When its conversation is over its limit (`limit`, told once), a last paragraph says
 // so, complete in itself: a running lead may still read the routine of its first run.
-export function leadWakeAnswer(events: readonly LeadEvent[], limit?: ConversationLimit): string {
+export function leadWakeAnswer(events: readonly LeadEvent[], limit?: ConversationLimit, fresh?: FreshWake): string {
   const n = events.length;
   const list = events.map((e, i) => `Event ${i + 1} of ${n}. ${leadEventText(e)}`).join("\n\n---\n\n");
-  const answer = `${AUTOMATIC_ANSWER_START} ${n === 1 ? "one event" : `${n} events`} on the tasks you lead since your last turn, oldest first.
+  const first = `${AUTOMATIC_ANSWER_START} ${n === 1 ? "one event" : `${n} events`} on the tasks you lead since your last turn, oldest first.`;
+  const last = "Handle each in order, as your routine says, then end your turn on `ask`, kind `waiting`, again.";
+  // A fresh wake (`lead.wake-up`): its paragraph right after the first line, where `isFreshWake`
+  // reads it, its last answers after the events, and never the limit's paragraph.
+  if (fresh !== undefined) {
+    return [first, freshSessionParagraph(fresh.brief), list, "---", lastAnswersText(fresh.lastAnswers), "---", last].join("\n\n");
+  }
+  const answer = `${first}
 
 ${list}
 
 ---
 
-Handle each in order, as your routine says, then end your turn on \`ask\`, kind \`waiting\`, again.`;
+${last}`;
   return limit === undefined ? answer : `${answer}\n\n${conversationLimitParagraph(limit)}`;
+}
+
+/** How the paragraph of a lead's wake that starts a new session begins: what marks such a wake, read by `isFreshWake`. */
+export const FRESH_SESSION_START = "This wake-up starts a new session:";
+
+// The paragraph of a lead's wake that starts a new session (`lead.wake-up` = `fresh-when-cold`),
+// right after the answer's first line: `brief` is the number of its task doc `Brief`.
+export function freshSessionParagraph(brief: number): string {
+  return `${FRESH_SESSION_START} your last run ended more than ${COLD_WAKE_MS / 60_000} minutes ago and \`lead.wake-up\` is \`fresh-when-cold\`, so nothing of your earlier conversation is here. You are the lead of this task, which you already scoped: its slices exist, and you were waiting for them. What you knew is in your doc \`Brief\` (doc ${brief}): before you handle any event below, read it whole with \`doc_read\`, its last section \`In flight\` above all, and take it as what you decided. After the events comes your last answer to each task they name, with its entry number: to read what came after it, call \`task_read\` with \`after\` that number. Then handle the events as your routine says for a lead that waits for its slices, not from its first step. Before you end your turn, bring \`In flight\` up to date with \`doc_edit\`: your next wake-up may start a new session too.`;
+}
+
+// A last answer's text quoted, cut to MAX_LAST_ANSWER characters, saying so with the entry to read it whole.
+function lastAnswerQuote(text: string, entry: number): string {
+  const cut = text.length > MAX_LAST_ANSWER;
+  const quote = (cut ? text.slice(0, MAX_LAST_ANSWER) : text).split("\n").map((line) => `> ${line}`.trimEnd()).join("\n");
+  return cut ? `${quote}\n(cut at ${MAX_LAST_ANSWER} characters: read entry #${entry} whole with \`task_read\`)` : quote;
+}
+
+// The section of a fresh wake after its events: the lead's last answer to each task they name.
+function lastAnswersText(answers: readonly LastLeadAnswer[]): string {
+  const items = answers.map(({ slice, last }) => {
+    const task = `${slice.project}#${slice.id} (${slice.title})`;
+    if (last === null) return `${task}: you have not answered it yet.`;
+    if (last.how === "answered") {
+      return `${task}: you answered its ask ${last.ask} (entry #${last.entry})${last.verdict === null ? "" : `, verdict \`${last.verdict}\``}:\n${lastAnswerQuote(last.text, last.entry)}`;
+    }
+    const passed = `${task}: you passed its ask ${last.ask} on to the developer (entry #${last.entry}) with this recommendation:\n${lastAnswerQuote(last.text, last.entry)}`;
+    if (last.developer === null) return `${passed}\nThe developer has not answered it yet.`;
+    if (last.developer.told) return `${passed}\nThe developer answered (entry #${last.developer.entry}): their answer is in the events above.`;
+    return `${passed}\nThe developer answered (entry #${last.developer.entry}):\n${lastAnswerQuote(last.developer.text, last.developer.entry)}`;
+  });
+  return `Your last answer to each task named above, written by an earlier session of yours:\n\n${items.join("\n\n")}`;
+}
+
+/**
+ * Whether an ask's answer is a lead's wake that starts a new session: sameboard's own, with the
+ * fresh-session paragraph as its second paragraph, there only (a slice's text quoted in an
+ * event cannot stand for it). The store marks such a wake only by this text.
+ */
+export function isFreshWake(answer: string): boolean {
+  return answer.startsWith(AUTOMATIC_ANSWER_START) && (answer.split("\n\n", 2)[1] ?? "").startsWith(FRESH_SESSION_START);
+}
+
+// The first line a lead's new session gets, from its wake's answer: the fresh-session
+// paragraph first, then the answer's own first line, its events and the rest. Never
+// `resumePrompt` (the new session asked nothing) nor `firstPrompt`.
+export function freshWakePrompt(answer: string): string {
+  const [first, paragraph, ...rest] = answer.split("\n\n");
+  return [paragraph, first, ...rest].join("\n\n");
+}
+
+// The line in a lead's conversation saying its wake started a new session.
+export function freshSessionLine(): string {
+  return `Woken in a new session: its last run ended more than ${COLD_WAKE_MS / 60_000} minutes before and \`lead.wake-up\` is \`fresh-when-cold\`, so its earlier conversation is not resumed and it reads its doc \`Brief\` first.`;
 }
 
 // The paragraph that tells a lead its conversation is over its limit, after the events of its wake.

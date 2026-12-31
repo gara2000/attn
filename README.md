@@ -7,6 +7,10 @@ Sameboard is a local task workspace for you and your Claude Code agents: your ta
 
 ![The Sameboard board in light: under Needs you, one agent's question and one of your tasks an agent waits for; in the lanes, your own tasks among the agents', a slice With lead under a lead with 2 of 5 slices done, and two approved pull requests in Merging, one "2nd to merge".](docs/board.png)
 
+![A walk-through of about a minute on the page: you add a task of your own and an agent's task that needs it, under Agents wait for you; you close yours and the agent starts; it writes its plan in a doc you open, and asks a decision you answer; its pull request fails CI and Sameboard sends it back to the agent by itself; you approve, the queue waits for its checks, merges it and the task closes.](docs/demo.webp)
+
+The walk-through is recorded by a script on sample data, with a stand-in agent in place of Claude Code (`npm run demo`).
+
 ## Three things to check
 
 - **One board.** Your tasks and your agents' are on the same board, and an agent's task that needs one of yours puts it under **Agents wait for you**, "waited for by" that task.
