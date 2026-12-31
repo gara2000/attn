@@ -406,7 +406,7 @@ describe("a card's menu", () => {
     priority: "medium", stateSince: new Date().toISOString(),
     triage: false, type: "builder", developer: false, waitedForBy: [],
     filedBy: null, seen: 0,
-    heldBy: [], dirChangeable: false, approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
+    heldBy: [], dirChangeable: false, dropLanes: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   });
   function renderBoard(tasks: TaskCard[]) {
     let location = "";

@@ -63,11 +63,14 @@ import type {
 } from "../../src/daemon/page.js";
 // Type-only: watch.ts reads files, which must not reach the browser's bundle.
 import type { Block } from "../../src/core/watch.js";
+// Type-only: the lanes a card can be dropped on (`dropLanes` on a card, `POST /api/tasks/<n>/drop`, ADR 0021).
+import type { BoardLane } from "../../src/core/moves.js";
 import { keyHeader } from "./key.js";
 
 export type {
   ActivityResponse,
   Block,
+  BoardLane,
   TypeDefinition,
   BrowserNotice,
   AttachmentSummary,

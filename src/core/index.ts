@@ -14,12 +14,14 @@ import { checkDecisions, composeAnswer, PicksError, readPicks, type Decision, ty
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, HUMAN_TYPES, isHuman, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
 import { customType, handsBackName, typeNames, typeRules, type TypeRules } from "./custom-types.js";
+import { dropRule, type BoardLane, type DropFacts } from "./moves.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
 export * from "./settings.js";
 export * from "./attachments.js";
 export * from "./priority.js";
+export * from "./moves.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -2194,6 +2196,62 @@ export function backlogTask(db: DatabaseSync, id: number): Task {
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, PUT_BACK_TO_BACKLOG_LINE);
     return toTask(row);
   });
+}
+
+/** A drop the matrix refuses (`dropRule` in moves.ts): its message is the matrix's sentence. */
+export class DropRefusedError extends Error {
+  constructor(why: string) {
+    super(why);
+    this.name = "DropRefusedError";
+  }
+}
+
+/** What the board already read for every task, so that `dropFacts` asks the store nothing more for these. */
+export interface DropKnown {
+  approved: ReadonlySet<number>;
+  withLead: ReadonlyMap<number, unknown>;
+  leading: ReadonlySet<number>;
+  waited: ReadonlyMap<number, unknown>;
+}
+
+// What the matrix needs to know of a task (`DropFacts`), read from what the core already has: its
+// state and type, "never started" as `dirChangeable` reads it (m4 of the Brief), the Attention
+// conditions (`WAITS_TO_MERGE`, `WAITS_FOR_LEAD`, `LEAD_WAITS`), `waitedForBy`, and for a human task
+// in the Backlog or Ready whether a dependency is not Done.
+export function dropFacts(db: DatabaseSync, task: Task, known?: DropKnown): DropFacts {
+  const developer = isHuman(task.type);
+  return {
+    state: task.state,
+    developer,
+    neverStarted: dirChangeable(task),
+    approved: known ? known.approved.has(task.id) : waitsToMerge(db, task.id),
+    withLead: known ? known.withLead.has(task.id) : waitsForLead(db, task.id) !== undefined,
+    leadWaiting: known ? known.leading.has(task.id) : leadWaits(db, task.id),
+    waited: (known?.waited ?? waitedForBy(db)).has(task.id),
+    held: developer && (task.state === "backlog" || task.state === "ready") && listDependencies(db, task.id).some((d) => d.state !== "done"),
+  };
+}
+
+// A drop on the Board (ADR 0021): the matrix's cell for the task and the lane (`dropRule`), then
+// its move through the core's existing function for it, which checks its own rules again; a cell
+// the matrix refuses throws `DropRefusedError` and changes nothing, and a refusal of that function
+// (a dependency holds the start, the task changed meanwhile) passes as it is.
+export function dropTask(db: DatabaseSync, id: number, to: BoardLane): Task {
+  const rule = dropRule(dropFacts(db, getTask(db, id)), to);
+  if (!rule.taken) throw new DropRefusedError(rule.why);
+  switch (rule.move) {
+    case "ready":
+      return readyTask(db, id);
+    case "backlog":
+      return backlogTask(db, id);
+    case "start":
+      return startTask(db, id);
+    case "retry":
+      return retryTask(db, id);
+    case "done":
+    case "dropped":
+      return closeTask(db, id, rule.move);
+  }
 }
 
 /** What a resumed run needs: the answered ask it carries to the agent. */
