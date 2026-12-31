@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { startSameboard, type Sameboard } from "./sameboard.js";
+import { startSameboard, type Sameboard, typeInBox } from "./sameboard.js";
 
 // Task 453: an answer sent from far down a long question is shown at once, the window brought to its top,
 // with the agent's message under it (newest first), not left on whatever the box's place now holds.
@@ -24,14 +24,14 @@ test("the window goes to the answer just sent, the agent's last message right un
   await page.goto(`${daemon.url}/tasks/${id}`);
   const callout = page.locator("[data-callout=attention]");
   await expect(callout).toContainText("First?", { timeout: 30_000 });
-  await callout.getByRole("textbox").fill("Go on");
+  await typeInBox(callout.getByRole("textbox"), "Go on");
   await callout.getByRole("button", { name: "Send", exact: true }).click();
 
   await expect(callout).toContainText("Line 60 of a long question.", { timeout: 30_000 });
   // Far down the long question, to reach its box.
   await callout.getByRole("textbox").scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(800);
-  await callout.getByRole("textbox").fill("Rename the file");
+  await typeInBox(callout.getByRole("textbox"), "Rename the file");
   await callout.getByRole("button", { name: "Send", exact: true }).click();
 
   const answer = page.locator(`[data-answer="${id}-2"]`);
