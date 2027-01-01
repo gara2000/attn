@@ -1038,8 +1038,10 @@ describe("Board drag (ADR 0021, task 479)", () => {
       expect(lane(name).classList.contains("drop-open"), name).toBe(false);
     }
     expect(lane("Backlog").className).not.toMatch(/drop-/);
-    // Closed's lanes are not targets of this slice, whatever the card's lanes say.
-    expect(lane("Done").className).not.toMatch(/drop-/);
+    // Closed's lanes and the docked bar's targets are read from the same field.
+    expect(lane("Done").classList.contains("drop-open")).toBe(true);
+    expect(screen.getByRole("group", { name: "Close by dropping" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Dropped" }).classList.contains("drop-open")).toBe(true);
     // The copy follows the pointer; the card's place stays marked.
     expect(document.querySelector("[data-drag-ghost]")).not.toBeNull();
     expect(cardOf(1).classList.contains("drag-source")).toBe(true);
@@ -1085,6 +1087,48 @@ describe("Board drag (ADR 0021, task 479)", () => {
     pickUp(1);
     release();
     expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), "ready");
+  });
+
+  it("shows the close bar during a drag only, its targets closed for a card the field does not let close", () => {
+    renderDrag();
+    expect(screen.queryByRole("group", { name: "Close by dropping" })).toBeNull();
+    pickUp(2);
+    expect(screen.getByRole("group", { name: "Done" }).classList.contains("drop-closed")).toBe(true);
+    expect(screen.getByRole("group", { name: "Dropped" }).classList.contains("drop-closed")).toBe(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Close by dropping" })).toBeNull();
+  });
+
+  it("asks to confirm a drop on Done, sending it only once confirmed; Cancel and Escape send nothing", async () => {
+    const onDrop = renderDrag();
+    pointAt(() => screen.queryByRole("group", { name: "Done" }));
+    pickUp(1);
+    release();
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Confirm close" }).textContent).toContain("Close default#1 as Done?");
+    // The click that ends a drag is swallowed until the next tick.
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog", { name: "Confirm close" })).toBeNull();
+    pickUp(1);
+    release();
+    fireEvent(screen.getByRole("dialog", { name: "Confirm close" }), new Event("cancel", { cancelable: true }));
+    expect(screen.queryByRole("dialog", { name: "Confirm close" })).toBeNull();
+    expect(onDrop).not.toHaveBeenCalled();
+    pickUp(1);
+    release();
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, close as Done" }));
+    expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), "done");
+  });
+
+  it("sends a drop on Dropped of a card the field does not let close at once, with no confirmation", () => {
+    const onDrop = renderDrag();
+    pointAt(() => screen.queryByRole("group", { name: "Dropped" }));
+    pickUp(2);
+    release();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 2 }), "dropped");
   });
 
   it("scrolls the window while the pointer is near its bottom edge", async () => {

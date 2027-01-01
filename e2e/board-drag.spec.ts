@@ -133,6 +133,102 @@ test("a drop on the card's own lane sends nothing and says nothing", async ({ pa
   daemon.sw("task", "close", id);
 });
 
+const bar = (page: Page) => page.getByRole("group", { name: "Close by dropping" });
+const target = (page: Page, name: "Done" | "Dropped") => bar(page).getByRole("group", { name, exact: true });
+const confirm = (page: Page, name: "Confirm close" | "Confirm drop") => page.getByRole("dialog", { name });
+
+test("the close bar shows during a drag, whether Closed shows or not, and is gone after", async ({ page }) => {
+  const id = created(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", "Barred", "y"));
+  await page.goto(daemon.url);
+  await expect(bar(page)).toHaveCount(0);
+  await pickUp(page, cardOf(page, id), lane(page, "Ready"));
+  await expect(bar(page)).toBeVisible();
+  await expect(target(page, "Done")).toHaveClass(/drop-open/);
+  await expect(target(page, "Dropped")).toHaveClass(/drop-open/);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(bar(page)).toHaveCount(0);
+  daemon.sw("task", "close", id);
+});
+
+test("an agent's Backlog card dropped on Done is closed once confirmed", async ({ page }) => {
+  const id = created(daemon.sw("task", "create", "--type", "investigator", "--backlog", "--dir", dir, "--title", "To close", "x"));
+  await page.goto(daemon.url);
+  await pickUp(page, cardOf(page, id), lane(page, "Ready"));
+  const done = (await target(page, "Done").boundingBox())!;
+  await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2, { steps: 6 });
+  await expect(target(page, "Done")).toHaveClass(/drop-over/);
+  await page.mouse.up();
+  const dialog = confirm(page, "Confirm close");
+  await expect(dialog).toContainText(`Close default#${id} as Done?`);
+  await expect(dialog).toContainText("To close");
+  expect(daemon.sw("task", "show", id)).toMatch(/^Task default#\d+ · backlog/);
+  await dialog.getByRole("button", { name: "Yes, close as Done" }).click();
+  await expect(cardOf(page, id)).toHaveCount(0);
+  expect(daemon.sw("task", "show", id)).toMatch(/^Task default#\d+ · done/);
+});
+
+test("a human Doing card dropped on Dropped is dropped once confirmed", async ({ page }) => {
+  const id = created(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", "To drop", "y"));
+  daemon.sw("task", "start", id);
+  await page.goto(daemon.url);
+  await pickUp(page, cardOf(page, id), lane(page, "Ready"));
+  const dropped = (await target(page, "Dropped").boundingBox())!;
+  await page.mouse.move(dropped.x + dropped.width / 2, dropped.y + dropped.height / 2, { steps: 6 });
+  await page.mouse.up();
+  const dialog = confirm(page, "Confirm drop");
+  await expect(dialog).toContainText(`Drop default#${id}? It closes as Dropped.`);
+  await dialog.getByRole("button", { name: "Yes, drop" }).click();
+  await expect(cardOf(page, id)).toHaveCount(0);
+  expect(daemon.sw("task", "show", id)).toMatch(/^Task default#\d+ · dropped/);
+});
+
+test("cancelling the confirmation, by its button or Escape, changes nothing", async ({ page }) => {
+  const id = created(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", "Kept", "y"));
+  await page.goto(daemon.url);
+  const drops: string[] = [];
+  page.on("request", (r) => r.url().includes("/drop") && drops.push(r.url()));
+  for (const how of ["button", "Escape"]) {
+    await pickUp(page, cardOf(page, id), lane(page, "Ready"));
+    const done = (await target(page, "Done").boundingBox())!;
+    await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2, { steps: 6 });
+    await page.mouse.up();
+    const dialog = confirm(page, "Confirm close");
+    await expect(dialog).toBeVisible();
+    if (how === "button") await dialog.getByRole("button", { name: "Cancel" }).click();
+    else await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(lane(page, "Backlog").locator(`li[data-task='${id}']`)).toBeVisible();
+  }
+  expect(drops).toEqual([]);
+  daemon.sw("task", "close", id);
+});
+
+test("with Closed shown, its Done and Dropped lanes take a drop with the same confirmation, and a Done card is refused on Dropped", async ({ page }) => {
+  const id = created(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", "Closed lane", "y"));
+  const old = created(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", "Already done", "y"));
+  daemon.sw("task", "close", old);
+  // Tall enough to see Closed's lanes beside the card, so that the pointer can reach them.
+  await page.setViewportSize({ width: 1280, height: 1800 });
+  await page.goto(`${daemon.url}/?closed=1`);
+  await expect(cardOf(page, old)).toBeVisible();
+  await dragTo(page, cardOf(page, id), lane(page, "Dropped"));
+  const dialog = confirm(page, "Confirm drop");
+  await expect(dialog).toContainText(`Drop default#${id}`);
+  await dialog.getByRole("button", { name: "Yes, drop" }).click();
+  await expect(lane(page, "Dropped").locator(`li[data-task='${id}']`)).toBeVisible();
+  // A Done card on Dropped: the daemon's sentence in the notice, no confirmation.
+  // Earlier flows' closed cards lengthen Closed: the card is brought into view, and held over itself until the bar's Dropped is reached.
+  await cardOf(page, old).scrollIntoViewIfNeeded();
+  await pickUp(page, cardOf(page, old), cardOf(page, old));
+  const dropped = (await target(page, "Dropped").boundingBox())!;
+  await page.mouse.move(dropped.x + dropped.width / 2, dropped.y + dropped.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await expect(notice(page)).toContainText("Not moved to Dropped");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(lane(page, "Done").locator(`li[data-task='${old}']`)).toBeVisible();
+});
+
 test("dragging near the window's bottom edge scrolls the Board", async ({ page }) => {
   const ids = Array.from({ length: 12 }, (_, i) => created(daemon.sw("task", "create", "--type", "human", "--backlog", "--dir", dir, "--title", `Tall ${i}`, "y")));
   await page.setViewportSize({ width: 1280, height: 600 });
@@ -140,7 +236,8 @@ test("dragging near the window's bottom edge scrolls the Board", async ({ page }
   const card = cardOf(page, ids[0]!);
   await pickUp(page, card, lane(page, "Ready"));
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  await page.mouse.move(640, 595, { steps: 4 });
+  // Away from the close bar, which sits at the window's centre and holds the scroll still.
+  await page.mouse.move(100, 595, { steps: 4 });
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
   await page.keyboard.press("Escape");
   await page.mouse.up();
@@ -162,7 +259,7 @@ test.describe("with an agent at work", () => {
     await busy.stop();
   });
 
-  test("an agent's Doing card dropped on Merging stays, the notice saying why; a Failed card dropped on Ready is retried", async ({ page }) => {
+  test("an agent's Doing card dropped on Merging stays, the notice saying why; a Failed card dropped on Ready is retried; the Doing card dropped on Done is refused with no confirmation", async ({ page }) => {
     const failed = created(busy.sw("task", "create", "--type", "investigator", "--dir", dir, "--title", "It failed", "x"));
     await expect.poll(() => busy.sw("task", "show", failed), { timeout: 30_000 }).toMatch(/^Task default#\d+ · failed/);
     const doing = created(busy.sw("task", "create", "--type", "investigator", "--dir", dir, "--title", "At work", "y"));
@@ -180,5 +277,15 @@ test.describe("with an agent at work", () => {
     await expect(notice(page)).toHaveCount(0);
     await expect(lane(page, "Ready").locator(`li[data-task='${failed}']`)).toBeVisible();
     await expect(page.getByRole("region", { name: "Failed" })).toHaveCount(0);
+    // The same card dropped on the close bar's Done: the daemon's sentence in the notice, no confirmation (task 480).
+    await pickUp(page, cardOf(page, doing), lane(page, "Ready"));
+    await expect(target(page, "Done")).toHaveClass(/drop-closed/);
+    const done = (await target(page, "Done").boundingBox())!;
+    await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2, { steps: 6 });
+    await page.mouse.up();
+    await expect(notice(page)).toContainText("Not moved to Done");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(lane(page, "Doing").locator(`li[data-task='${doing}']`)).toBeVisible();
   });
+
 });

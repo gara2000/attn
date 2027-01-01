@@ -12,9 +12,10 @@ import {
   type TaskTypeSummary,
 } from "./api.js";
 import { HeldLine } from "./Dependencies.js";
-import { DropNotice, laneMark, useBoardDrag, type Drag } from "./BoardDrag.js";
+import { CloseBar, DropNotice, laneMark, useBoardDrag, type Drag } from "./BoardDrag.js";
 import { HoldBanner } from "./Hold.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
+import { DropConfirm } from "./DropConfirm.js";
 import { StateIcon, type ColumnState } from "./stateColour.js";
 import { Check, MoreHorizontal, Plus } from "lucide-react";
 import { TaskActions, useDismiss } from "./TaskActions.js";
@@ -407,7 +408,7 @@ function plainCardsOf(all: TaskCard[], column: Column["state"]): TaskCard[] {
 
 /** A lane of In flight or Closed: its icon, name and count, then its cards, or "No tasks". */
 function Lane({ column, cards, now, types, drag, dragged }: { column: Column; cards: TaskCard[]; now: number; types?: TaskTypeSummary[]; drag?: CardDrag; dragged?: Drag | null }) {
-  const target = drag !== undefined && column.state !== "done" && column.state !== "dropped";
+  const target = drag !== undefined;
   return (
     <section aria-label={column.title} data-state={column.state} data-drop-lane={target ? column.state : undefined} className={`lane ${laneMark(dragged ?? null, column.state)}`}>
       <h3 className="flex items-center gap-2 px-1 pb-2 text-sm font-semibold text-ink-strong">
@@ -461,7 +462,7 @@ export function Board({
   /** Makes a drop (`POST /api/tasks/<n>/drop`), throwing the daemon's refusal; without it, no card is dragged. */
   onDrop?: (task: TaskCard, to: BoardLane) => Promise<unknown>;
 }) {
-  const { drag: dragged, refusal, dismiss, onCard } = useBoardDrag(onDrop ?? (() => Promise.resolve()));
+  const { drag: dragged, refusal, closing, confirmClosing, cancelClosing, dismiss, onCard } = useBoardDrag(onDrop ?? (() => Promise.resolve()));
   const drag: CardDrag | undefined = onDrop === undefined ? undefined : { source: dragged?.task.id, onCard };
   const of = (columns: Column[]) =>
     columns
@@ -514,6 +515,8 @@ export function Board({
         </div>
       </section>
       {refusal !== null && <DropNotice refusal={refusal} onDismiss={dismiss} />}
+      {dragged !== null && <CloseBar drag={dragged} />}
+      {closing !== null && <DropConfirm closing={closing} onConfirm={confirmClosing} onCancel={cancelClosing} />}
       {showClosed && (
         <section ref={closedRef} aria-label="Closed" className="mt-6">
           <SectionHeading name="Closed" count={closed.reduce((n, { cards }) => n + cards.length, 0)} />

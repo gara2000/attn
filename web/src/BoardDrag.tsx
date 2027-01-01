@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { X } from "lucide-react";
 import type { BoardLane, TaskCard } from "./api.js";
+import { StateIcon } from "./stateColour.js";
 
 // Dragging a card between the Board's lanes (ADR 0021, decision 3): hand-written pointer events, no library and no
 // browser drag-and-drop. Which lanes take a card is the daemon's (`dropLanes` on each card); why one refuses is the
@@ -12,21 +13,27 @@ export const DRAG_THRESHOLD = 5;
 export const SCROLL_ZONE = 48;
 const SCROLL_STEP = 20;
 
-/** The lanes this slice drops on: every lane of the Board but Closed's, which S4 adds (with its docked bar). */
+/** The lanes a card is dropped on: every lane of the Board, and Done and Dropped (Closed's lanes and the docked bar). */
 export function dropTarget(lane: string | null | undefined): BoardLane | null {
-  if (lane === null || lane === undefined || lane === "done" || lane === "dropped") return null;
-  return ["backlog", "ready", "doing", "withLead", "merging", "attention", "failed", "waited"].includes(lane) ? (lane as BoardLane) : null;
+  if (lane === null || lane === undefined) return null;
+  return ["backlog", "ready", "doing", "withLead", "merging", "attention", "failed", "waited", "done", "dropped"].includes(lane) ? (lane as BoardLane) : null;
 }
 
+type Over = { lane: BoardLane; title: string; bar: boolean };
+
 /** The lane under a point: the nearest element marked `data-drop-lane`, with the name the Board shows for it. */
-function laneAt(x: number, y: number): { lane: BoardLane; title: string } | null {
+function laneAt(x: number, y: number): Over | null {
   const element = document.elementFromPoint?.(x, y)?.closest<HTMLElement>("[data-drop-lane]");
   const lane = dropTarget(element?.dataset.dropLane);
-  return element === null || element === undefined || lane === null ? null : { lane, title: element.getAttribute("aria-label") ?? lane };
+  return element === null || element === undefined || lane === null
+    ? null
+    : { lane, title: element.getAttribute("aria-label") ?? lane, bar: element.closest("[data-close-bar]") !== null };
 }
 
 /** A card being dragged: the task, the lane it is drawn in, and the lane under the pointer. */
 export type Drag = { task: TaskCard; from: BoardLane; over: BoardLane | null };
+/** A drop on Done or Dropped waiting for its confirmation: the task and the lane. */
+export type Closing = { task: TaskCard; lane: "done" | "dropped" };
 /** A refused drop: the task, the lane's name, and the daemon's sentence. */
 export type DropRefusal = { task: TaskCard; lane: string; reason: string };
 
@@ -43,7 +50,7 @@ type Gesture = {
   offsetX: number;
   offsetY: number;
   ghost: HTMLElement | null;
-  over: { lane: BoardLane; title: string } | null;
+  over: Over | null;
   frame: number;
 };
 
@@ -54,10 +61,15 @@ type Gesture = {
 export function useBoardDrag(send: (task: TaskCard, to: BoardLane) => Promise<unknown>) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const [refusal, setRefusal] = useState<DropRefusal | null>(null);
+  const [closing, setClosing] = useState<Closing | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const sendRef = useRef(send);
   sendRef.current = send;
   const detach = useRef<() => void>(() => {});
+
+  const drop = useCallback((task: TaskCard, lane: BoardLane, title: string) => {
+    sendRef.current(task, lane).catch((err: unknown) => setRefusal({ task, lane: title, reason: err instanceof Error ? err.message : String(err) }));
+  }, []);
 
   const end = useCallback(() => {
     const g = gesture.current;
@@ -108,6 +120,11 @@ export function useBoardDrag(send: (task: TaskCard, to: BoardLane) => Promise<un
       const scroll = () => {
         const g = gesture.current;
         if (g === null || g.ghost === null) return;
+        // Over the docked close bar the window stays still, so that aiming at Done or Dropped does not move the Board.
+        if (g.over?.bar === true) {
+          g.frame = requestAnimationFrame(scroll);
+          return;
+        }
         const bar = Math.max(0, document.querySelector("[data-board-bar]")?.getBoundingClientRect().bottom ?? 0);
         const down = g.y - (window.innerHeight - SCROLL_ZONE);
         const up = bar + SCROLL_ZONE - g.y;
@@ -179,9 +196,12 @@ export function useBoardDrag(send: (task: TaskCard, to: BoardLane) => Promise<un
         setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 0);
         // Outside every lane, or on the lane it is drawn in (m2): nothing is sent, nothing said.
         if (over === null || over.lane === g.from) return;
-        sendRef.current(g.task, over.lane).catch((err: unknown) =>
-          setRefusal({ task: g.task, lane: over.title, reason: err instanceof Error ? err.message : String(err) }),
-        );
+        // A closing the daemon's field lists waits for its confirmation; any other drop is sent, so that a refusal is the daemon's sentence.
+        if ((over.lane === "done" || over.lane === "dropped") && g.task.dropLanes.includes(over.lane)) {
+          setClosing({ task: g.task, lane: over.lane });
+          return;
+        }
+        drop(g.task, over.lane, over.title);
       };
 
       const key = (ev: KeyboardEvent) => {
@@ -210,10 +230,17 @@ export function useBoardDrag(send: (task: TaskCard, to: BoardLane) => Promise<un
         detach.current = () => {};
       };
     },
-    [end],
+    [end, drop],
   );
 
-  return { drag, refusal, dismiss: useCallback(() => setRefusal(null), []), onCard };
+  const cancelClosing = useCallback(() => setClosing(null), []);
+  const confirmClosing = useCallback(() => {
+    if (closing === null) return;
+    setClosing(null);
+    drop(closing.task, closing.lane, closing.lane === "done" ? "Done" : "Dropped");
+  }, [closing, drop]);
+
+  return { drag, refusal, closing, confirmClosing, cancelClosing, dismiss: useCallback(() => setRefusal(null), []), onCard };
 }
 
 /** How a lane is marked while a card is dragged: open when the card's `dropLanes` holds it, else closed, its own lane unmarked; and whether the pointer is over it. */
@@ -247,6 +274,21 @@ export function DropNotice({ refusal, onDismiss }: { refusal: DropRefusal; onDis
       <button type="button" aria-label="Dismiss" className="-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-(--radius-control) text-ink-muted hover:bg-sunken hover:text-ink-strong" onClick={onDismiss}>
         <X aria-hidden="true" className="size-4" />
       </button>
+    </div>
+  );
+}
+
+
+/** The bar docked at the bottom of the window while a card is dragged: Done and Dropped, each marked open or closed for the card. */
+export function CloseBar({ drag }: { drag: Drag }) {
+  return (
+    <div role="group" aria-label="Close by dropping" data-close-bar className="close-bar">
+      {(["done", "dropped"] as const).map((lane) => (
+        <div key={lane} role="group" aria-label={lane === "done" ? "Done" : "Dropped"} data-drop-lane={lane} className={`close-target ${laneMark(drag, lane)}`}>
+          <StateIcon state={lane} />
+          {lane === "done" ? "Done" : "Dropped"}
+        </div>
+      ))}
     </div>
   );
 }
