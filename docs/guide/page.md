@@ -128,7 +128,11 @@ A card can also be dragged to the lane of the state you mean, with the mouse (AD
   It stays until you close it (✕) or start another drag.
 - Escape, or letting go outside every lane, ends the drag and changes nothing; letting go on the card's own lane does nothing.
 - Dragging near the window's top or bottom edge scrolls the board.
-- Done and Dropped do not take a drop yet: close a task from its menu.
+- While you drag, a bar appears at the bottom of the window with two targets, Done and Dropped, whether Closed is shown or not, and goes when the drag ends.
+  Dropped on one the card can close to, it opens a confirmation naming the task, as the menu's does; Yes closes it, Cancel or Escape changes nothing.
+  With Closed shown, its Done and Dropped lanes take the drop too, with the same confirmation.
+  A card that cannot be closed (an agent's task at work, a closed task) is refused in the notice, with no confirmation.
+- Over the bar the board does not scroll.
 - Dragging is for the mouse only: on the keyboard, or by touch, the ⋯ menu makes every move.
 
 ## The task page

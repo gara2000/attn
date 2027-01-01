@@ -2374,6 +2374,32 @@ async function main(only) {
           await after.mouse.move(0, 0);
         };
       }, "window"],
+      // The bar docked at the bottom while a card is dragged (task 480, S4): the card held over its Done target.
+      ["board-drag-close", "/", async (page) => {
+        await boardDrag(page, page.locator("li[data-task]").filter({ hasText: "Website typography" }), "Ready");
+        const done = await page.getByRole("group", { name: "Close by dropping" }).getByRole("group", { name: "Done", exact: true }).boundingBox();
+        // At the target's lower edge, so that the copy of the card hangs below the bar and leaves its two targets readable.
+        await page.mouse.move(done.x + done.width / 2, done.y + done.height - 6, { steps: 8 });
+        await frames(page);
+        return async (after) => {
+          await after.keyboard.press("Escape");
+          await after.mouse.up();
+          await after.mouse.move(0, 0);
+        };
+      }, "window"],
+      // The same card released over Done: the confirmation, the Board dimmed behind it.
+      ["board-drag-confirm", "/", async (page) => {
+        await boardDrag(page, page.locator("li[data-task]").filter({ hasText: "Website typography" }), "Ready");
+        const done = await page.getByRole("group", { name: "Close by dropping" }).getByRole("group", { name: "Done", exact: true }).boundingBox();
+        await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2, { steps: 8 });
+        await page.mouse.up();
+        await page.getByRole("dialog", { name: "Confirm close" }).waitFor();
+        await frames(page);
+        return async (after) => {
+          await after.getByRole("button", { name: "Cancel" }).click();
+          await after.mouse.move(0, 0);
+        };
+      }, "window"],
       // An agent's card at work dropped on Merging: the daemon refuses, and its sentence shows in the notice, the card in Doing.
       ["board-drag-refused", "/", async (page) => {
         await boardDrag(page, page.locator(`li[data-task='${doing}']`), "Merging");
