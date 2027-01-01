@@ -46,8 +46,12 @@ The lead reads the slice and its Brief, then:
 
 - a `question`: it answers from the Brief, citing the line, or on its own judgement when the choice stays inside the slice and is cheap to undo; otherwise it passes it on.
 - a `plan`: it approves a plan that fits the slice's contract, and passes on one that holds something the contract did not foresee.
+  Before either, it sends the slice its corrections itself, twice at most: on a plan it approves, only those resting on the contract, the Brief or a written rule of the repository, or a detail inside the slice; on a plan that comes to you anyway, every correction it would otherwise have recommended.
+  A plan passed on then lists the corrections the lead sent, says which were its own judgement, so that you can reverse one, and which are still not made.
+  A choice the contract reserved to you, a change to a criterion, the scope or a recorded decision, and a plan whose whole approach it doubts come to you with nothing sent first.
 - a `handback`: it checks each acceptance criterion against the pull request; it sends the work back to the slice's agent when one is unmet or unproved, and otherwise passes it on with what it checked.
   It checks by reading what the slice gives, never building or running the slice's work, and says so when it passes the work on.
+  It also sends back work that does not follow a written rule of the repository; its other remarks stay in its recommendation.
 
 An answer of the lead's shows as `Answered by lead default#8` in `sameboard task show` and `sameboard ask show`, and the slice's agent is told it is its lead's answer, not yours.
 An ask passed on is in your queue from then, and you are notified then: `sameboard ask list`, `ask show` and `task show` print `Passed on by lead default#8, who recommends:` and its recommendation above the question.
