@@ -516,6 +516,32 @@ describe("writing a doc", () => {
   });
 });
 
+describe("leaving a doc being written", () => {
+  /** The browser asking whether the page may be closed, reloaded or left: true when the page asks to be kept. */
+  const asksToStay = () => {
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  };
+
+  it("asks the browser to warn before the page is closed once something is typed, never before", async () => {
+    open("/docs/2/edit");
+    await fieldReady(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    expect(asksToStay()).toBe(false);
+    await typeInto(textBox(), " More.");
+    expect(asksToStay()).toBe(true);
+  });
+
+  it("stays on the editor, with what was typed, when another screen is picked", async () => {
+    open("/docs/2/edit");
+    await fieldReady(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    await typeInto(textBox(), " More.");
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    expect(address()).toBe("/docs/2/edit");
+    expect(await boxText()).toContain("More.");
+  });
+});
+
 describe("task docs on the task page", () => {
   it("edits a task doc and comes back to the task", async () => {
     open("/tasks/12");
