@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  addProject,
   closeTask,
   createTask,
   getTask,
@@ -27,6 +28,8 @@ import {
 import { TRANSIENT_RETRIES, TRANSIENT_WAITS_MS, startDaemon, type Daemon } from "../src/daemon/index.js";
 import { HELD_RESUME_PROMPT, NETWORK_RETRY_PROMPT, heldLine, CONFINED_LINE, freshSessionLine, freshSessionParagraph, freshWakePrompt, isFreshWake, AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
+import { agentInstructions } from "../src/daemon/instructions.js";
+import { RULES_HEADING } from "../src/daemon/instructions/rules.js";
 import { removeHome } from "./remove-home.js";
 import { jsonLines } from "./json-lines.js";
 
@@ -131,6 +134,37 @@ const SCOPED = {
 };
 
 describe("a lead and its slice, with the daemon", () => {
+  it("tells a lead and its slice each the rules of its own task's scope", async () => {
+    inDb((db) => {
+      addProject(db, "other");
+      setSetting(db, "rules", "Never mention sameboard outside it", { level: "user" });
+      setSetting(db, "rules", "Rule of the default project", { level: "project", project: "default" });
+      setSetting(db, "rules", "Rule of the other project", { level: "project", project: "other" });
+    });
+    await start([
+      {
+        calls: [
+          { name: "create_task", arguments: { title: "Add a tag", description: "the contract", type: "investigator", project: "other" } },
+        ],
+        ask: "waiting for #2",
+        askKind: "waiting",
+      },
+      { ask: "Tabs or spaces?" },
+    ]);
+    // ready_task reaches the lead's own project only: the slice, in another, is made Ready here.
+    await until(ended(1), "the lead's first run");
+    inDb((db) => readyTask(db, 2));
+    await until(ended(2), "the slice's run");
+    const prompt = (n: number) => {
+      const args = records().find((r) => r.event === "start" && r.run === n)!.args!;
+      return args[args.indexOf("--append-system-prompt") + 1]!;
+    };
+    const rules = (...r: string[]) => `\n\n${RULES_HEADING}\n\n${r.map((x) => `- ${x}`).join("\n")}`;
+    expect(prompt(1)).toBe(`${agentInstructions("lead", null, false)}${rules("Never mention sameboard outside it", "Rule of the default project")}`);
+    expect(inDb((db) => getTask(db, 2).project)).toBe("other");
+    expect(prompt(2)).toBe(`${agentInstructions("investigator", null, false)}${rules("Never mention sameboard outside it", "Rule of the other project")}`);
+  });
+
   it("wakes the lead with the slice's ask, which is not the developer's; the lead's answer resumes the slice, marked as its lead's; nothing is notified", async () => {
     await start([
       SCOPED,

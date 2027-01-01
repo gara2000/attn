@@ -44,6 +44,10 @@ import {
   MCP_SERVER_NOTICE,
   WORKTREE_SETUP_NOTICE,
   taskMcpServers,
+  taskRules,
+  MAX_RULE,
+  MAX_RULES,
+  type SettingPlace,
 } from "../src/core/index.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -102,13 +106,13 @@ describe("the list of options", () => {
   });
 
   it("has model and permissions at the user, repository and project levels, model with SAMEBOARD_MODEL, model.<type> for each type, agents.max, keep-awake and page.conversation-order at the user level", () => {
-    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...AGENT_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "lead.wake-up", "agents.tasks-per-task", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "review.conflicts", "review.handback-checks", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
+    expect(SETTING_OPTIONS.map((o) => o.key)).toEqual(["model", ...AGENT_TYPES.map((t) => `model.${t.name}`), "plan.approval", "lead.conversation-limit", "lead.wake-up", "agents.tasks-per-task", "rules", "agents.max", "keep-awake", "usage.hold-at", "usage.hold-at-weekly", "notify.enabled", "notify.events", "phone.asks", "notify.command", "ci.nudges", "review.comments", "review.conflicts", "review.handback-checks", "merge.checks-time-limit", "merge.method", "worktree.base", "worktree.setup", "page.conversation-order", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "task.start", "project.dir"]);
     expect(SETTING_OPTIONS[0]).toMatchObject({ levels: ["user", "repository", "project"], variable: "SAMEBOARD_MODEL", default: null });
     for (const o of SETTING_OPTIONS.slice(1, SETTING_OPTIONS.findIndex((o) => o.key === "permissions"))) {
       if (o.key === "ci.nudges" || o.key === "review.comments" || o.key === "review.conflicts" || o.key === "review.handback-checks") expect(o.levels).toEqual(["user", "repository"]);
       else if (o.key === "merge.checks-time-limit" || o.key === "merge.method" || o.key === "worktree.base" || o.key === "worktree.setup") expect(o.levels).toEqual(["repository"]);
       else if (o.key === "lead.conversation-limit" || o.key === "lead.wake-up" || o.key === "agents.tasks-per-task" || o.key === "phone.asks") expect(o.levels).toEqual(["user", "project"]);
-      else if (o.key !== "plan.approval") expect(o.levels).toEqual(["user"]);
+      else if (o.key !== "plan.approval" && o.key !== "rules") expect(o.levels).toEqual(["user"]);
     }
     expect(settingOption("ci.nudges")).toMatchObject({ kind: "number", range: { min: 0, max: 10 }, default: 3 });
     expect(settingOption("lead.conversation-limit")).toMatchObject({ kind: "number", range: { min: 50_000, max: 1_000_000 }, default: 300_000, group: "Agents" });
@@ -411,7 +415,7 @@ describe("the value that acts", () => {
 
   it("lists every option of a level", () => {
     expect(listSettings(db, USER).map((s) => s.option.key)).toEqual(SETTING_OPTIONS.filter((o) => o.levels.includes("user")).map((o) => o.key));
-    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "plan.approval", "lead.conversation-limit", "lead.wake-up", "agents.tasks-per-task", "phone.asks", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
+    expect(listSettings(db, DEMO).map((s) => s.option.key)).toEqual(["model", "plan.approval", "lead.conversation-limit", "lead.wake-up", "agents.tasks-per-task", "rules", "phone.asks", "permissions", "permissions.hosts", "permissions.read", "permissions.write", "permissions.mcp-servers", "project.dir"]);
     expect(() => listSettings(db, { level: "project", project: "nope" })).toThrow(UnknownProjectError);
   });
 });
@@ -462,6 +466,7 @@ describe("repositories", () => {
     expect(listSettings(db, ACME).map((s) => [s.option.key, s.setting.value])).toEqual([
       ["model", "opus"],
       ["plan.approval", "when-needed"],
+      ["rules", []],
       ["ci.nudges", 3],
       ["review.comments", true],
       ["review.conflicts", false],
@@ -836,5 +841,89 @@ describe("the MCP servers named for confined agents (ADR 0013, decision 4; busin
       { entry: "b", origin: { kind: "project", project: "demo" } },
       { entry: "a", origin: { kind: "user", key: SERVERS } },
     ]);
+  });
+});
+
+describe("the developer's rules for agents (rules-support#482)", () => {
+  const RULES = "rules";
+  const refusal = (text: string, place: SettingPlace = USER) => {
+    try {
+      setSetting(db, RULES, text, place);
+    } catch (err) {
+      expect(err).toBeInstanceOf(SettingValueError);
+      return (err as Error).message;
+    }
+    throw new Error(`${text} was not refused`);
+  };
+
+  it("is a list of rules at the user, repository and project levels, under Agents, with no variable", () => {
+    expect(settingOption(RULES)).toMatchObject({ kind: "list", entries: { kind: "rule" }, default: [], levels: ["user", "repository", "project"], group: "Agents" });
+    expect(settingOption(RULES).variable).toBeUndefined();
+    expect(settingValue(db, RULES, USER)).toEqual({ value: [], origin: { kind: "default" } });
+    expect(valueText(settingOption(RULES), [])).toBe("none");
+  });
+
+  it("adds and removes one rule at each level, trimmed, keeping its words and case", () => {
+    expect(setSetting(db, RULES, "  Never mention sameboard outside it  ", USER)).toEqual(["Never mention sameboard outside it"]);
+    expect(setSetting(db, RULES, "Write pull requests in English", DEMO)).toEqual(["Write pull requests in English"]);
+    expect(setSetting(db, RULES, "Use conventional commits", ACME)).toEqual(["Use conventional commits"]);
+    expect(() => setSetting(db, RULES, "Write pull requests in English", DEMO)).toThrow(EntryPresentError);
+    expect(unsetSetting(db, RULES, DEMO, "Write pull requests in English")).toBe(true);
+    expect(listEntries(db, RULES, DEMO)).toEqual([{ entry: "Never mention sameboard outside it", origin: { kind: "user", key: RULES } }]);
+    expect(() => unsetSetting(db, RULES, DEMO, "Write pull requests in English")).toThrow(EntryAbsentError);
+  });
+
+  it("refuses a rule of several lines, an empty one and one over 500 characters, naming the limit", () => {
+    const limit = `rules takes a rule of one line, of 1 to ${MAX_RULE} characters: this one`;
+    expect(MAX_RULE).toBe(500);
+    expect(refusal("first line\nsecond line")).toBe(`${limit} has several lines.`);
+    expect(refusal("   ")).toBe(`${limit} is empty.`);
+    expect(refusal("x".repeat(501))).toBe(`${limit} has 501.`);
+    expect(setSetting(db, RULES, "x".repeat(500), USER)).toEqual(["x".repeat(500)]);
+  });
+
+  it("refuses a 21st rule at one level, counted at the level written, naming the limit", () => {
+    expect(MAX_RULES).toBe(20);
+    for (let i = 1; i <= 20; i++) setSetting(db, RULES, `rule ${i}`, USER);
+    expect(refusal("rule 21")).toBe("rules holds at most 20 rules at one level: remove one before adding another.");
+    // Another level has its own twenty.
+    expect(setSetting(db, RULES, "rule 21", DEMO)).toEqual(["rule 21"]);
+    // Other lists have no count.
+    for (let i = 1; i <= 21; i++) setSetting(db, "permissions.hosts", `h${i}.dev`, USER);
+    expect(settingValue(db, "permissions.hosts", USER).value).toHaveLength(21);
+  });
+
+  it("reads rules user, then project, then repository, a rule at two levels once at its first level", () => {
+    setSetting(db, RULES, "repo rule", ACME);
+    setSetting(db, RULES, "project rule", DEMO);
+    setSetting(db, RULES, "shared rule", DEMO);
+    setSetting(db, RULES, "user rule", USER);
+    setSetting(db, RULES, "shared rule", ACME);
+    setSetting(db, RULES, "user second", USER);
+    expect(taskRules(db, task("builder", null, "demo", "acme/demo"))).toEqual([
+      { entry: "user rule", origin: { kind: "user", key: RULES } },
+      { entry: "user second", origin: { kind: "user", key: RULES } },
+      { entry: "project rule", origin: { kind: "project", project: "demo" } },
+      { entry: "shared rule", origin: { kind: "project", project: "demo" } },
+      { entry: "repo rule", origin: { kind: "repository", repository: "acme/demo" } },
+    ]);
+    // A task outside the project and the repository: the user's alone.
+    expect(taskRules(db, task("builder", null, "default", null)).map((r) => r.entry)).toEqual(["user rule", "user second"]);
+    // At a place: the user's first, then the place's own.
+    expect(listEntries(db, RULES, DEMO).map((r) => r.entry)).toEqual(["user rule", "user second", "project rule", "shared rule"]);
+    expect(listEntries(db, RULES, ACME).map((r) => r.entry)).toEqual(["user rule", "user second", "repo rule", "shared rule"]);
+  });
+
+  it("keeps permissions.hosts read repository, then project, then user, with their origins", () => {
+    setSetting(db, "permissions.hosts", "user.dev", USER);
+    setSetting(db, "permissions.hosts", "project.dev", DEMO);
+    setSetting(db, "permissions.hosts", "repo.dev", ACME);
+    setSetting(db, "permissions.hosts", "user.dev", ACME);
+    expect(listEntries(db, "permissions.hosts", { task: task("builder", null, "demo", "acme/demo") })).toEqual([
+      { entry: "repo.dev", origin: { kind: "repository", repository: "acme/demo" } },
+      { entry: "user.dev", origin: { kind: "repository", repository: "acme/demo" } },
+      { entry: "project.dev", origin: { kind: "project", project: "demo" } },
+    ]);
+    expect(listEntries(db, "permissions.hosts", DEMO).map((e) => e.entry)).toEqual(["project.dev", "user.dev"]);
   });
 });

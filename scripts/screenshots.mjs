@@ -27,6 +27,11 @@ const { values: OPTIONS, positionals: POSITIONALS } = parseArgs({ options: { scr
 const OUT = resolve(POSITIONALS[0] ?? join(ROOT, "screenshots"));
 // The screens `--screen` chooses from; a picture belongs to the screen its name starts with (`not-found` and `locked` to none: a full run's only).
 const SCREENS = ["board", "task", "attention", "docs", "projects", "status", "settings", "types"];
+// Rules near the 500 characters a rule may hold, to show how a long one wraps on the Settings screen.
+const LONG_RULE =
+  "When you write anything that people outside this machine will read (a pull request, its description, a commit message, a review reply, an issue, a ticket in Jira, a message in Slack or an email), never mention sameboard, its tasks, its docs, its projects or its leads, and never quote a task's number or a doc's title; describe the change in the terms of the repository and of the issue it solves, as a developer of the team would write it by hand, with no trace of the tool that organised the work.";
+const LONG_PROJECT_RULE =
+  "Before you open a pull request in this project, run the full test suite and the linter with the repository's own commands, fix every failure you caused, and say in the description which commands you ran and what they printed at the end; when a test fails that you did not touch, do not fix it or skip it, but name it in the description, say how you saw that it failed before your change as well, and leave it to the maintainers, who keep a list of the known flaky tests and decide on each of them.";
 const CHOSEN = OPTIONS.screen === undefined ? null : OPTIONS.screen.split(",").map((s) => s.trim()).filter((s) => s !== "");
 const unknown = CHOSEN?.filter((s) => !SCREENS.includes(s)) ?? [];
 if (CHOSEN !== null && (CHOSEN.length === 0 || unknown.length > 0)) {
@@ -1731,6 +1736,9 @@ async function main(only) {
       ["permissions.hosts", "registry.npmjs.org"], ["permissions.hosts", "api.github.com"], ["permissions.read", "~/work/shared"],
       ["model", "sonnet", "--project", "sameboard"], ["permissions.hosts", "pypi.org", "--project", "sameboard"], ["project.dir", work, "--project", "sameboard"],
       ["lead.conversation-limit", "150000", "--project", "sameboard"], ["model", "haiku", "--project", "website"],
+      // The developer's rules (rules-support#482): a short one and one near the 500 characters' limit, at the user's level and a project's.
+      ["rules", "Never mention sameboard in anything you write outside it"], ["rules", LONG_RULE],
+      ["rules", "Write pull requests in English", "--project", "sameboard"], ["rules", LONG_PROJECT_RULE, "--project", "sameboard"],
     ]) cli("config", "set", ...a);
     // A row's editor opened by its Change (or Add), then `act` inside the row.
     const editor = (key, act, at) => async (page) => {

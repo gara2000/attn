@@ -18,6 +18,7 @@ const row = (key: string, more: Partial<SettingRow> = {}): SettingRow => ({
   shown: "Claude Code's default",
   origin: "default",
   from: { kind: "default" },
+  entryKind: null,
   entries: null,
   stored: false,
   readOnly: false,
@@ -66,6 +67,7 @@ beforeEach(() => {
         shown: "example.com",
         origin: "user",
         from: { kind: "user", key: "permissions.hosts" },
+        entryKind: "host",
         entries: [{ entry: "example.com", from: { kind: "user", key: "permissions.hosts" } }],
         stored: true,
       }),
@@ -80,6 +82,7 @@ beforeEach(() => {
         shown: "x.dev, example.com",
         origin: "project demo",
         from: { kind: "project", project: "demo" },
+        entryKind: "host",
         entries: [
           { entry: "x.dev", from: { kind: "project", project: "demo" } },
           { entry: "example.com", from: { kind: "user", key: "permissions.hosts" } },
@@ -253,6 +256,42 @@ describe("SettingsView", () => {
     fireEvent.change(within(setting("permissions.hosts")).getByRole("textbox", { name: "Entry to add to permissions.hosts" }), { target: { value: "y.dev" } });
     click("permissions.hosts", "Add");
     await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "permissions.hosts", value: "y.dev", project: "demo" } }));
+  });
+
+  it("shows rules under Agents with a rule's placeholder, adds one and removes one set here", async () => {
+    const rule = "Write pull requests in English";
+    const user = "Never mention sameboard in anything you write outside it";
+    answers["?project=demo"] = [
+      row("rules", {
+        kind: "list",
+        group: "Agents",
+        value: [user, rule],
+        shown: `${user}, ${rule}`,
+        origin: "user",
+        from: { kind: "user", key: "rules" },
+        entryKind: "rule",
+        entries: [
+          { entry: user, from: { kind: "user", key: "rules" } },
+          { entry: rule, from: { kind: "project", project: "demo" } },
+        ],
+        stored: true,
+      }),
+    ];
+    await renderView("/settings?project=demo");
+    const agents = screen.getByRole("region", { name: "Agents" });
+    expect(within(agents).getByText("rules")).toBeTruthy();
+    const entries = within(setting("rules")).getByRole("list", { name: "Entries of rules" });
+    expect([...entries.querySelectorAll("li")].map((li) => li.textContent)).toEqual([`${user}from User`, `${rule}set here`]);
+    // A rule is prose: not the monospace of hosts and paths.
+    expect(within(entries).getByText(rule).className).not.toContain("font-mono");
+    fireEvent.click(within(entries).getByRole("button", { name: `Remove ${rule}` }));
+    await waitFor(() => expect(posts).toEqual([{ path: "/api/settings/reset", body: { key: "rules", project: "demo", entry: rule } }]));
+    click("rules", "Add");
+    const box = within(setting("rules")).getByRole("textbox", { name: "Entry to add to rules" });
+    expect(box.getAttribute("placeholder")).toBe("one line every agent here is told, at most 500 characters");
+    fireEvent.change(box, { target: { value: "Keep commits small" } });
+    click("rules", "Add");
+    await waitFor(() => expect(posts.at(-1)).toEqual({ path: "/api/settings", body: { key: "rules", value: "Keep commits small", project: "demo" } }));
   });
 
   it("sends a test notification from the Notifications group and shows what the daemon says", async () => {

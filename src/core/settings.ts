@@ -34,6 +34,14 @@ export type SettingLevel = "user" | "repository" | "project";
  */
 export type SettingKind = "text" | "number" | "onoff" | "choice" | "list" | "multichoice" | "levels";
 
+/** What one entry of a `list` is: a host, a path, an MCP server's name, or one of the developer's rules for agents. */
+export type EntryKind = "host" | "path" | "server" | "rule";
+
+/** The longest rule the developer sets for agents, in characters (`rules`, m1 of the Brief of rules-support#482). */
+export const MAX_RULE = 500;
+/** How many rules one level holds at most (`rules`). */
+export const MAX_RULES = 20;
+
 /** A value as stored (as JSON): what `SettingKind` says. */
 export type SettingStored = string | number | boolean | string[] | number[];
 
@@ -48,7 +56,7 @@ export interface SettingOption {
   /** For a `choice`: the values it takes, the default among them; for a `multichoice`: the values that can be listed, in the order they are stored and shown. */
   choices?: readonly string[];
   /** For a `list`: what one entry is (`checkEntry`), and whether the paths are written to (criterion 6 of business#175). */
-  entries?: { kind: "host" | "path" | "server"; writable?: boolean };
+  entries?: { kind: EntryKind; writable?: boolean };
   /** For a `choice` whose values changed: what an old typed value (`typed`, e.g. `on`) and an old stored value (`stored`, by its JSON text, e.g. `true`) mean now. */
   aliases?: { typed?: Readonly<Record<string, string>>; stored?: Readonly<Record<string, string>> };
   /** One line said each time a value or an entry is set, after it is stored (`config set` prints it). */
@@ -171,6 +179,16 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     defaultText: "20",
     levels: ["user", "project"],
     about: "How many tasks one task's agent may create with create_task and file_triage, closed and dropped ones counted; read at each call",
+    group: "Agents",
+  },
+  {
+    key: "rules",
+    kind: "list",
+    entries: { kind: "rule" },
+    default: [],
+    defaultText: "none",
+    levels: ["user", "repository", "project"],
+    about: "Rules every agent in scope is told at each run, one line each; config set adds one",
     group: "Agents",
   },
   {
@@ -471,6 +489,8 @@ function aliasOf(aliases: Readonly<Record<string, string>> | undefined, value: s
 
 /** The value as stored, checked against its option's kind; throws SettingValueError. */
 export function checkValue(option: SettingOption, text: string): SettingStored {
+  // A rule is refused with its limit named, an empty one and one of several lines included.
+  if (option.kind === "list" && option.entries?.kind === "rule") return [checkEntry(option, text)];
   const value = text.trim();
   if (value === "") throw new SettingValueError(option, "needs a value: give one, or unset it.");
   if (/[\r\n]/.test(value)) throw new SettingValueError(option, "takes one line.");
@@ -566,6 +586,11 @@ export const KEYCHAIN = /(^|\/)Library\/Keychains(\/|$)/;
  */
 export function checkEntry(option: SettingOption, text: string): string {
   const value = text.trim();
+  if (option.entries?.kind === "rule") {
+    const why = value === "" ? "is empty" : /[\r\n]/.test(value) ? "has several lines" : value.length > MAX_RULE ? `has ${value.length}` : undefined;
+    if (why !== undefined) throw new SettingValueError(option, `takes a rule of one line, of 1 to ${MAX_RULE} characters: this one ${why}.`);
+    return value;
+  }
   if (option.entries?.kind === "server") {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
       throw new SettingValueError(option, `takes the name of an MCP server (letters, digits, - and _), not "${value}".`);
@@ -849,6 +874,9 @@ export function setSetting(
     }
     const list = (stored(db, key, at) as string[] | undefined) ?? [];
     if (list.includes(entry)) throw new EntryPresentError(option, entry);
+    if (option.entries?.kind === "rule" && list.length >= MAX_RULES) {
+      throw new SettingValueError(option, `holds at most ${MAX_RULES} rules at one level: remove one before adding another.`);
+    }
     write(db, at, key, [...list, entry]);
     return [...list, entry];
   }
@@ -1014,7 +1042,8 @@ export interface ListEntry {
  * The entries of a list option that act, each with the level it comes from (ADR 0013,
  * decision 11: lists add up, a repository's never replacing the user's). For a task:
  * its repository's, its project's, the user's, in that order, without repeats; at a
- * repository or a project: its own, then the user's; for the user: the user's. The
+ * repository or a project: its own, then the user's; for the user: the user's. `rules`
+ * reads the same levels the other way, the user's first (m2 of rules-support#482). The
  * built-in lists are not among them: they are the daemon's (`src/daemon/confinement.ts`).
  */
 export function listEntries(db: DatabaseSync, key: string, at: SettingPlace | { task: SettingTask }): ListEntry[] {
@@ -1034,6 +1063,8 @@ export function listEntries(db: DatabaseSync, key: string, at: SettingPlace | { 
     if (at.level === "project") levels.push({ target: place, origin: { kind: "project", project: at.project } });
   }
   levels.push({ target: USER, origin: { kind: "user", key } });
+  // Rules are told and shown the user's first, then the project's, then the repository's (m2).
+  if (option.entries?.kind === "rule") levels.reverse();
   const found: ListEntry[] = [];
   for (const { target: t, origin } of levels) {
     for (const entry of (stored(db, key, t) as string[] | undefined) ?? []) {
@@ -1057,6 +1088,16 @@ export function addedPermissions(db: DatabaseSync, task: SettingTask): AddedPerm
     read: listEntries(db, "permissions.read", { task }),
     write: listEntries(db, "permissions.write", { task }),
   };
+}
+
+/**
+ * The developer's rules that reach a task's agent, each with the level it comes from: the
+ * user's, then its project's, then its repository's, each level in the order set, a rule at
+ * two levels once at its first (D2, m2 and m7 of the Brief of rules-support#482). The one
+ * reading of a task's rules: the daemon's launch and, later, `task show` and the page.
+ */
+export function taskRules(db: DatabaseSync, task: SettingTask): ListEntry[] {
+  return listEntries(db, "rules", { task });
 }
 
 /** The MCP servers a task's confined run gets besides sameboard's, read at each run (ADR 0013, m4). */

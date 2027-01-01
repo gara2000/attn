@@ -5,6 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { join, sep } from "node:path";
 import {
   setSetting,
+  unsetSetting,
   addProject,
   tellTask,
   listConversation,
@@ -53,6 +54,7 @@ import { phaseBlock } from "../src/daemon/instructions/routines/custom.js";
 import { addReleaser, addReviewer, asStored, RELEASER, REVIEWER } from "./custom-type-samples.js";
 import { assembleRoutine, type Block, type Routine } from "../src/daemon/instructions/assemble.js";
 import { AGENT_INSTRUCTIONS } from "../src/daemon/instructions/base.js";
+import { RULES_HEADING } from "../src/daemon/instructions/rules.js";
 import { BUGFIX_ROUTINE } from "../src/daemon/instructions/routines/bugfix.js";
 import { DESIGN_ROUTINE } from "../src/daemon/instructions/routines/design.js";
 import { CODE_ROUTINE } from "../src/daemon/instructions/routines/code.js";
@@ -1250,6 +1252,92 @@ describe("daemon and git worktrees", () => {
     // Its permission level too: recorded at its first start, the repository's.
     expect(withDb((db) => getTask(db, 1).permissions)).toBe("full");
     expect(withDb((db) => getTask(db, 2).permissions)).toBe("confined");
+  });
+
+  describe("the developer's rules (S1 of rules-support#482)", () => {
+    const USER_RULE = "Never mention sameboard in anything you write outside it";
+    const PROJECT_RULE = "Write pull requests in English";
+    const REPO_RULE = "Use conventional commits";
+    const told = (...rules: string[]) => `\n\n${RULES_HEADING}\n\n${rules.map((r) => `- ${r}`).join("\n")}`;
+    const withoutSsh = async (f: () => Promise<void>) => {
+      const ssh = process.env.GIT_SSH_COMMAND;
+      process.env.GIT_SSH_COMMAND = "false"; // the fetch from GitHub fails at once, and the task branches from HEAD
+      try {
+        await f();
+      } finally {
+        if (ssh === undefined) delete process.env.GIT_SSH_COMMAND;
+        else process.env.GIT_SSH_COMMAND = ssh;
+      }
+    };
+
+    it("tells an agent the rules of the user, its project and its repository in that order, after its instructions, and a task outside both the user's alone", async () => {
+      repoWithoutRemote();
+      git(repo, "remote", "add", "origin", "git@github.com:acme/demo.git");
+      await withoutSsh(async () => {
+        withDb((db) => {
+          addProject(db, "demo");
+          addProject(db, "other");
+          // Set in another order than told: the levels' order wins, then each level's own.
+          setSetting(db, "rules", REPO_RULE, { level: "repository", repository: "acme/demo" });
+          setSetting(db, "rules", PROJECT_RULE, { level: "project", project: "demo" });
+          setSetting(db, "rules", USER_RULE, { level: "user" });
+          createTask(db, "one", repo, "builder", undefined, "ready", "demo");
+          createTask(db, "two", work, "investigator", undefined, "ready", "other");
+        });
+        await start(2);
+        await until(() => settled(1)() && settled(2)(), "both tasks to fail");
+      });
+      const of = (cwd: string) => arg(starts().find((r) => r.cwd === cwd)!, "--append-system-prompt");
+      // A first run already has its repository's rules: the repository is learnt before the launch.
+      expect(of(worktreeOf(1))).toBe(`${agentInstructions("builder", "sameboard/task-1")}${told(USER_RULE, PROJECT_RULE, REPO_RULE)}`);
+      expect(of(work)).toBe(`${agentInstructions("investigator", null, false)}${told(USER_RULE)}`);
+    });
+
+    it("gives an agent with no rule in scope exactly its type's instructions", async () => {
+      repoWithoutRemote();
+      withDb((db) => {
+        addProject(db, "other");
+        setSetting(db, "rules", PROJECT_RULE, { level: "project", project: "other" });
+        createTask(db, "x", repo, "builder", undefined, "ready");
+      });
+      await start();
+      await until(settled(1), "task 1 to fail");
+      expect(arg(starts()[0]!, "--append-system-prompt")).toBe(agentInstructions("builder", "sameboard/task-1"));
+    });
+
+    it("tells a resumed run the rules as they are at its launch: one added and one removed while it waited", async () => {
+      runs({ ask: "q" }, { ask: "again" });
+      withDb((db) => {
+        setSetting(db, "rules", USER_RULE, { level: "user" });
+        createTask(db, "x", work, "investigator", undefined, "ready");
+      });
+      await start();
+      await until(waitingOn(1, 1), "task 1 to wait on ask 1");
+      withDb((db) => {
+        unsetSetting(db, "rules", { level: "user" }, USER_RULE);
+        setSetting(db, "rules", PROJECT_RULE, { level: "user" });
+        answerQuestion(db, 1, "a");
+      });
+      await until(waitingOn(1, 2), "task 1 to wait on ask 2");
+      const [first, second] = starts();
+      expect(arg(first!, "--append-system-prompt")).toBe(`${agentInstructions("investigator", null, false)}${told(USER_RULE)}`);
+      expect(second!.args).toContain("--resume");
+      expect(arg(second!, "--append-system-prompt")).toBe(`${agentInstructions("investigator", null, false)}${told(PROJECT_RULE)}`);
+    });
+
+    it("tells a custom type's agent the rules in scope, after its type's text", async () => {
+      withDb((db) => {
+        addReviewer(db);
+        setSetting(db, "rules", USER_RULE, { level: "user" });
+        createTask(db, "review it", work, "reviewer", undefined, "ready");
+      });
+      await start();
+      await until(settled(1), "task 1 to fail");
+      const text = arg(starts()[0]!, "--append-system-prompt");
+      expect(text).toContain("You review a pull request and change no code.");
+      expect(text.endsWith(told(USER_RULE))).toBe(true);
+      expect(text).toBe(`${withDb((db) => agentInstructions("reviewer", null, false, customType(db, "reviewer")))}${told(USER_RULE)}`);
+    });
   });
 
   describe("worktree.base: the branch a repository's tasks start from", () => {

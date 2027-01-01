@@ -138,7 +138,7 @@ function Editor({ row, level, onClose }: { row: SettingRow; level: SettingLevel;
         ))}
       </div>
     );
-  } else field = <input aria-label={label} className="field h-8 min-w-80 flex-1 py-1 font-mono" value={typed} disabled={busy} placeholder={row.kind === "list" ? "a host, a path or a server's name" : undefined} ref={fieldRef} onChange={(e) => setTyped(e.target.value)} />;
+  } else field = <input aria-label={label} className="field h-8 min-w-80 flex-1 py-1 font-mono" value={typed} disabled={busy} placeholder={row.entryKind === "rule" ? "one line every agent here is told, at most 500 characters" : row.kind === "list" ? "a host, a path or a server's name" : undefined} ref={fieldRef} onChange={(e) => setTyped(e.target.value)} />;
   return (
     <form ref={boxRef} aria-label={`Change ${row.key}`} noValidate onSubmit={submit} className="mt-2 flex scroll-mt-(--settings-bar) flex-wrap items-center gap-2 rounded-(--radius-control) border border-line bg-lane p-2.5">
       {field}
@@ -193,7 +193,8 @@ function SettingRowView({ row, level }: { row: SettingRow; level: SettingLevel }
       <ul aria-label={`Entries of ${row.key}`} className="flex flex-col gap-1">
         {list.map((e) => (
           <li key={e.entry} data-entry={e.entry} className="flex min-h-6 flex-wrap items-center gap-x-2">
-            <span className="break-all font-mono text-[13px] text-ink-strong">{e.entry}</span>
+            {/* A rule is prose: the body font, wrapping at words; a host, a path or a server's name is code. */}
+            <span className={`text-[13px] text-ink-strong ${row.entryKind === "rule" ? "break-words" : "break-all font-mono"}`}>{e.entry}</span>
             <Origin from={e.from} level={level} />
             {here(e.from) && (
               <button type="button" aria-label={`Remove ${e.entry}`} title={`Remove ${e.entry}`} disabled={busy} onClick={() => reset.mutate({ action: "reset", entry: e.entry })} className="grid size-5 place-items-center rounded text-ink-muted hover:bg-sunken hover:text-danger-ink">

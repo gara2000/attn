@@ -142,6 +142,29 @@ Every run of a task, including resumes and retries, uses the task's model; `same
 An agent already at work is not touched: it finishes its run on the model it started on, and the new one applies when the task resumes or is retried.
 A model Claude Code rejects fails the task, and `sameboard task list` shows Claude Code's message.
 
+## Rules for your agents
+
+Rules are standing instructions of yours, one line each, that every agent in scope is told at each run.
+Set them for yourself (every agent), for a project (every agent of its tasks) or for a repository (every agent working in it):
+
+```
+sameboard config set rules "Never mention sameboard in anything you write outside it"
+sameboard config set rules "Write pull requests in English" --project work
+sameboard config set rules "Use conventional commits" --repo acme/app
+sameboard config get rules --project work        # each rule with the level it comes from
+sameboard config unset rules "Write pull requests in English" --project work   # removes that one, typed exactly
+```
+
+The Settings screen does the same, under Agents, at each level.
+A rule is one line of at most 500 characters, and a level holds at most 20.
+The levels add up: an agent is told your rules, then its project's, then its repository's, each level in the order you set them, and a rule at two levels once.
+A task whose repository has not been seen yet (before its first start, or in a directory with no GitHub remote) gets no repository's rules.
+They come at the end of the agent's instructions, under the heading "**The developer's rules.**", which tells it to follow each throughout the task, inside sameboard and outside it, and that where one is stricter than the instructions above or the repository's own rules, it wins.
+The agent is not told which level a rule comes from.
+A rule added or removed reaches a task at its next run, a resumed one included.
+Sameboard does not check that an agent followed a rule, and does not change what sameboard itself writes (the branch `sameboard/task-<n>`, the footer of a review reply).
+No agent tool reads or changes rules, and `sameboard type show --instructions` shows none: it has no task.
+
 ## What the agent does on a code task
 
 An agent working in a worktree follows one routine:

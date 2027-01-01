@@ -3625,6 +3625,7 @@ describe("config", () => {
           "lead.conversation-limit  300000                            default\n" +
           "lead.wake-up             resume                            default\n" +
           "agents.tasks-per-task    20                                default\n" +
+          "rules                    none                              default\n" +
           "agents.max               10                                default\n" +
           "keep-awake               agents                            default\n" +
           "usage.hold-at            90 / 100 / 100                    default\n" +
@@ -3648,10 +3649,10 @@ describe("config", () => {
     );
     run("project", "add", "demo");
     expect(run("config", "set", "model", "sonnet")).toEqual(ok("Set model to sonnet for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nlead.wake-up             resume       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    sonnet       user\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nlead.wake-up             resume       default\nagents.tasks-per-task    20           default\nrules                    none         default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "set", "model", "opus", "--project", "demo")).toEqual(ok("Set model to opus for project demo.\n"));
     expect(run("config", "set", "model.designer", "opus")).toEqual(ok("Set model.designer to opus for you.\n"));
-    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nlead.wake-up             resume       default\nagents.tasks-per-task    20           default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
+    expect(run("config", "list", "--project", "demo")).toEqual(ok("model                    opus         project demo\nplan.approval            when-needed  default\nlead.conversation-limit  300000       default\nlead.wake-up             resume       default\nagents.tasks-per-task    20           default\nrules                    none         default\nphone.asks               on           default\npermissions              confined     default\npermissions.hosts        none added   default\npermissions.read         none added   default\npermissions.write        none added   default\npermissions.mcp-servers  none         default\nproject.dir              none         default\n"));
     expect(run("config", "get", "model", "--project", "demo")).toEqual(ok("opus (project demo)\n"));
     expect(run("config", "get", "model")).toEqual(ok("sonnet (user)\n"));
     expect(run("config", "list").out).toContain("model.designer           opus                              user\n");
@@ -3659,7 +3660,7 @@ describe("config", () => {
 
   it("refuses an unknown option, a level the option does not have, a wrong value and an unknown project", () => {
     expect(run("config", "set", "colour", "blue")).toEqual(
-      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, lead.wake-up, agents.tasks-per-task, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, review.conflicts, review.handback-checks, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
+      refused("There is no option colour. The options are: model, model.builder, model.fixer, model.investigator, model.designer, model.lead, plan.approval, lead.conversation-limit, lead.wake-up, agents.tasks-per-task, rules, agents.max, keep-awake, usage.hold-at, usage.hold-at-weekly, notify.enabled, notify.events, phone.asks, notify.command, ci.nudges, review.comments, review.conflicts, review.handback-checks, merge.checks-time-limit, merge.method, worktree.base, worktree.setup, page.conversation-order, permissions, permissions.hosts, permissions.read, permissions.write, permissions.mcp-servers, task.start, project.dir.\n"),
     );
     expect(run("config", "set", "model", "12", "--project", "nope")).toEqual(refused("There is no project named nope.\n"));
     expect(run("config", "set", "model.designer", "opus", "--project", "default")).toEqual(
@@ -3800,6 +3801,36 @@ describe("config", () => {
     expect(run("config", "set", "permissions.read", "~/Library/Keychains").err).toMatch(/^permissions\.read cannot hold the keychain .*decision 17\)\.\n$/);
   });
 
+  it("config set, get, list and unset rules at the user level, a project and a repository, each rule with its level", () => {
+    run("project", "add", "demo");
+    const user = "Never mention sameboard in anything you write outside it";
+    expect(run("config", "set", "rules", user)).toEqual(
+      ok(`Added ${user} to rules for you; it now holds: ${user}.\nEvery agent in scope is told it from its next run.\n`),
+    );
+    expect(run("config", "set", "rules", "Write pull requests in English", "--project", "demo").out).toMatch(
+      /^Added Write pull requests in English to rules for project demo; it now holds: Write pull requests in English\.\n/,
+    );
+    expect(run("config", "set", "rules", "Use conventional commits", "--repo", "Acme/Demo").out).toMatch(
+      /^Added Use conventional commits to rules for repository acme\/demo;/,
+    );
+    expect(run("config", "get", "rules", "--project", "demo")).toEqual(ok(`${user} (user)\nWrite pull requests in English (project demo)\n`));
+    expect(run("config", "get", "rules", "--repo", "acme/demo")).toEqual(ok(`${user} (user)\nUse conventional commits (repository acme/demo)\n`));
+    expect(run("config", "get", "rules")).toEqual(ok(`${user} (user)\n`));
+    const rows = run("config", "list", "--project", "demo").out.split("\n").map((l) => l.split(/ {2,}/));
+    expect(rows.filter((r) => r[0] === "rules")).toEqual([
+      ["rules", user, "user"],
+      ["rules", "Write pull requests in English", "project demo"],
+    ]);
+    expect(run("config", "unset", "rules", "Write pull requests in English", "--project", "demo")).toEqual(
+      ok("Removed Write pull requests in English from rules for project demo.\n"),
+    );
+    expect(run("config", "get", "rules", "--project", "demo")).toEqual(ok(`${user} (user)\n`));
+    expect(run("config", "set", "rules", "a\nb")).toEqual(refused("rules takes a rule of one line, of 1 to 500 characters: this one has several lines.\n"));
+    expect(run("config", "set", "rules", "x".repeat(501))).toEqual(refused("rules takes a rule of one line, of 1 to 500 characters: this one has 501.\n"));
+    expect(run("config", "unset", "rules", user)).toEqual(ok(`Removed ${user} from rules for you.\n`));
+    expect(run("config", "get", "rules")).toEqual(ok("none (default)\n"));
+  });
+
   it("lists in task show what a confined task adds to the built-in lists, and nothing for one at full permissions", () => {
     run("project", "add", "demo");
     run("task", "create", "--type", "investigator", "--project", "demo", "t1");
@@ -3844,7 +3875,7 @@ describe("config", () => {
 
   it("sets, reads, lists and unsets a value for a repository, named in lower case", () => {
     expect(run("config", "set", "model", "opus", "--repo", "Acme/Demo")).toEqual(ok("Set model to opus for repository acme/demo.\n"));
-    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nci.nudges                3                            default\nreview.comments          on                           default\nreview.conflicts         off                          default\nreview.handback-checks   off                          default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
+    expect(run("config", "list", "--repo", "acme/demo")).toEqual(ok("model                    opus                         repository acme/demo\nplan.approval            when-needed                  default\nrules                    none                         default\nci.nudges                3                            default\nreview.comments          on                           default\nreview.conflicts         off                          default\nreview.handback-checks   off                          default\nmerge.checks-time-limit  30                           default\nmerge.method             merge                        default\nworktree.base            the remote's default branch  default\nworktree.setup           none                         default\npermissions              confined                     default\npermissions.hosts        none added                   default\npermissions.read         none added                   default\npermissions.write        none added                   default\npermissions.mcp-servers  none                         default\n"));
     expect(run("config", "set", "merge.method", "squash", "--repo", "acme/demo")).toEqual(ok("Set merge.method to squash for repository acme/demo.\n"));
     expect(run("config", "get", "merge.method", "--repo", "acme/demo")).toEqual(ok("squash (repository acme/demo)\n"));
     expect(run("config", "set", "merge.method", "fast", "--repo", "acme/demo")).toEqual(refused("merge.method takes one of: merge, squash, rebase.\n"));

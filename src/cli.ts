@@ -2866,7 +2866,11 @@ async function configCommand(
         // set adds to a list: said in so many words, with what the level's list now holds.
         const added = (stored as string[]).at(-1)!;
         process.stdout.write(`Added ${added} to ${key} ${where}; it now holds: ${(stored as string[]).join(", ")}.\n`);
-        process.stdout.write(`A confined task reads it at its next run, a task waiting on an ask once answered.\n`);
+        process.stdout.write(
+          option.entries?.kind === "rule"
+            ? "Every agent in scope is told it from its next run.\n"
+            : `A confined task reads it at its next run, a task waiting on an ask once answered.\n`,
+        );
         if (option.notice !== undefined) process.stdout.write(`${option.notice}\n`);
         return 0;
       }

@@ -201,6 +201,7 @@ import {
   taskPermissions,
   type PermissionLevel,
   type SettingOption,
+  type EntryKind,
   type SettingOrigin,
   type SettingPlace,
   type SettingValue,
@@ -287,6 +288,8 @@ export interface SettingRow {
   origin: string;
   /** Where it comes from, for the screen to word against its level (`set here`, `from User`). */
   from: SettingOrigin;
+  /** For a `list`: what one entry is (a host, a path, a server's name, a rule); null for another kind. */
+  entryKind: EntryKind | null;
   /** For a `list`: each entry that acts and where it comes from; null for another kind. */
   entries: { entry: string; from: SettingOrigin }[] | null;
   /** True when a value is stored at this level, so a reset would change it. */
@@ -347,6 +350,7 @@ function settingRow(db: DatabaseSync, option: SettingOption, setting: SettingVal
     shown: valueText(option, setting.value),
     origin: originText(setting.origin, option.key),
     from: setting.origin,
+    entryKind: option.entries?.kind ?? null,
     entries,
     stored: entries !== null ? entries.some((e) => setHere(e.from, place)) : setHere(setting.origin, place),
     readOnly: place.level === "user" && setting.origin.kind === "variable",
