@@ -1189,6 +1189,7 @@ describe("the task's API", () => {
       modelFrom: null,
       // Claimed here with no level recorded, as a task started before confinement: full (m6).
       permissions: "full",
+      rules: [],
       failureReason: null,
       limitHold: null,
       situation: "question",
