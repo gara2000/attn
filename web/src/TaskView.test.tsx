@@ -416,11 +416,38 @@ describe("Task", () => {
     for (const name of ["Dependencies", "Pull requests", "Docs"]) expect(section(name).querySelector<HTMLDetailsElement>("details")!.open).toBe(true);
     fireEvent.click(fold.querySelector("summary")!);
     await waitFor(() => expect(fold.open).toBe(true));
-    expect([...section("Rules").querySelectorAll<HTMLElement>("[data-field=rule]")].map((r) => [...r.querySelectorAll("p")].map((p) => p.textContent))).toEqual([
+    expect([...section("Rules").querySelectorAll<HTMLElement>("[data-field=rule]")].map((r) => [...r.querySelectorAll("button > span")].map((p) => p.textContent))).toEqual([
       ["Never mention sameboard outside it", "user"],
       [long, "project demo"],
       ["Use conventional commits", "repository acme/demo"],
     ]);
+  });
+
+  it("shows each rule on one line, a longer one faded at its end until a click shows it whole, and another folds it back", () => {
+    // jsdom lays nothing out: a line is 300 pixels wide, and a character takes 7.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return (this.textContent ?? "").length * 7;
+    });
+    const long = `Keep every change small and reviewable${" and explain why".repeat(25)}.`;
+    renderTask(detail({ rules: [{ rule: "Keep commits small", from: "user" }, { rule: long, from: "project demo" }] }));
+    const [short, cut] = [...section("Rules").querySelectorAll<HTMLElement>("[data-field=rule]")].map((r) => r.querySelector("button")!);
+    const line = (b: HTMLElement) => b.querySelector(".rule-line")!;
+    // A rule that fits is shown whole, and a click does nothing.
+    expect(line(short!).className).not.toMatch(/is-cut|is-open/);
+    expect(short!.disabled).toBe(true);
+    expect(short!.getAttribute("aria-expanded")).toBeNull();
+    // A longer one is one line, its end faded, until a click opens it.
+    expect(line(cut!).className).toContain("is-cut");
+    expect(cut!.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(cut!);
+    expect(line(cut!).className).toContain("is-open");
+    expect(line(cut!).className).not.toContain("is-cut");
+    expect(cut!.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(cut!);
+    expect(line(cut!).className).toContain("is-cut");
+    expect(cut!.getAttribute("aria-expanded")).toBe("false");
+    vi.restoreAllMocks();
   });
 
   it("has no Rules section for a task with none, nor for a human task", () => {

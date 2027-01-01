@@ -1594,6 +1594,18 @@ async function main(only) {
     // The Task page with a fuller conversation (pictures only, put into the API's answer in the browser): two notes, an answered
     // question and its answer, an automatic answer, "Paused by you", a pull request, a usage line and a branch; the real asks'
     // labels are shifted by one so the injected one comes first. `scroll` scrolls the window after loading.
+    // The task page with its Rules section opened, and with `expand` its second rule that is cut (the user's long one) clicked open.
+    const rulesOpen = (id, expand) => async (page) => {
+      const undo = await enrich(id)(page);
+      const rules = page.getByRole("region", { name: "Rules" });
+      await rules.locator("summary").click();
+      await rules.locator("[data-field=rule]").first().waitFor();
+      if (expand) await rules.locator("[data-field=rule] button[aria-expanded=false]").nth(1).click();
+      await rules.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await frames(page);
+      return undo;
+    };
     const enrich = (id, scroll = 0) => async (page) => {
       await page.route((u) => u.pathname === `/api/tasks/${id}`, async (route) => {
         const response = await route.fetch();
@@ -2539,17 +2551,10 @@ async function main(only) {
       ["attention-viewer-delete", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await viewPlan(p); await p.locator("dialog[open]").getByRole("button", { name: "Delete" }).click(); }), "window"],
       ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await settle(p); }, "window"],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
-      // The Rules section opened (rules-support#491): the user's two rules and the project's two, a short one and one near 500 characters each.
-      ["task-rules", `/tasks/${plan}`, async (page) => {
-        const undo = await enrich(plan)(page);
-        const rules = page.getByRole("region", { name: "Rules" });
-        await rules.locator("summary").click();
-        await rules.locator("[data-field=rule]").first().waitFor();
-        await rules.scrollIntoViewIfNeeded();
-        await page.mouse.move(0, 0);
-        await frames(page);
-        return undo;
-      }, "tall"],
+      // The Rules section opened (rules-support#491): the user's two rules and the project's two, a short one and one near 500 characters each, each on one line.
+      ["task-rules", `/tasks/${plan}`, rulesOpen(plan, false), "tall"],
+      // The same, the user's long rule clicked: shown whole.
+      ["task-rules-expanded", `/tasks/${plan}`, rulesOpen(plan, true), "tall"],
       ["task-cards", `/tasks/${plan}`, async (page) => {
         const undo = await cards(page);
         // Two older asks opened by a click on Show: the lead's answer, and the urgent one under a recommendation.

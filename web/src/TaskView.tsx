@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearchParams, type To } from "react-router";
 import { Activity as ActivityIcon, CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
@@ -213,15 +213,49 @@ const Count = ({ n }: { n: number }) => <span className="count-pill">{n}</span>;
 function RuleGroup({ rules }: { rules: TaskDetail["rules"] }) {
   return (
     <Group title="Rules" count={<Count n={rules.length} />} startOpen={false}>
-      <ul className="flex flex-col gap-2 px-2">
+      <ul className="flex flex-col gap-1 px-1">
         {rules.map((r) => (
-          <li key={r.rule} data-field="rule" className="text-sm">
-            <p className="[overflow-wrap:anywhere] text-ink">{r.rule}</p>
-            <p className="mt-0.5 text-xs text-ink-muted">{r.from}</p>
-          </li>
+          <Rule key={r.rule} rule={r.rule} from={r.from} />
         ))}
       </ul>
     </Group>
+  );
+}
+
+/**
+ * One rule on one line, its end fading out when it is longer than the line; a click on it
+ * shows it whole, another folds it back. Whether it is cut is measured, again when the column's width changes.
+ */
+function Rule({ rule, from }: { rule: string; from: string }) {
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const line = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = line.current;
+    if (el === null || open) return;
+    const measure = () => setCut(el.scrollWidth > el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [open, rule]);
+  const foldable = cut || open;
+  return (
+    <li data-field="rule" className="text-sm">
+      <button
+        type="button"
+        aria-expanded={foldable ? open : undefined}
+        disabled={!foldable}
+        onClick={() => setOpen((o) => !o)}
+        className="block w-full rounded-(--radius-control) px-1 py-1 text-left enabled:cursor-pointer enabled:hover:bg-sunken/70 disabled:cursor-default"
+      >
+        <span ref={line} className={`rule-line block text-ink${open ? " is-open" : cut ? " is-cut" : ""}`}>
+          {rule}
+        </span>
+        <span className="mt-0.5 block text-xs text-ink-muted">{from}</span>
+      </button>
+    </li>
   );
 }
 
