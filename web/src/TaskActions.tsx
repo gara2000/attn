@@ -494,7 +494,8 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
     },
   });
   // Read only while no reopen is sent: a read reaching the daemon after the reopen would be refused (409, task 413).
-  const preview = useQuery({ ...reopenPreviewQuery(task.id), enabled: !reopen.isPending && !reopen.isSuccess });
+  // Read again at each opening, whatever the page's cache keeps (its queries never go stale by themselves).
+  const preview = useQuery({ ...reopenPreviewQuery(task.id), refetchOnMount: "always", enabled: !reopen.isPending && !reopen.isSuccess });
   // Confirmed while the preview is read again (a change elsewhere reads every query again): the reopen is
   // sent once that read answers, never while it is on its way (task 413), and the click is not lost (task 489).
   const [confirmed, setConfirmed] = useState(false);

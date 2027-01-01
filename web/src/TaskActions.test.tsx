@@ -51,6 +51,8 @@ afterEach(() => {
 });
 
 const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** A client whose queries never go stale by themselves, as the page's (`web/src/main.tsx`). */
+const pageClient = () => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
 
 function renderActions(state: TaskState, project = "demo", model: string | null = null) {
   return render(
@@ -328,7 +330,7 @@ describe("RailActions", () => {
       }
       return stub(path, init);
     });
-    renderRail("done");
+    renderRail("done", pageClient());
     click("Reopen");
     held!();
     const first = await screen.findByRole("group", { name: "Confirm reopen" });
@@ -364,7 +366,7 @@ describe("RailActions", () => {
       }
       return stub(path, init);
     });
-    const queryClient = client();
+    const queryClient = pageClient();
     renderRail("done", queryClient);
     click("Reopen");
     const confirm = await screen.findByRole("group", { name: "Confirm reopen" });
