@@ -113,7 +113,23 @@ Each card's **⋯** opens a popover headed "Actions for demo#3", with the task's
 
 After an action the board and the page update without reloading; a refusal (the task changed meanwhile) is shown as said.
 Each lane's title and each card carry the icon of its state, in the state's colour.
-Dragging cards between lanes stays out of the page.
+
+### Dragging a card
+
+A card can also be dragged to the lane of the state you mean, with the mouse (ADR 0021):
+- Press a card and move it: a copy of it follows the pointer, and its place in its lane stays marked with a dashed outline.
+  A press released without moving still opens the task; the ⋯ and the links inside a card work as before.
+- While you drag, the lanes that take the card are tinted and outlined, and the others are greyed with a dashed outline; which lanes take it is the daemon's answer, the same rules as the CLI's.
+- Dropped on a lane that takes it, the card moves there without reloading, the move written in its conversation as the menu's would be:
+  - Backlog → Ready, and Ready → Backlog for an agent's task never started
+  - your own task: Backlog → Ready or Doing, Ready → Backlog or Doing, Doing → Ready or Backlog (Doing is refused while a task it depends on is open)
+  - Failed → Ready, which is Retry (never from scratch)
+- Dropped on a lane that refuses it, the card stays where it was, and a notice at the top right of the window names the task, the lane and why, in the daemon's words.
+  It stays until you close it (✕) or start another drag.
+- Escape, or letting go outside every lane, ends the drag and changes nothing; letting go on the card's own lane does nothing.
+- Dragging near the window's top or bottom edge scrolls the board.
+- Done and Dropped do not take a drop yet: close a task from its menu.
+- Dragging is for the mouse only: on the keyboard, or by touch, the ⋯ menu makes every move.
 
 ## The task page
 

@@ -993,3 +993,132 @@ describe("human tasks on the board (ADR 0018, slice D)", () => {
     expect(await screen.findByText("No open tasks of yours.")).toBeTruthy();
   });
 });
+
+describe("Board drag (ADR 0021, task 479)", () => {
+  const lane = (name: string) => screen.getByRole("region", { name });
+  const cardOf = (id: number) => document.querySelector<HTMLElement>(`li[data-task='${id}']`)!;
+  /** Presses a card and moves the pointer past the threshold: the card is picked up. */
+  const pickUp = (id: number) => {
+    fireEvent.pointerDown(cardOf(id), { button: 0, pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 140, clientY: 120 });
+  };
+  /** jsdom has no layout: the lane under the pointer is the one `elementFromPoint` is told. */
+  const pointAt = (element: () => Element | null) => {
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => element() });
+  };
+  const release = () => fireEvent.pointerUp(window, { pointerId: 1, clientX: 140, clientY: 120 });
+  afterEach(() => {
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+    document.querySelectorAll("[data-drag-ghost]").forEach((g) => g.remove());
+  });
+
+  const dragged = [
+    card(1, "backlog", { dropLanes: ["ready", "done", "dropped"] }),
+    card(2, "ready"),
+    card(3, "doing"),
+    card(4, "attention"),
+    card(5, "done"),
+  ];
+
+  function renderDrag(onDrop = vi.fn(async () => {})) {
+    render(
+      <MemoryRouter>
+        <Board tasks={dragged.map((t) => ({ ...t }))} showClosed now={NOW} onDrop={onDrop} />
+      </MemoryRouter>,
+    );
+    return onDrop;
+  }
+
+  it("marks the lanes the dragged card's dropLanes hold as open and the others as closed, its own lane neither", () => {
+    renderDrag();
+    pickUp(1);
+    expect(lane("Ready").classList.contains("drop-open")).toBe(true);
+    for (const name of ["Doing", "Merging", "Attention"]) {
+      expect(lane(name).classList.contains("drop-closed"), name).toBe(true);
+      expect(lane(name).classList.contains("drop-open"), name).toBe(false);
+    }
+    expect(lane("Backlog").className).not.toMatch(/drop-/);
+    // Closed's lanes are not targets of this slice, whatever the card's lanes say.
+    expect(lane("Done").className).not.toMatch(/drop-/);
+    // The copy follows the pointer; the card's place stays marked.
+    expect(document.querySelector("[data-drag-ghost]")).not.toBeNull();
+    expect(cardOf(1).classList.contains("drag-source")).toBe(true);
+    // The lane under the pointer is marked too.
+    pointAt(() => lane("Doing"));
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 150, clientY: 130 });
+    expect(lane("Doing").classList.contains("drop-over")).toBe(true);
+  });
+
+  it("starts no drag for a press released without moving, and sends nothing", () => {
+    const onDrop = renderDrag();
+    pointAt(() => lane("Ready"));
+    fireEvent.pointerDown(cardOf(1), { button: 0, pointerId: 1, pointerType: "mouse", clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 102, clientY: 101 });
+    expect(lane("Ready").className).not.toMatch(/drop-/);
+    release();
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-drag-ghost]")).toBeNull();
+  });
+
+  it("ends the drag on Escape, sending nothing, and on a release outside every lane", () => {
+    const onDrop = renderDrag();
+    pointAt(() => lane("Ready"));
+    pickUp(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector("[data-drag-ghost]")).toBeNull();
+    expect(lane("Ready").className).not.toMatch(/drop-/);
+    release();
+    pointAt(() => document.body);
+    pickUp(1);
+    release();
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(cardOf(1).classList.contains("drag-source")).toBe(false);
+  });
+
+  it("sends nothing for a drop on the card's own lane, and the drop for another lane", () => {
+    const onDrop = renderDrag();
+    pointAt(() => lane("Backlog"));
+    pickUp(1);
+    release();
+    expect(onDrop).not.toHaveBeenCalled();
+    pointAt(() => lane("Ready"));
+    pickUp(1);
+    release();
+    expect(onDrop).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), "ready");
+  });
+
+  it("scrolls the window while the pointer is near its bottom edge", async () => {
+    const scrollBy = vi.fn();
+    vi.stubGlobal("scrollBy", scrollBy);
+    renderDrag();
+    pickUp(1);
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 140, clientY: window.innerHeight - 5 });
+    await waitFor(() => expect(scrollBy).toHaveBeenCalled());
+    expect(scrollBy.mock.calls[0]![1]).toBeGreaterThan(0);
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+
+  it("shows the daemon's refusal of a drop on a lane marked open in the notice, as said, until dismissed or another drag starts", async () => {
+    const sentence = "It is no longer in the Backlog: it is Doing.";
+    const view = renderView("/", (url) => {
+      if (url.pathname === "/api/tasks/1/drop") return Response.json({ error: sentence }, { status: 409 });
+      return [card(1, "backlog", { title: "Stale card", dropLanes: ["ready"] }), card(2, "ready")];
+    });
+    await screen.findByText("Stale card");
+    pointAt(() => lane("Ready"));
+    pickUp(1);
+    expect(lane("Ready").classList.contains("drop-open")).toBe(true);
+    release();
+    const notice = await screen.findByRole("alert", { name: "Move refused" });
+    expect(notice.textContent).toBe(`Not moved to Readydefault#1 Stale card${sentence}`);
+    expect(view.requests()).toContain("/api/tasks/1/drop");
+    // The card is where it was.
+    expect(columns().Backlog).toEqual([1]);
+    // Another drag takes it away; so does its close button.
+    pickUp(1);
+    expect(screen.queryByRole("alert", { name: "Move refused" })).toBeNull();
+    release();
+    fireEvent.click(await screen.findByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert", { name: "Move refused" })).toBeNull();
+  });
+});

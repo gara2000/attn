@@ -1,15 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useSearchParams } from "react-router";
 import {
+  dropTask,
   projectsQuery,
   tasksQuery,
   typesQuery,
+  type BoardLane,
   type TaskCard,
   type TaskState,
   type TaskTypeSummary,
 } from "./api.js";
 import { HeldLine } from "./Dependencies.js";
+import { DropNotice, laneMark, useBoardDrag, type Drag } from "./BoardDrag.js";
 import { HoldBanner } from "./Hold.js";
 import { NewTaskDialog } from "./NewTaskForm.js";
 import { StateIcon, type ColumnState } from "./stateColour.js";
@@ -152,6 +155,7 @@ function useCardMenu(task: TaskCard) {
   const button = (
     <div
       ref={root}
+      data-no-drag
       className={`relative -mr-1 -mt-0.5 shrink-0 ${open ? "z-[15]" : "z-10"}`}
       onKeyDown={(e) => e.key === "Escape" && open && trigger.current?.focus()}
       // Tab out of the popover (or of its ⋯) closes it; a click outside is `useDismiss`'s, and leaves no related target.
@@ -184,7 +188,7 @@ function CardTitle({ task, className }: { task: TaskCard; className: string }) {
   const { search } = useLocation();
   return (
     <p className={`min-w-0 flex-1 break-words font-semibold leading-snug text-ink-strong ${className}`}>
-      <Link to={{ pathname: `/tasks/${task.id}`, search }} className="after:absolute after:inset-0 hover:underline">
+      <Link to={{ pathname: `/tasks/${task.id}`, search }} draggable={false} className="after:absolute after:inset-0 hover:underline">
         {task.title}
       </Link>
     </p>
@@ -277,10 +281,15 @@ function Age({ task, now }: { task: TaskCard; now: number }) {
 }
 
 /** A card of In flight and Closed: title and ⋯, the lines, the marks, then a footer with the state's icon, the id and the age. */
-function Card({ task, column, now, types }: { task: TaskCard; column: ColumnState; now: number; types?: TaskTypeSummary[] }) {
+function Card({ task, column, now, types, drag }: { task: TaskCard; column: ColumnState; now: number; types?: TaskTypeSummary[]; drag?: CardDrag }) {
   const menu = useCardMenu(task);
   return (
-    <li data-task={task.id} data-developer={task.developer || undefined} className={`task-card group relative ${task.developer ? "task-card-human" : ""}`}>
+    <li
+      data-task={task.id}
+      data-developer={task.developer || undefined}
+      className={`task-card group relative ${task.developer ? "task-card-human" : ""} ${drag?.source === task.id ? "drag-source" : ""}`}
+      onPointerDown={drag?.onCard(task, column)}
+    >
       <div className="flex items-start gap-2">
         <CardTitle task={task} className="text-sm" />
         {menu.button}
@@ -306,10 +315,15 @@ const NEED_SINCE: Record<NeedState, (task: TaskCard) => string> = {
 };
 
 /** A card of Needs you: the state's icon, the title with the id and how long it has waited, the lines and marks; ⋯ at the right. */
-function NeedCard({ task, column, now, types }: { task: TaskCard; column: NeedState; now: number; types?: TaskTypeSummary[] }) {
+function NeedCard({ task, column, now, types, drag }: { task: TaskCard; column: NeedState; now: number; types?: TaskTypeSummary[]; drag?: CardDrag }) {
   const menu = useCardMenu(task);
   return (
-    <li data-task={task.id} data-developer={task.developer || undefined} className={`need-card group relative need-${column}`}>
+    <li
+      data-task={task.id}
+      data-developer={task.developer || undefined}
+      className={`need-card group relative need-${column} ${drag?.source === task.id ? "drag-source" : ""}`}
+      onPointerDown={drag?.onCard(task, column)}
+    >
       <div className="flex items-start gap-3">
         <StateIcon state={column} className="mt-0.5 size-[1.125rem]" />
         <div className="min-w-0 flex-1">
@@ -329,10 +343,13 @@ function NeedCard({ task, column, now, types }: { task: TaskCard; column: NeedSt
   );
 }
 
+/** What a card needs of the Board's drag: the task picked up (its place marked), and its press. */
+type CardDrag = { source: number | undefined; onCard: (task: TaskCard, from: BoardLane) => (e: ReactPointerEvent<HTMLElement>) => void };
+
 /** A link to another task from inside a card, above the card's stretched link so that it is the one clicked. */
 function CardLink({ task }: { task: { id: number; project: string } }) {
   return (
-    <Link to={`/tasks/${task.id}`} className="relative z-10 task-id underline">
+    <Link to={`/tasks/${task.id}`} data-no-drag draggable={false} className="relative z-10 task-id underline">
       {task.project}#{task.id}
     </Link>
   );
@@ -389,9 +406,10 @@ function plainCardsOf(all: TaskCard[], column: Column["state"]): TaskCard[] {
 }
 
 /** A lane of In flight or Closed: its icon, name and count, then its cards, or "No tasks". */
-function Lane({ column, cards, now, types }: { column: Column; cards: TaskCard[]; now: number; types?: TaskTypeSummary[] }) {
+function Lane({ column, cards, now, types, drag, dragged }: { column: Column; cards: TaskCard[]; now: number; types?: TaskTypeSummary[]; drag?: CardDrag; dragged?: Drag | null }) {
+  const target = drag !== undefined && column.state !== "done" && column.state !== "dropped";
   return (
-    <section aria-label={column.title} data-state={column.state} className="lane">
+    <section aria-label={column.title} data-state={column.state} data-drop-lane={target ? column.state : undefined} className={`lane ${laneMark(dragged ?? null, column.state)}`}>
       <h3 className="flex items-center gap-2 px-1 pb-2 text-sm font-semibold text-ink-strong">
         <StateIcon state={column.state} />
         <span className="flex-1">{column.title}</span>
@@ -402,7 +420,7 @@ function Lane({ column, cards, now, types }: { column: Column; cards: TaskCard[]
       ) : (
         <ul className="flex flex-col gap-2">
           {cards.map((task) => (
-            <Card key={task.id} task={task} column={column.state} now={now} types={types} />
+            <Card key={task.id} task={task} column={column.state} now={now} types={types} drag={drag} />
           ))}
         </ul>
       )}
@@ -431,6 +449,7 @@ export function Board({
   now,
   types,
   closedRef,
+  onDrop,
 }: {
   tasks: TaskCard[];
   showClosed: boolean;
@@ -439,7 +458,11 @@ export function Board({
   closedRef?: RefObject<HTMLElement | null>;
   /** The types known (`GET /api/types`), for their emoji; a badge without them shows the name alone. */
   types?: TaskTypeSummary[];
+  /** Makes a drop (`POST /api/tasks/<n>/drop`), throwing the daemon's refusal; without it, no card is dragged. */
+  onDrop?: (task: TaskCard, to: BoardLane) => Promise<unknown>;
 }) {
+  const { drag: dragged, refusal, dismiss, onCard } = useBoardDrag(onDrop ?? (() => Promise.resolve()));
+  const drag: CardDrag | undefined = onDrop === undefined ? undefined : { source: dragged?.task.id, onCard };
   const of = (columns: Column[]) =>
     columns
       .map((column) => ({ column, cards: cardsOf(tasks, column.state) }))
@@ -456,7 +479,13 @@ export function Board({
         ) : (
           <div className="flex flex-col gap-4">
             {need.map(({ column, cards }) => (
-              <section key={column.state} aria-label={column.title} data-state={column.state}>
+              <section
+                key={column.state}
+                aria-label={column.title}
+                data-state={column.state}
+                data-drop-lane={drag !== undefined ? column.state : undefined}
+                className={`need-region ${laneMark(dragged, column.state)}`}
+              >
                 <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold text-ink-strong">
                   <StateIcon state={column.state} />
                   {column.title}
@@ -467,7 +496,7 @@ export function Board({
                 ) : (
                   <ul className="grid grid-cols-3 gap-3">
                     {cards.map((task) => (
-                      <NeedCard key={task.id} task={task} column={column.state as NeedState} now={now} types={types} />
+                      <NeedCard key={task.id} task={task} column={column.state as NeedState} now={now} types={types} drag={drag} />
                     ))}
                   </ul>
                 )}
@@ -480,16 +509,17 @@ export function Board({
         <SectionHeading name="In flight" />
         <div className="grid grid-flow-col auto-cols-[minmax(12rem,1fr)] gap-3 overflow-x-auto pb-4">
           {of(FLOW_COLUMNS).map(({ column, cards }) => (
-            <Lane key={column.state} column={column} cards={cards} now={now} types={types} />
+            <Lane key={column.state} column={column} cards={cards} now={now} types={types} drag={drag} dragged={dragged} />
           ))}
         </div>
       </section>
+      {refusal !== null && <DropNotice refusal={refusal} onDismiss={dismiss} />}
       {showClosed && (
         <section ref={closedRef} aria-label="Closed" className="mt-6">
           <SectionHeading name="Closed" count={closed.reduce((n, { cards }) => n + cards.length, 0)} />
           <div className="grid grid-cols-4 gap-3 pb-4">
             {closed.map(({ column, cards }) => (
-              <Lane key={column.state} column={column} cards={cards} now={now} types={types} />
+              <Lane key={column.state} column={column} cards={cards} now={now} types={types} drag={drag} dragged={dragged} />
             ))}
           </div>
         </section>
@@ -663,6 +693,15 @@ export function BoardView() {
   const tasks = useQuery({ ...tasksQuery({ project, closed: showClosed }), placeholderData: keepPreviousData });
   const now = useNow();
   const [creating, setCreating] = useState(false);
+  const queryClient = useQueryClient();
+  // A drop is one request; the board reads again once it is taken, as after a menu's action.
+  const onDrop = useCallback(
+    async (task: TaskCard, to: BoardLane) => {
+      await dropTask(task.id, to);
+      await queryClient.invalidateQueries();
+    },
+    [queryClient],
+  );
   // The form starts on the project the board shows, else the default project.
   const formProject = project ?? projects.data?.find((p) => p.isDefault)?.name ?? "default";
 
@@ -736,7 +775,7 @@ export function BoardView() {
           {project !== undefined ? ` in ${project}` : ""}.
         </p>
       ) : (
-        <Board tasks={shown!} showClosed={showClosed} now={now} types={types.data} closedRef={closedRef} />
+        <Board tasks={shown!} showClosed={showClosed} now={now} types={types.data} closedRef={closedRef} onDrop={onDrop} />
       )}
     </section>
   );

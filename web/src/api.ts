@@ -2,6 +2,7 @@
 import type { AskKind, Decision, Situation, TaskState } from "../../src/core/index.js";
 import type {
   CloseRequest,
+  DropRequest,
   AttachmentSummary,
   AttachmentUpload,
   ConversationMessage,
@@ -343,6 +344,10 @@ export const createTask = (request: CreateRequest) => postJson<TaskChanged>("/ap
 
 /** Release a Backlog task: it goes to Ready. */
 export const readyTask = (id: number) => postJson<TaskChanged>(`/api/tasks/${id}/ready`, {} satisfies ReadyRequest);
+
+/** Drop a task on a lane of the Board (ADR 0021): the move of the matrix, or the daemon's refusal as an `ApiError`. */
+export const dropTask = (id: number, to: BoardLane) =>
+  postJson<TaskChanged>(`/api/tasks/${id}/drop`, { to } satisfies DropRequest);
 
 /** Close a task as Done, or as Dropped with `drop`. */
 export const closeTask = (id: number, drop = false) =>

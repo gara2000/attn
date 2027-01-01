@@ -53,6 +53,7 @@ Core owns:
   A lead's `waiting` ask is refused while one of those it was told of still needs it and it has not asked the developer since.
 - The moves of dragging a card on the Board (ADR 0021, task 478): the matrix, in one place (`dropRule` in `src/core/moves.ts`), says for a task and a lane whether the drop is taken and which move it makes, or why not, in a sentence.
   `dropFacts` reads what it needs from what the core already knows, `dropLanes` gives the lanes that take a card (`dropLanes` on the cards of `GET /api/tasks`), and `dropTask` makes the move through the core's existing function for it, for the route `POST /api/tasks/<n>/drop`.
+  The page's drag (task 479, `web/src/BoardDrag.tsx`, hand-written pointer events) marks the lanes from a card's `dropLanes` and sends every drop on another lane to that route, showing a refusal's sentence as the daemon words it; it holds no rule of its own.
 - Reopening a Done or Dropped task (`reopenTask`, task 297): back to Attention on the ask it was closed on, else paused when it has a session, else to the Backlog, with its `system` line and `tasks.reopened_at`; a slice of an open lead has its open ask passed on to the developer; it returns the dependents held again.
   The merge rule (`tasksClosableByMerge`) counts, for a reopened task, only the pull requests registered after `reopened_at`, so its old merged pull request does not close it again.
   Its pull requests still open at the reopen carry over: `reopenTask` re-dates them to `reopened_at`, so they count; those merged or closed by then do not.
