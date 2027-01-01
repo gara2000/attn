@@ -102,6 +102,7 @@ import {
   settingValue,
   mergeMethod,
   taskMcpServers,
+  taskRules,
   addedPermissions,
   type ListEntry,
   settingVariables,
@@ -142,6 +143,7 @@ import { GhError, MergeRefusedError, ghToken, mergePullRequest, pullRequestStatu
 import { NODE_PROXY_VARIABLES, cacheVariables, confinedSettings, readMachine, settingsText } from "./confinement.js";
 import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached, type MessageContent, type Picture, type TurnResult } from "./channel.js";
 import { agentInstructions, hasPlanStep } from "./instructions.js";
+import { withRules } from "./instructions/rules.js";
 import { customType, typeRules } from "../core/custom-types.js";
 import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, holdText, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
@@ -1186,7 +1188,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     if (confinement !== undefined) args.push("--settings", confinement.settings, "--strict-mcp-config", "--add-dir", attachmentsHomeOf(task.id));
     if (model) args.push("--model", model);
     // Its type's routine as it is at this run: a custom type's text read from the store now, so an edit reaches the next run.
-    args.push("--append-system-prompt", agentInstructions(task.type, place.branch, place.worktree, customType(db, task.type)), "--mcp-config", mcpConfig);
+    // The developer's rules in scope, as they are at this run, after the type's instructions (D3 of rules-support#482).
+    const rules = taskRules(db, task).map((r) => r.entry);
+    args.push("--append-system-prompt", withRules(agentInstructions(task.type, place.branch, place.worktree, customType(db, task.type)), rules), "--mcp-config", mcpConfig);
     args.push(resumes ? "--resume" : "--session-id", sessionId);
     // A resumed agent reads its routine as it is now, not as its first run had it.
     if (resumes) args.push(...RESUME_ARGS);

@@ -3800,6 +3800,36 @@ describe("config", () => {
     expect(run("config", "set", "permissions.read", "~/Library/Keychains").err).toMatch(/^permissions\.read cannot hold the keychain .*decision 17\)\.\n$/);
   });
 
+  it("config set, get, list and unset rules at the user level, a project and a repository, each rule with its level", () => {
+    run("project", "add", "demo");
+    const user = "Never mention sameboard in anything you write outside it";
+    expect(run("config", "set", "rules", user)).toEqual(
+      ok(`Added ${user} to rules for you; it now holds: ${user}.\nEvery agent in scope is told it from its next run.\n`),
+    );
+    expect(run("config", "set", "rules", "Write pull requests in English", "--project", "demo").out).toMatch(
+      /^Added Write pull requests in English to rules for project demo; it now holds: Write pull requests in English\.\n/,
+    );
+    expect(run("config", "set", "rules", "Use conventional commits", "--repo", "Acme/Demo").out).toMatch(
+      /^Added Use conventional commits to rules for repository acme\/demo;/,
+    );
+    expect(run("config", "get", "rules", "--project", "demo")).toEqual(ok(`${user} (user)\nWrite pull requests in English (project demo)\n`));
+    expect(run("config", "get", "rules", "--repo", "acme/demo")).toEqual(ok(`${user} (user)\nUse conventional commits (repository acme/demo)\n`));
+    expect(run("config", "get", "rules")).toEqual(ok(`${user} (user)\n`));
+    const rows = run("config", "list", "--project", "demo").out.split("\n").map((l) => l.split(/ {2,}/));
+    expect(rows.filter((r) => r[0] === "rules")).toEqual([
+      ["rules", user, "user"],
+      ["rules", "Write pull requests in English", "project demo"],
+    ]);
+    expect(run("config", "unset", "rules", "Write pull requests in English", "--project", "demo")).toEqual(
+      ok("Removed Write pull requests in English from rules for project demo.\n"),
+    );
+    expect(run("config", "get", "rules", "--project", "demo")).toEqual(ok(`${user} (user)\n`));
+    expect(run("config", "set", "rules", "a\nb")).toEqual(refused("rules takes a rule of one line, of 1 to 500 characters: this one has several lines.\n"));
+    expect(run("config", "set", "rules", "x".repeat(501))).toEqual(refused("rules takes a rule of one line, of 1 to 500 characters: this one has 501.\n"));
+    expect(run("config", "unset", "rules", user)).toEqual(ok(`Removed ${user} from rules for you.\n`));
+    expect(run("config", "get", "rules")).toEqual(ok("none (default)\n"));
+  });
+
   it("lists in task show what a confined task adds to the built-in lists, and nothing for one at full permissions", () => {
     run("project", "add", "demo");
     run("task", "create", "--type", "investigator", "--project", "demo", "t1");

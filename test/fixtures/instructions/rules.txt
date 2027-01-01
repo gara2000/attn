@@ -1,0 +1,4 @@
+**The developer's rules.** The developer set these rules for every agent working here. Follow each of them throughout the task, in everything you do and write, inside sameboard and outside it. Where one is stricter than the instructions above or the repository's own rules, it wins.
+
+- Never mention sameboard in anything you write outside it
+- Write pull requests in English
