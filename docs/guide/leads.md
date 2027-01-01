@@ -144,7 +144,9 @@ The lead's share: 67%.
   The 90th percentile is the nearest rank: of 10 asks, the 9th shortest.
   **Under a hold** is the part of those waits inside a hold that stops agents (a limit reached, or a level 2 or 3 threshold), until the hold ended or was lifted; a level 1 threshold holds only tasks never started, so it is not counted.
   An ask still with the lead, or one you or sameboard answered before the lead acted, is counted on a line of its own, not in the figures.
+  An ask is still open only while its slice waits in Attention: one whose slice left it without an answer (approved and merged, closed or dropped) is counted as **Left without an answer, the slice closed**, not as open.
 - **With you:** for each ask the lead passed on, from the pass to your answer; one still open, or answered by sameboard itself, is counted apart.
+  So is one whose slice left Attention without your answer, such as a hand-back you approved with **Approve PR #n**, which sends no answer, then merged.
 - **Rounds per slice:** a round is one ask of that kind.
   The lead sent a round back when it answered it and the slice asked again in that phase: sameboard keeps no verdict, since a lead approves with the same tool.
   You corrected a round when you answered it with anything but the Approve button's text.

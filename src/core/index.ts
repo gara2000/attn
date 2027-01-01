@@ -7182,8 +7182,10 @@ export interface LeadStats {
     withoutHolds: WaitFigures | null;
     /** Per local day of the ask, the oldest first, each with its time under a hold. */
     byDay: ({ day: string; heldMs: number } & WaitFigures)[];
-    /** Asks still with the lead now: neither answered nor passed on. */
+    /** Asks still with the lead now: neither answered nor passed on, their slice in Attention. */
     open: number;
+    /** Asks neither answered nor passed on whose slice left Attention without an answer (task 484): not open, no wait figure. */
+    closed: number;
     /** Asks the developer or sameboard answered before the lead acted. */
     answeredElsewhere: number;
   } | null;
@@ -7192,7 +7194,10 @@ export interface LeadStats {
     passed: number;
     /** The asks passed on that the developer answered; null when none yet. */
     answered: WaitFigures | null;
+    /** The asks passed on not answered yet, their slice in Attention. */
     open: number;
+    /** The asks passed on whose slice left Attention without an answer, such as approved and merged (task 484): not open, no wait figure. */
+    closed: number;
     /** Passed on, then answered by sameboard itself (`isAutomatic`): not counted. */
     automatic: number;
     /** Per kind of ask, the developer's answers and those that were `APPROVED` alone (task 430); kinds with none left out. */
@@ -7255,7 +7260,7 @@ export function leadStats(
     .all(leadId) as unknown as { id: number; title: string | null; description: string; state: TaskState; project: string; created_at: string }[];
   const asks = db
     .prepare(
-      `SELECT q.task_id, COALESCE(q.ask_kind, 'question') AS kind, q.created_at, q.passed_at,
+      `SELECT q.task_id, s.state AS task_state, COALESCE(q.ask_kind, 'question') AS kind, q.created_at, q.passed_at,
               d.created_at AS answered_at, d.answered_by, d.body AS answer, d.verdict
        FROM messages q JOIN tasks s ON s.id = q.task_id LEFT JOIN messages d ON d.answers = q.id
        WHERE s.created_by = ? AND s.triage = 0 AND q.kind = 'question' AND COALESCE(q.ask_kind, 'question') <> 'waiting'
@@ -7263,6 +7268,7 @@ export function leadStats(
     )
     .all(leadId) as unknown as {
     task_id: number;
+    task_state: TaskState;
     kind: Exclude<AskKind, "waiting">;
     created_at: string;
     passed_at: string | null;
@@ -7280,24 +7286,32 @@ export function leadStats(
 
   const dealt: { day: string; ms: number; held: number }[] = [];
   let open = 0;
+  let closed = 0;
   let answeredElsewhere = 0;
   const developerWaits: number[] = [];
   let passed = 0;
   let passedOpen = 0;
+  let passedClosed = 0;
   let automatic = 0;
   const passedByKind = new Map<Exclude<AskKind, "waiting">, { answered: number; approved: number }>();
   for (const q of asks) {
+    // An unanswered ask is open only while its slice waits in Attention, as `listOpenAsks` says (task 484).
+    const waiting = q.task_state === "attention";
     const asked = Date.parse(q.created_at);
     const leadEnd = q.passed_at ?? (q.answered_by === leadId ? q.answered_at : null);
     if (leadEnd !== null) {
       const span: [number, number] = [asked, Math.max(asked, Date.parse(leadEnd))];
       dealt.push({ day: localDay(new Date(asked)), ms: span[1] - span[0], held: heldIn(span) });
-    } else if (q.answered_at === null) open++;
-    else answeredElsewhere++;
+    } else if (q.answered_at === null) {
+      if (waiting) open++;
+      else closed++;
+    } else answeredElsewhere++;
     if (q.passed_at !== null) {
       passed++;
-      if (q.answered_at === null) passedOpen++;
-      else if (q.answer !== null && isAutomatic(q.answer)) automatic++;
+      if (q.answered_at === null) {
+        if (waiting) passedOpen++;
+        else passedClosed++;
+      } else if (q.answer !== null && isAutomatic(q.answer)) automatic++;
       else {
         developerWaits.push(Math.max(0, Date.parse(q.answered_at) - Date.parse(q.passed_at)));
         const of = passedByKind.get(q.kind) ?? { answered: 0, approved: 0 };
@@ -7394,6 +7408,7 @@ export function leadStats(
               return { day, heldMs: of.reduce((a, d) => a + d.held, 0), ...waitFigures(of.map((d) => d.ms))! };
             }),
             open,
+            closed,
             answeredElsewhere,
           },
     withDeveloper:
@@ -7403,6 +7418,7 @@ export function leadStats(
             passed,
             answered: waitFigures(developerWaits),
             open: passedOpen,
+            closed: passedClosed,
             automatic,
             byKind: (["plan", "handback", "question"] as const).flatMap((kind) => {
               const of = passedByKind.get(kind);
