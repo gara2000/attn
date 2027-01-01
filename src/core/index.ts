@@ -4325,7 +4325,8 @@ function slicesLeftUnanswered(db: DatabaseSync, leadId: number): { id: number; p
 
 // What a lead was told and must still act on before it waits again (ADR 0010, decisions
 // 14 and the smaller points): a slice merged, or closed Done, that leaves a Backlog task
-// of the lead whose dependencies are all Done, not released; a slice that failed and is
+// of the lead whose dependencies are all Done, not released (one the developer put back to
+// the Backlog since the lead was told is the developer's move, task 481); a slice that failed and is
 // still Failed; a slice dropped that a Backlog task of the lead depends on. Asking the
 // developer (kind `question` or `plan`) after being told is acting on it too, so that
 // the developer can say to leave things as they are.
@@ -4342,13 +4343,15 @@ function eventsLeftUnhandled(db: DatabaseSync, leadId: number): { id: number; pr
            (e.kind IN ('merged', 'closed') AND EXISTS (
               SELECT 1 FROM tasks s JOIN task_dependencies x ON x.task_id = s.id AND x.depends_on = e.slice_id
               WHERE ${mine} AND NOT EXISTS (SELECT 1 FROM task_dependencies y JOIN tasks b ON b.id = y.depends_on
-                                             WHERE y.task_id = s.id AND b.state <> 'done')))
+                                             WHERE y.task_id = s.id AND b.state <> 'done')
+                AND NOT EXISTS (SELECT 1 FROM messages k WHERE k.task_id = s.id AND k.kind = 'system'
+                                AND k.body = ? AND k.created_at >= e.told_at)))
            OR (e.kind = 'failed' AND t.state = 'failed')
            OR (e.kind = 'dropped' AND EXISTS (
               SELECT 1 FROM tasks s JOIN task_dependencies x ON x.task_id = s.id AND x.depends_on = e.slice_id WHERE ${mine})))
        ORDER BY e.id ASC`,
     )
-    .all(leadId) as { slice_id: number; kind: LeadEventKind; project: string }[];
+    .all(leadId, PUT_BACK_TO_BACKLOG_LINE) as { slice_id: number; kind: LeadEventKind; project: string }[];
   const seen = new Set<string>();
   return rows.flatMap((r) => {
     const key = `${r.slice_id} ${r.kind}`;
