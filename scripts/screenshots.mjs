@@ -2233,6 +2233,24 @@ async function main(only) {
         await after.setViewportSize({ width: WIDTH, height: HEIGHT });
       };
     };
+    // Picks up a card of the Board with the mouse and moves it over a lane, the button kept down: In flight first brought just under
+    // the pinned bar (a card low in its lane to the middle of the window), the pointer then taken to the lane's column at the card's height (task 479).
+    const boardDrag = async (page, card, laneName) => {
+      await page.getByRole("region", { name: "In flight" }).evaluate((el) => {
+        const bar = document.querySelector("[data-board-bar]").getBoundingClientRect().bottom;
+        window.scrollBy(0, el.getBoundingClientRect().top - bar - 8);
+      });
+      // A card low in its lane is brought to the middle of the window instead.
+      await card.evaluate((el) => el.getBoundingClientRect().bottom > window.innerHeight && el.scrollIntoView({ block: "center" }));
+      await frames(page);
+      const from = await card.boundingBox();
+      const to = await page.getByRole("region", { name: laneName, exact: true }).boundingBox();
+      await page.mouse.move(from.x + from.width / 2, from.y + 14);
+      await page.mouse.down();
+      await page.mouse.move(from.x + from.width / 2 + 12, from.y + 24, { steps: 3 });
+      await page.mouse.move(to.x + to.width / 2, from.y + 30, { steps: 8 });
+      await frames(page);
+    };
     const screens = [
       ["board", "/"],
       ["board-marks", "/", marks],
@@ -2338,6 +2356,40 @@ async function main(only) {
         await page.getByText(`Actions for sameboard#${id}`).waitFor();
         await frames(page);
       }, "window"]),
+      // Dragging a card between lanes (task 479, S3 of dragging-tasks#476): the mouse pressed on a card and moved, held down for the
+      // picture. The card is brought to the middle of the window first; the target is the lane's column at the card's height.
+      ["board-drag", "/", async (page) => {
+        await boardDrag(page, page.locator("li[data-task]").filter({ hasText: "Website typography" }), "Ready");
+        return async (after) => {
+          await after.keyboard.press("Escape");
+          await after.mouse.up();
+          await after.mouse.move(0, 0);
+        };
+      }, "window"],
+      // An agent's card at work dropped on Merging: the daemon refuses, and its sentence shows in the notice, the card in Doing.
+      ["board-drag-refused", "/", async (page) => {
+        await boardDrag(page, page.locator(`li[data-task='${doing}']`), "Merging");
+        await page.mouse.up();
+        await page.getByRole("alert", { name: "Move refused" }).waitFor();
+        await frames(page);
+        return async (after) => {
+          await after.getByRole("button", { name: "Dismiss" }).click();
+          await after.mouse.move(0, 0);
+        };
+      }, "window"],
+      // After a drop, the whole Board as `board` (its "before"): the developer's Backlog card dropped on Ready, put back afterwards.
+      ["board-drag-moved", "/", async (page) => {
+        await boardDrag(page, page.locator(`li[data-task='${humanBacklog}']`), "Ready");
+        await page.mouse.up();
+        await page.getByRole("region", { name: "Ready", exact: true }).locator(`li[data-task='${humanBacklog}']`).waitFor();
+        await settle(page);
+        await page.mouse.move(0, 0);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await frames(page);
+        return () => {
+          cli("task", "backlog", String(humanBacklog));
+        };
+      }],
       // Attention, the two-pane inbox: the plan picked, its decision recommended (Accept all recommended the primary).
       ["attention", "/attention", asksMarks()],
       // One option of two chosen: Send the primary, disabled; Accept all recommended beside it; "1 of 2 chosen".
