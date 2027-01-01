@@ -128,6 +128,8 @@ import {
   ProjectNameError,
   ProjectNotArchivedError,
   readyTask,
+  backlogTask,
+  TaskNotBackloggableError,
   removeProject,
   renameProject,
   restoreProject,
@@ -329,7 +331,12 @@ const helpText = (types: string): string => `Usage:
   sameboard task start <task-id>
                                   Start a Ready human task, one you work
                                   yourself: set it Doing (the daemon starts
-                                  every other type). Refused while it is held
+                                  every other type). One in the Backlog is made
+                                  Ready and started in one move. Refused while
+                                  it is held
+  sameboard task backlog <task-id>
+                                  Put a task back to the Backlog: a Ready task
+                                  never started, or a human task in Doing
   sameboard task link <task-id> <pull request's address>
                                   Link a pull request of yours to an open human
                                   task: sameboard follows it as an agent's, you approve
@@ -522,6 +529,7 @@ const APPROVE_USAGE = `Usage: sameboard task approve <task-id> [--pr <number>]\n
 const UNAPPROVE_USAGE = `Usage: sameboard task unapprove <task-id> [--pr <number>]\n`;
 const READY_USAGE = `Usage: sameboard task ready <task-id>\n`;
 const START_USAGE = `Usage: sameboard task start <task-id>\n`;
+const BACKLOG_USAGE = `Usage: sameboard task backlog <task-id>\n`;
 const LINK_USAGE = `Usage: sameboard task link <task-id> <pull request's address>\n`;
 const LIST_USAGE = "Usage: sameboard task list [--all] [--project <name>] [--min-priority <level>] [--sort priority] [--mine | --agents]\n";
 const WATCH_USAGE = `Usage: sameboard task watch <task-id> [--all] [--follow]\n`;
@@ -548,6 +556,7 @@ const TASK_USAGE = `Usage:
   sameboard task unapprove <task-id> [--pr <number>]
   sameboard task ready <task-id>
   sameboard task start <task-id>
+  sameboard task backlog <task-id>
   sameboard task link <task-id> <pull request's address>
   sameboard task move <task-id> <project>
   sameboard task edit <task-id> [--model <name> | --default-model] [--description "<text>" | --description-file <path>] [--depends-on <id>,<id> | --no-depends-on] [--type <name>] [--title "<title>" | --no-title] [--dir <path>] [--priority <level>]
@@ -563,7 +572,7 @@ const ASK_USAGE = `Usage:
 
 // The subcommands of `sameboard task`, `sameboard ask` and `sameboard phone`, with the usage printed for a missing or unknown one.
 const GROUPS: Record<string, { subcommands: string[]; usage: string }> = {
-  task: { subcommands: ["create", "list", "show", "tell", "note", "pause", "approve", "unapprove", "ready", "start", "link", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
+  task: { subcommands: ["create", "list", "show", "tell", "note", "pause", "approve", "unapprove", "ready", "start", "backlog", "link", "move", "edit", "close", "retry", "reopen", "watch"], usage: TASK_USAGE },
   ask: { subcommands: ["list", "show"], usage: ASK_USAGE },
   phone: { subcommands: ["pair", "status", "test", "remove"], usage: PHONE_USAGE },
 };
@@ -2183,6 +2192,27 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     } catch (err) {
       const refused = err instanceof UnknownTaskError || err instanceof TaskNotInBacklogError;
+      if (!refused) throw err;
+      process.stderr.write(`${err.message}\n`);
+      return 1;
+    } finally {
+      db.close();
+    }
+  }
+
+  if (command === "task backlog") {
+    const [id, ...extra] = rest;
+    if (id === undefined || !/^[1-9]\d*$/.test(id) || extra.length > 0) {
+      process.stderr.write(BACKLOG_USAGE);
+      return 1;
+    }
+    const db = openDatabase();
+    try {
+      const task = backlogTask(db, Number(id));
+      process.stdout.write(`Task ${task.id} is back in the Backlog.\n`);
+      return 0;
+    } catch (err) {
+      const refused = err instanceof UnknownTaskError || err instanceof TaskNotBackloggableError;
       if (!refused) throw err;
       process.stderr.write(`${err.message}\n`);
       return 1;

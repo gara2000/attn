@@ -1,6 +1,5 @@
 import { act, createEvent, fireEvent, waitFor } from "@testing-library/react";
-import { TextSelection } from "@milkdown/kit/prose/state";
-import { viewOf } from "./MarkdownField.js";
+import { clearView, viewOf } from "./MarkdownField.js";
 
 /**
  * The component tests' one way to type into a `MarkdownField` (CLAUDE.md): jsdom has no input of its own
@@ -29,8 +28,7 @@ export async function typeInto(box: HTMLElement, text: string): Promise<void> {
 export async function clearField(box: HTMLElement): Promise<void> {
   const view = await editorOf(box);
   await act(async () => {
-    const { doc } = view.state;
-    view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, 0, doc.content.size)).deleteSelection());
+    clearView(view);
   });
 }
 

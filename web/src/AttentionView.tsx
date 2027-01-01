@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router";
 import {
@@ -300,6 +300,10 @@ function Inbox({
   // Whether the focus last went to the segments or to the doc read (written by the pane's focus events, read in the effect).
   const readFocus = useRef(false);
   const docRow = useRef<HTMLDivElement>(null);
+  // The shown box's pinned row of buttons, its height followed as it wraps or the Close confirmation takes its place: what is
+  // brought into view in the box (a click, Tab, `scrollIntoView`) stops just above it, never under it (task 469).
+  const boxFrame = useRef<HTMLDivElement>(null);
+  const [actionsHeight, setActionsHeight] = useState(0);
   // Which side of the segments' row has more to scroll to: a fade says so on that side.
   const [more, setMore] = useState({ before: false, after: false });
   const found = asks.findIndex((w) => keyOf(w) === wanted);
@@ -312,6 +316,14 @@ function Inbox({
   const pick = (to: WaitingSummary | undefined) => {
     if (to !== undefined) set({ ask: keyOf(to), read: null }, { replace: true });
   };
+
+  useEffect(() => {
+    const row = boxFrame.current?.querySelector<HTMLElement>("[data-box]:not([hidden]) [data-field=actions]");
+    if (row == null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setActionsHeight(row.getBoundingClientRect().height));
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [key]);
 
   useEffect(() => {
     if (index !== place) setPlace(index);
@@ -591,10 +603,12 @@ function Inbox({
             `relative`: the box's hidden file input (`sr-only`, absolutely placed) is held inside this scroll, not the page's, which
             would otherwise grow by what the box scrolls out of view. */}
         <div
+          ref={boxFrame}
           data-field="box-frame"
+          style={{ "--box-actions": `${actionsHeight}px` } as CSSProperties}
           className={`relative shrink-0 border-t border-line bg-lane ${
             w.label !== null && w.decisions.length > 0 ? "lg:max-h-[40%]" : "lg:max-h-[65%]"
-          } lg:min-h-0 lg:shrink lg:overflow-y-auto lg:overscroll-contain`}
+          } lg:min-h-0 lg:shrink lg:overflow-y-auto lg:overscroll-contain lg:scroll-pb-(--box-actions)`}
         >
           {asks.map((item) => (
             <div key={keyOf(item)} data-box data-box-of={keyOf(item)} hidden={item !== w} className="px-6 py-3">

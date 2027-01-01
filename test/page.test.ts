@@ -41,6 +41,8 @@ import {
   tellTask,
   readyTask,
   FULL_PERMISSIONS_WARNING,
+  startTask,
+  STARTED_LINE,
 } from "../src/core/index.js";
 import { customType, customTypes, removeCustomType } from "../src/core/custom-types.js";
 import { addReviewer } from "./custom-type-samples.js";
@@ -998,9 +1000,11 @@ describe("the board's API", () => {
         filedBy: null,
         seen: 0,
         heldBy: [],
+        dirChangeable: true,
         approved: false,
         withLead: null,
         leadWaiting: false,
+        dropLanes: ["ready", "done", "dropped"],
         lead: null,
         slicesDone: null,
         mergeQueue: null, mergePlace: null, permissions: "confined",
@@ -1023,9 +1027,11 @@ describe("the board's API", () => {
         filedBy: null,
         seen: 0,
         heldBy: [],
+        dirChangeable: true,
         approved: false,
         withLead: null,
         leadWaiting: false,
+        dropLanes: ["ready", "done", "dropped"],
         lead: null,
         slicesDone: null,
         mergeQueue: null, mergePlace: null, permissions: "confined",
@@ -2213,6 +2219,106 @@ describe("the actions' API", () => {
       // A model is refused for it (400), as on the CLI.
       const model = await post(`${url}/api/tasks`, { description: "x", dir: work, type: "human", model: "opus" });
       expect(model.status).toBe(400);
+    });
+
+    // Task 477 (S1 of dragging-tasks#476): back to the Backlog, and a human task started from it.
+    it("puts a Ready task never started and a human task in Doing back to the Backlog, starts a human task from the Backlog, and refuses what the core refuses", async () => {
+      const { agent, human, mine, base, held } = withDb((db) => {
+        const base = createTask(db, "The base", work, "investigator", undefined, "backlog").id;
+        return {
+          base,
+          agent: createTask(db, "Theirs", work, "investigator", undefined, "ready").id,
+          human: createTask(db, "Mine", work, "human", undefined, "backlog").id,
+          mine: createTask(db, "Mine too", work, "human", undefined, "ready").id,
+          held: createTask(db, "Held", work, "human", undefined, "backlog", undefined, [base]).id,
+        };
+      });
+      const url = await serve();
+      // The cards say which Ready task never started, for the ⋯ menu.
+      const cards = (await get(`${url}/api/tasks`)).body as { id: number; dirChangeable: boolean }[];
+      expect(cards.find((c) => c.id === agent)).toMatchObject({ dirChangeable: true });
+      expect((await post(`${url}/api/tasks/${agent}/backlog`, {})).body).toEqual({ id: agent, project: "default", state: "backlog" });
+      // A human task in the Backlog starts in one move, and goes back from Doing to the Backlog.
+      expect((await post(`${url}/api/tasks/${human}/start`, {})).body).toEqual({ id: human, project: "default", state: "doing" });
+      expect((await post(`${url}/api/tasks/${human}/backlog`, {})).body).toEqual({ id: human, project: "default", state: "backlog" });
+      expect((await post(`${url}/api/tasks/${mine}/backlog`, {})).status).toBe(200);
+      // A task already in the Backlog is refused, with the core's words; so is a held start, which stays in the Backlog.
+      const again = await post(`${url}/api/tasks/${agent}/backlog`, {});
+      expect(again).toEqual({ status: 409, body: { error: `default#${agent} is in backlog: only a Ready task never started, or your own task in Doing, can go back to the Backlog.` } });
+      const refused = await post(`${url}/api/tasks/${held}/start`, {});
+      expect(refused).toEqual({ status: 409, body: { error: `default#${held} is held: it waits for default#${base} to be Done.` } });
+      expect((await get(`${url}/api/tasks/${held}`)).body).toMatchObject({ state: "backlog" });
+      expect((await post(`${url}/api/tasks/999/backlog`, {})).status).toBe(404);
+    });
+
+    // Task 478 (S2 of dragging-tasks#476): the moves matrix on the cards, and one route for a drop (ADR 0021).
+    it("carries on each card the lanes that take it: an agent's Backlog card and a human Doing card", async () => {
+      const { agent, human } = withDb((db) => ({
+        agent: createTask(db, "Theirs", work, "investigator", undefined, "backlog").id,
+        human: startTask(db, createTask(db, "Mine", work, "human", undefined, "ready").id).id,
+      }));
+      const url = await serve();
+      const cards = (await get(`${url}/api/tasks`)).body as { id: number; dropLanes: string[] }[];
+      expect(cards.find((c) => c.id === agent)?.dropLanes).toEqual(["ready", "done", "dropped"]);
+      expect(cards.find((c) => c.id === human)?.dropLanes).toEqual(["backlog", "ready", "done", "dropped"]);
+    });
+
+    it("makes the matrix's move for a taken drop, one per kind of move, through the core's function for it", async () => {
+      const ids = withDb((db) => {
+        const failed = createTask(db, "Broke", work, "investigator", undefined, "ready").id;
+        expect(claimNextReadyTask(db)).toMatchObject({ id: failed });
+        failTask(db, failed, "it broke");
+        return {
+          failed,
+          backlog: createTask(db, "Theirs", work, "investigator", undefined, "backlog").id,
+          ready: createTask(db, "Ready", work, "investigator", undefined, "backlog").id,
+          human: createTask(db, "Mine", work, "human", undefined, "backlog").id,
+          done: createTask(db, "Close me", work, "investigator", undefined, "backlog").id,
+          dropped: createTask(db, "Drop me", work, "investigator", undefined, "backlog").id,
+        };
+      });
+      const url = await serve();
+      const drop = (id: number, to: string) => post(`${url}/api/tasks/${id}/drop`, { to });
+      expect((await drop(ids.backlog, "ready")).body).toEqual({ id: ids.backlog, project: "default", state: "ready" });
+      expect((await drop(ids.backlog, "backlog")).body).toEqual({ id: ids.backlog, project: "default", state: "backlog" });
+      expect((await drop(ids.human, "doing")).body).toEqual({ id: ids.human, project: "default", state: "doing" });
+      expect((await drop(ids.failed, "ready")).body).toEqual({ id: ids.failed, project: "default", state: "ready" });
+      expect((await drop(ids.done, "done")).body).toEqual({ id: ids.done, project: "default", state: "done" });
+      expect((await drop(ids.dropped, "dropped")).body).toEqual({ id: ids.dropped, project: "default", state: "dropped" });
+      // Each move wrote its core function's line: the retry is never from scratch, the session kept.
+      withDb((db) => {
+        expect(getTask(db, ids.failed).sessionId).not.toBeNull();
+        expect(listConversation(db, ids.human).filter((m) => m.kind === "system").map((m) => m.body)).toEqual([STARTED_LINE]);
+      });
+    });
+
+    it("refuses a drop the matrix refuses with its sentence, changing nothing, and a body or task it does not take", async () => {
+      const ids = withDb((db) => {
+        const doing = createTask(db, "At work", work, "investigator", undefined, "ready").id;
+        expect(claimNextReadyTask(db)).toMatchObject({ id: doing });
+        return {
+          doing,
+          ready: createTask(db, "Ready", work, "investigator", undefined, "ready").id,
+          done: closeTask(db, createTask(db, "Done", work, "investigator", undefined, "backlog").id, "done").id,
+        };
+      });
+      const url = await serve();
+      const before = snapshot();
+      const drop = (id: number, to: string) => post(`${url}/api/tasks/${id}/drop`, { to });
+      expect(await drop(ids.doing, "merging")).toEqual({
+        status: 409,
+        body: { error: "No drop puts a task in Merging: a task is there because its pull request is approved; approve it on its page." },
+      });
+      expect(await drop(ids.ready, "doing")).toEqual({
+        status: 409,
+        body: { error: "The daemon starts an agent's task when it is Ready: no drop starts it." },
+      });
+      expect(await drop(ids.done, "backlog")).toEqual({ status: 409, body: { error: "A closed task is reopened on its page, never by a drop." } });
+      expect(snapshot()).toEqual(before);
+      expect((await drop(ids.ready, "in-review")).status).toBe(400);
+      expect((await post(`${url}/api/tasks/${ids.ready}/drop`, {})).status).toBe(400);
+      expect((await drop(999, "ready")).status).toBe(404);
+      expect(snapshot()).toEqual(before);
     });
 
     // Task 397: the daemon checks a linked pull request at once, as it does one an agent registers.

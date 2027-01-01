@@ -91,6 +91,10 @@ Each card's **⋯** opens a popover headed "Actions for demo#3", with the task's
 
 - **Make ready** (Backlog): `sameboard task ready`.
   On the task page: the filled button across the actions' grid, under the heading.
+- **Put back to Backlog** (Ready and never started, an agent's or a human task, and a human task in Doing): `sameboard task backlog`.
+  On the task page: a button across the actions' grid, beside **Put back to Ready** on a human task in Doing.
+- **Start** (a human task Ready, or in the Backlog, where it makes it Ready and starts it in one move): `sameboard task start`.
+  On the task page: the filled button on a Ready task, and beside **Make ready** on one in the Backlog.
 - **Close as done** and **Drop** (any state no agent works in: Backlog, Ready, Attention, Failed): `sameboard task close [--drop]`, each after a confirmation.
   On the task page: two equal buttons side by side under the next step, Drop in red text, each confirming under them, across the grid.
 - **Retry** and **Retry from scratch** (Failed): `sameboard task retry [--fresh]`.

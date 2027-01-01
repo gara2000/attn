@@ -14,12 +14,14 @@ import { checkDecisions, composeAnswer, PicksError, readPicks, type Decision, ty
 import { ADR_PREFIX, BRIEF_DOC, DECISION_DOC, deliverableName, FINDINGS_DOC, HUMAN_TYPES, isHuman, isLead, LEAD_TYPES, RENAMED_TYPES, TASK_TYPES, taskType, type Deliverable } from "./task-types.js";
 import type { MergeMethod } from "./settings.js";
 import { customType, handsBackName, typeNames, typeRules, type TypeRules } from "./custom-types.js";
+import { dropRule, type BoardLane, type DropFacts } from "./moves.js";
 
 export * from "./decisions.js";
 export * from "./task-types.js";
 export * from "./settings.js";
 export * from "./attachments.js";
 export * from "./priority.js";
+export * from "./moves.js";
 
 export type TaskState = "backlog" | "ready" | "doing" | "attention" | "done" | "failed" | "dropped";
 
@@ -2132,7 +2134,7 @@ export class NotHumanTaskError extends Error {
 
 export class TaskNotReadyError extends Error {
   constructor(task: { id: number; project: string; state: TaskState }) {
-    super(`${task.project}#${task.id} is ${inState(task.state)}, not Ready: only a Ready task can be started.`);
+    super(`${task.project}#${task.id} is ${inState(task.state)}: only a Ready task, or your own task in the Backlog, can be started.`);
     this.name = "TaskNotReadyError";
   }
 }
@@ -2145,14 +2147,18 @@ export class TaskHeldError extends Error {
 }
 
 // The developer starts a Ready human task (ADR 0018): Doing, with sameboard's line
-// (STARTED_LINE). Refused for a task of another type (the daemon starts those), for a
-// task not Ready, and for a held one. No start time is stamped and no session made:
-// `started_at` says an agent ran, which every "never started" rule reads.
+// (STARTED_LINE). A human task in the Backlog is started in one move: made Ready, then
+// started, in the same transaction, so that a held one is refused whole and stays in the
+// Backlog (decisions/2026-12-31-human-task-backlog-moves.md). Refused for a task of another
+// type (the daemon starts those), for a task neither Ready nor in the Backlog, and for a
+// held one. No start time is stamped and no session made: `started_at` says an agent ran,
+// which every "never started" rule reads.
 export function startTask(db: DatabaseSync, id: number): Task {
   return inTransaction(db, () => {
     const task = getTask(db, id);
     if (!isHuman(task.type)) throw new NotHumanTaskError(task);
-    if (task.state !== "ready") throw new TaskNotReadyError(task);
+    if (task.state !== "ready" && task.state !== "backlog") throw new TaskNotReadyError(task);
+    if (task.state === "backlog") db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(id);
     const holders = heldBy(db, id);
     if (holders.length > 0) throw new TaskHeldError(task, holders);
     const row = db
@@ -2161,6 +2167,91 @@ export function startTask(db: DatabaseSync, id: number): Task {
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, STARTED_LINE);
     return toTask(row);
   });
+}
+
+/** `task backlog` on a task that cannot go back to the Backlog: what `backlogTask` refuses. */
+export class TaskNotBackloggableError extends Error {
+  constructor(task: { id: number; project: string; state: TaskState }) {
+    super(
+      task.state === "ready"
+        ? `${task.project}#${task.id} has started before: its agent has a session and work behind it, so it cannot go back to the Backlog. Close it, or let it resume.`
+        : `${task.project}#${task.id} is ${inState(task.state)}: only a Ready task never started, or your own task in Doing, can go back to the Backlog.`,
+    );
+    this.name = "TaskNotBackloggableError";
+  }
+}
+
+// The developer puts a task back to the Backlog, with sameboard's line (PUT_BACK_TO_BACKLOG_LINE):
+// a Ready task never started (`dirChangeable`), of any type, held or not, and a human task in
+// Doing (decisions/2026-12-31-human-task-backlog-moves.md). Its dependencies, priority, model
+// and directory are kept. Refused for any other task (`TaskNotBackloggableError`).
+export function backlogTask(db: DatabaseSync, id: number): Task {
+  return inTransaction(db, () => {
+    const task = getTask(db, id);
+    const neverStarted = task.state === "ready" && dirChangeable(task);
+    if (!neverStarted && !(task.state === "doing" && isHuman(task.type))) throw new TaskNotBackloggableError(task);
+    const row = db
+      .prepare(`UPDATE tasks SET ${setState("'backlog'")} WHERE id = ? RETURNING ${COLUMNS}`)
+      .get(id) as unknown as TaskRow;
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(id, PUT_BACK_TO_BACKLOG_LINE);
+    return toTask(row);
+  });
+}
+
+/** A drop the matrix refuses (`dropRule` in moves.ts): its message is the matrix's sentence. */
+export class DropRefusedError extends Error {
+  constructor(why: string) {
+    super(why);
+    this.name = "DropRefusedError";
+  }
+}
+
+/** What the board already read for every task, so that `dropFacts` asks the store nothing more for these. */
+export interface DropKnown {
+  approved: ReadonlySet<number>;
+  withLead: ReadonlyMap<number, unknown>;
+  leading: ReadonlySet<number>;
+  waited: ReadonlyMap<number, unknown>;
+}
+
+// What the matrix needs to know of a task (`DropFacts`), read from what the core already has: its
+// state and type, "never started" as `dirChangeable` reads it (m4 of the Brief), the Attention
+// conditions (`WAITS_TO_MERGE`, `WAITS_FOR_LEAD`, `LEAD_WAITS`), `waitedForBy`, and for a human task
+// in the Backlog or Ready whether a dependency is not Done.
+export function dropFacts(db: DatabaseSync, task: Task, known?: DropKnown): DropFacts {
+  const developer = isHuman(task.type);
+  return {
+    state: task.state,
+    developer,
+    neverStarted: dirChangeable(task),
+    approved: known ? known.approved.has(task.id) : waitsToMerge(db, task.id),
+    withLead: known ? known.withLead.has(task.id) : waitsForLead(db, task.id) !== undefined,
+    leadWaiting: known ? known.leading.has(task.id) : leadWaits(db, task.id),
+    waited: (known?.waited ?? waitedForBy(db)).has(task.id),
+    held: developer && (task.state === "backlog" || task.state === "ready") && listDependencies(db, task.id).some((d) => d.state !== "done"),
+  };
+}
+
+// A drop on the Board (ADR 0021): the matrix's cell for the task and the lane (`dropRule`), then
+// its move through the core's existing function for it, which checks its own rules again; a cell
+// the matrix refuses throws `DropRefusedError` and changes nothing, and a refusal of that function
+// (a dependency holds the start, the task changed meanwhile) passes as it is.
+export function dropTask(db: DatabaseSync, id: number, to: BoardLane): Task {
+  const rule = dropRule(dropFacts(db, getTask(db, id)), to);
+  if (!rule.taken) throw new DropRefusedError(rule.why);
+  switch (rule.move) {
+    case "ready":
+      return readyTask(db, id);
+    case "backlog":
+      return backlogTask(db, id);
+    case "start":
+      return startTask(db, id);
+    case "retry":
+      return retryTask(db, id);
+    case "done":
+    case "dropped":
+      return closeTask(db, id, rule.move);
+  }
 }
 
 /** What a resumed run needs: the answered ask it carries to the agent. */
@@ -2496,6 +2587,8 @@ export const REOPENED_LINE = "Reopened by you";
 export const STARTED_LINE = "Started by you";
 /** The line sameboard writes in a human task's conversation when the developer puts it back from Doing to Ready (`readyTask`). */
 export const PUT_BACK_LINE = "Put back to Ready by you";
+/** The line sameboard writes in a task's conversation when the developer puts it back to the Backlog (`backlogTask`). */
+export const PUT_BACK_TO_BACKLOG_LINE = "Put back to Backlog by you";
 /** What the line of a hand-over begins with: a human task given to an agent (`changeTask`, decision 6 of ADR 0018). */
 export const HANDED_OVER_LINE_START = "Handed by you to ";
 /** The line sameboard writes when the developer hands a human task to an agent of `type`, on its own `model` or the default. */
@@ -5946,9 +6039,9 @@ export function flowStats(
 
 /**
  * The times of the human tasks closed as Done in the period (`inPeriod`, with its `args`), read from
- * their own lines (`STARTED_LINE`, `PUT_BACK_LINE`, a hand-over's line, the close line) and timestamps. Not started runs
+ * their own lines (`STARTED_LINE`, `PUT_BACK_LINE`, `PUT_BACK_TO_BACKLOG_LINE`, a hand-over's line, the close line) and timestamps. Not started runs
  * from creation to the first start (all of it when never started, even closed from the Backlog),
- * Doing is each start to the put back or the close, added up; a reopened task is read as `flowStats`
+ * Doing is each start to the put back (to Ready or to the Backlog) or the close, added up; a reopened task is read as `flowStats`
  * reads one: by its last close, from its creation.
  */
 function yourTasks(db: DatabaseSync, inPeriod: string, args: (string | number | null)[]): FlowStats["yours"] {
@@ -5963,9 +6056,9 @@ function yourTasks(db: DatabaseSync, inPeriod: string, args: (string | number | 
     .prepare(
       `SELECT m.task_id, m.body, m.created_at FROM messages m JOIN tasks t ON t.id = m.task_id
        WHERE m.kind = 'system' AND t.state = 'done' AND t.type IN (${HUMAN_TYPES_SQL}) AND ${inPeriod}
-         AND (m.body IN (?, ?, ?) OR m.body LIKE ? || '%' OR m.body LIKE ? || '%') ORDER BY m.id ASC`,
+         AND (m.body IN (?, ?, ?, ?) OR m.body LIKE ? || '%' OR m.body LIKE ? || '%') ORDER BY m.id ASC`,
     )
-    .all(...args, STARTED_LINE, PUT_BACK_LINE, REOPENED_LINE, CLOSED_LINE_START, HANDED_OVER_LINE_START) as unknown as { task_id: number; body: string; created_at: string }[];
+    .all(...args, STARTED_LINE, PUT_BACK_LINE, PUT_BACK_TO_BACKLOG_LINE, REOPENED_LINE, CLOSED_LINE_START, HANDED_OVER_LINE_START) as unknown as { task_id: number; body: string; created_at: string }[];
   const tasks = rows.map((r): HumanTaskTimes => {
     const created = Date.parse(r.created_at);
     const done = Date.parse(r.state_since);

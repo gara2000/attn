@@ -24,7 +24,7 @@ const card = (id: number, state: TaskCard["state"], more: Partial<TaskCard> = {}
   priority: "medium", stateSince: ago(5),
   triage: false, type: "builder", developer: false, waitedForBy: [],
   filedBy: null, seen: 0,
-  heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
+  heldBy: [], dirChangeable: false, dropLanes: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   ...more,
 });
 

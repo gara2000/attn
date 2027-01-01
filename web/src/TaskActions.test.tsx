@@ -74,6 +74,22 @@ describe("actionsFor", () => {
     // A closed task cannot be closed again, and runs no more.
     for (const state of ["done", "dropped"] as const) expect(actionsFor(state), state).toEqual(["move"]);
   });
+
+  // Task 477 (S1 of dragging-tasks#476): Put back to Backlog where the core takes it, Start from the Backlog for a human task.
+  it("offers Put back to Backlog on a Ready agent's task never started, and nowhere else for an agent's", () => {
+    expect(actionsFor("ready", false, true)).toEqual(["backlog", "done", "drop", "move", "model"]);
+    expect(actionsFor("ready", false, false)).toEqual(["done", "drop", "move", "model"]);
+    for (const state of ["backlog", "doing", "attention", "failed", "done", "dropped"] as const) {
+      expect(actionsFor(state, false, true).includes("backlog"), state).toBe(false);
+    }
+  });
+
+  it("offers a human task Start from the Backlog, and Put back to Backlog from Ready and Doing", () => {
+    expect(actionsFor("backlog", true)).toEqual(["ready", "start", "done", "drop", "move", "type"]);
+    expect(actionsFor("ready", true)).toEqual(["start", "backlog", "done", "drop", "move"]);
+    expect(actionsFor("doing", true)).toEqual(["putback", "backlog", "done", "drop", "move"]);
+    for (const state of ["done", "dropped"] as const) expect(actionsFor(state, true), state).toEqual(["move"]);
+  });
 });
 
 describe("TaskActions", () => {
@@ -231,6 +247,40 @@ describe("RailActions", () => {
     expect(screen.queryAllByRole("button").map((b) => b.textContent)).toEqual(all);
   });
 
+  // Task 477: the task page's new moves.
+  it.each([
+    ["an agent's Ready task never started", { state: "ready", dirChangeable: true }, [], ["Put back to Backlog", "Make it mine", "Close as done", "Drop"]],
+    ["a human task in the Backlog", { state: "backlog", type: "human", developer: true }, ["Make ready"], ["Make ready", "Start", "Close as done", "Drop"]],
+    ["a human task Ready", { state: "ready", type: "human", developer: true }, ["Start"], ["Start", "Put back to Backlog", "Close as done", "Drop"]],
+    ["a human task in Doing", { state: "doing", type: "human", developer: true }, [], ["Put back to Ready", "Put back to Backlog", "Close as done", "Drop"]],
+  ] as const)("on %s shows the filled %j, among %j", (_, more, next, all) => {
+    render(
+      <QueryClientProvider client={client()}>
+        <RailActions task={{ id: 7, project: "demo", model: null, type: "builder", ...more }} />
+      </QueryClientProvider>,
+    );
+    expect(filled()).toEqual(next);
+    expect(screen.queryAllByRole("button").map((b) => b.textContent)).toEqual(all);
+  });
+
+  it("puts back to the Backlog and starts from it at once", async () => {
+    render(
+      <QueryClientProvider client={client()}>
+        <RailActions task={{ id: 7, project: "demo", state: "backlog", model: null, type: "human", developer: true }} />
+      </QueryClientProvider>,
+    );
+    click("Start");
+    await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/7/start"]));
+    cleanup();
+    render(
+      <QueryClientProvider client={client()}>
+        <RailActions task={{ id: 7, project: "demo", state: "doing", model: null, type: "human", developer: true }} />
+      </QueryClientProvider>,
+    );
+    click("Put back to Backlog");
+    await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/7/start", "/api/tasks/7/backlog"]));
+  });
+
   it("shows Drop in red text, and Close as done quiet", () => {
     renderRail("ready");
     expect(screen.getByRole("button", { name: "Drop" }).className).toContain("btn-danger");
@@ -356,7 +406,7 @@ describe("a card's menu", () => {
     priority: "medium", stateSince: new Date().toISOString(),
     triage: false, type: "builder", developer: false, waitedForBy: [],
     filedBy: null, seen: 0,
-    heldBy: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
+    heldBy: [], dirChangeable: false, dropLanes: [], approved: false, withLead: null, leadWaiting: false, lead: null, slicesDone: null, mergeQueue: null, mergePlace: null, permissions: "confined",
   });
   function renderBoard(tasks: TaskCard[]) {
     let location = "";
@@ -406,9 +456,9 @@ describe("a card's menu", () => {
     const labels = (menu: HTMLElement) => within(menu).getAllByRole("button").map((b) => b.textContent);
 
     it.each([
-      ["backlog", ["Make ready", "Close as done", "Drop", "Move to project…", "Hand to an agent…"]],
-      ["ready", ["Start", "Close as done", "Drop", "Move to project…"]],
-      ["doing", ["Put back to Ready", "Close as done", "Drop", "Move to project…"]],
+      ["backlog", ["Make ready", "Start", "Close as done", "Drop", "Move to project…", "Hand to an agent…"]],
+      ["ready", ["Start", "Put back to Backlog", "Close as done", "Drop", "Move to project…"]],
+      ["doing", ["Put back to Ready", "Put back to Backlog", "Close as done", "Drop", "Move to project…"]],
     ] as const)("offers in %s what its page offers, and never the model", async (state, expected) => {
       renderBoard([human(1, state)]);
       expect(labels(await menuOf(1))).toEqual(expected);
@@ -434,12 +484,37 @@ describe("a card's menu", () => {
       await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/1/start", "/api/tasks/2/ready"]));
     });
 
+    // Task 477: the new moves from the menu.
+    it("starts one from the Backlog and puts one back to the Backlog from Doing", async () => {
+      renderBoard([human(1, "backlog"), human(2, "doing")]);
+      fireEvent.click(within(await menuOf(1)).getByRole("button", { name: "Start" }));
+      await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/1/start"]));
+      fireEvent.click(within(await menuOf(2)).getByRole("button", { name: "Put back to Backlog" }));
+      await waitFor(() => expect(posts.map((p) => [p.path, p.body])).toEqual([["/api/tasks/1/start", {}], ["/api/tasks/2/backlog", {}]]));
+    });
+
     it("does not start a held one, as on its page", async () => {
       renderBoard([human(1, "ready", [{ id: 5, project: "demo", state: "doing", title: "Base" }])]);
       const start = within(await menuOf(1)).getByRole("button", { name: "Start" });
       expect((start as HTMLButtonElement).disabled).toBe(true);
       expect(start.getAttribute("title")).toBe("Waits for demo#5 to be Done");
     });
+  });
+
+  // Task 477: an agent's Ready task goes back to the Backlog only while it never started.
+  it("offers Put back to Backlog on a Ready agent's card never started, not on one that started, and sends it", async () => {
+    renderBoard([{ ...card(1, "ready"), dirChangeable: true }, card(2, "ready")]);
+    fireEvent.click(screen.getByRole("button", { name: "Menu of demo#2" }));
+    const started = document.querySelector("[data-task='2'] [data-menu]") as HTMLElement;
+    await within(started).findByRole("button", { name: "Move to project…" });
+    expect(within(started).queryByRole("button", { name: "Put back to Backlog" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Menu of demo#1" }));
+    const menu = document.querySelector("[data-task='1'] [data-menu]") as HTMLElement;
+    await within(menu).findByRole("button", { name: "Move to project…" });
+    expect(within(menu).getAllByRole("button").map((b) => b.textContent)).toEqual(["Put back to Backlog", "Close as done", "Drop", "Move to project…", "Change model…"]);
+    fireEvent.click(within(menu).getByRole("button", { name: "Put back to Backlog" }));
+    await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/tasks/1/backlog"]));
   });
 
   it("closes on Escape, on a click elsewhere, and after an action", async () => {
