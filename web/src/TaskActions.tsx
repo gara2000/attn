@@ -495,6 +495,14 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
   });
   // Read only while no reopen is sent: a read reaching the daemon after the reopen would be refused (409, task 413).
   const preview = useQuery({ ...reopenPreviewQuery(task.id), enabled: !reopen.isPending && !reopen.isSuccess });
+  // Confirmed while the preview is read again (a change elsewhere reads every query again): the reopen is
+  // sent once that read answers, never while it is on its way (task 413), and the click is not lost (task 489).
+  const [confirmed, setConfirmed] = useState(false);
+  useEffect(() => {
+    if (!confirmed || preview.isFetching) return;
+    setConfirmed(false);
+    if (!preview.isError) reopen.mutate();
+  }, [confirmed, preview.isFetching, preview.isError, reopen]);
   const name = `${task.project}#${task.id}`;
   const held = preview.data?.heldAgain ?? [];
   return (
@@ -508,7 +516,7 @@ function ReopenConfirm(props: { task: Task; className: string; onReopened: (resu
             Held again until {name} is Done: {heldAgainText(held)}.
           </span>
         )}
-        <button type="button" className={REOPEN} disabled={reopen.isPending || preview.isFetching || preview.isPending || preview.isError} onClick={() => reopen.mutate()}>
+        <button type="button" className={REOPEN} disabled={confirmed || reopen.isPending || !preview.isFetchedAfterMount || preview.isError} onClick={() => setConfirmed(true)}>
           Yes, reopen
         </button>
         <button type="button" className={PLAIN} disabled={reopen.isPending} onClick={onCancel}>
