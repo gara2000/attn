@@ -797,6 +797,7 @@ function leadStatsText(s: LeadStats): string {
     }
     const lines = [
       w.open > 0 ? `Still with the lead: ${w.open}.` : "",
+      w.closed > 0 ? `Left without an answer, the slice closed: ${w.closed}.` : "",
       w.answeredElsewhere > 0 ? `Answered by you or sameboard before the lead acted, not counted: ${w.answeredElsewhere}.` : "",
     ].filter((l) => l !== "");
     if (lines.length > 0) text += `${lines.join(" ")}\n`;
@@ -809,6 +810,7 @@ function leadStatsText(s: LeadStats): string {
     const lines = [
       `Passed on: ${d.passed}.`,
       d.open > 0 ? `Still open: ${d.open}.` : "",
+      d.closed > 0 ? `Left without an answer, the slice closed: ${d.closed}.` : "",
       d.automatic > 0 ? `Answered by sameboard, not counted: ${d.automatic}.` : "",
     ].filter((l) => l !== "");
     text += `${lines.join(" ")}\n`;

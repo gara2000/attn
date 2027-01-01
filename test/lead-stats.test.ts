@@ -18,6 +18,9 @@ import {
   passToDeveloper,
   readyTask,
   answerTaskForLead,
+  approvePullRequest,
+  closeTask,
+  registerPullRequest,
   tellTask,
   UnknownTaskError,
   wakeLead,
@@ -198,6 +201,7 @@ describe("leadStats", () => {
       passed: 3,
       answered: { asks: 2, medianMs: 25 * MIN, p90Ms: 30 * MIN, longestMs: 30 * MIN, totalMs: 50 * MIN },
       open: 1,
+      closed: 0,
       automatic: 0,
       byKind: [{ kind: "plan", answered: 2, approved: 1 }],
     });
@@ -272,10 +276,39 @@ describe("leadStats", () => {
     const slice = createTaskForAgent(db, lead, { title: "S", description: "c", type: "investigator" }).id;
     waits(lead);
     asks(slice, "plan", "plan");
-    expect(leadStats(db, lead).withLead).toEqual({ all: null, heldMs: 0, withoutHolds: null, byDay: [], open: 1, answeredElsewhere: 0 });
+    expect(leadStats(db, lead).withLead).toEqual({ all: null, heldMs: 0, withoutHolds: null, byDay: [], open: 1, closed: 0, answeredElsewhere: 0 });
     // You answered it before the lead did: not the lead's time.
     tellTask(db, slice, APPROVED);
     expect(leadStats(db, lead).withLead).toMatchObject({ all: null, open: 0, answeredElsewhere: 1 });
+  });
+
+  it("does not count as open a passed-on hand-back whose slice was approved and closed by the merge (task 484)", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const slice = createTaskForAgent(db, lead, { title: "S", description: "c", type: "builder" }).id;
+    waits(lead);
+    readyTask(db, slice);
+    doing(slice);
+    registerPullRequest(db, slice, "https://github.com/acme/tags/pull/7");
+    askDeveloper(db, slice, "done, PR #7", "handback");
+    wake(lead);
+    passToDeveloper(db, lead, slice, "Every criterion is met.");
+    db.prepare("UPDATE pull_requests SET head = ? WHERE task_id = ?").run("abc1234", slice); // as the check records it
+    // Approve PR #7 sends no answer; the merge closes the slice Done.
+    approvePullRequest(db, slice);
+    closeTask(db, slice, "done", { merged: true });
+    expect(getTask(db, slice).state).toBe("done");
+    expect(leadStats(db, lead).withDeveloper).toMatchObject({ passed: 1, open: 0, closed: 1, answered: null });
+  });
+
+  it("does not count as with the lead an ask whose slice was closed before the lead acted (task 484)", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const slice = createTaskForAgent(db, lead, { title: "S", description: "c", type: "investigator" }).id;
+    waits(lead);
+    asks(slice, "plan", "plan");
+    closeTask(db, slice, "dropped");
+    expect(leadStats(db, lead).withLead).toEqual({ all: null, heldMs: 0, withoutHolds: null, byDay: [], open: 0, closed: 1, answeredElsewhere: 0 });
   });
 
   it("scoping: counts the lead's own asks before its first slice, the time to that slice and the part waiting for you", () => {
@@ -464,6 +497,15 @@ describe("sameboard stats --lead", () => {
     expect(r.out).toContain("The lead's share: 67%.\n");
     expect(r.out).toContain("The lead's cost per slice ask: ≈ $0.50.\n");
     expect(r.out).toContain('Answered "Approved." alone: 1 of 2 plans.\n');
+  });
+
+  it("says apart a passed-on ask whose slice closed without an answer, not as still open (task 484)", () => {
+    const { lead, a } = store();
+    closeTask(db, a, "dropped");
+    const r = cli("stats", "--lead", String(lead));
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("Passed on: 3. Left without an answer, the slice closed: 1.\n");
+    expect(r.out).not.toContain("Still open");
   });
 
   it("empty parts: prints the scoping of a lead with no slice yet, and says there is nothing else to measure rather than printing zeros", () => {
