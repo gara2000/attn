@@ -33,6 +33,7 @@ const detail = (id: number, more: Partial<TaskDetail> = {}): TaskDetail => {
   branch: null,
   model: null, modelUsed: null, modelFrom: null,
   permissions: "confined",
+  rules: [],
   failureReason: null,
   limitHold: null,
   docs: [],

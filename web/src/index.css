@@ -873,6 +873,18 @@
 .ctx-group[open] > summary .ctx-chevron {
   transform: rotate(90deg);
 }
+/* A rule of the Rules section: one line, its end fading out when it is longer (`is-cut`), whole once opened (`is-open`). */
+.rule-line {
+  white-space: nowrap;
+  overflow: hidden;
+}
+.rule-line.is-cut {
+  mask-image: linear-gradient(to right, #000 calc(100% - 4rem), transparent);
+}
+.rule-line.is-open {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
 /*
  * Rendered Markdown (web/src/Markdown.tsx): descriptions, asks, answers and docs.

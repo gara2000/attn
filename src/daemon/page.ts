@@ -199,6 +199,7 @@ import {
   SettingValueError,
   ConfirmationNeededError,
   taskPermissions,
+  taskRules,
   type PermissionLevel,
   type SettingOption,
   type EntryKind,
@@ -689,6 +690,8 @@ export interface TaskDetail {
   modelFrom: string | null;
   /** The level its agent runs or would start at (`taskPermissions`, ADR 0013), as `task show` says it: `full` carries the mark `full permissions`. */
   permissions: PermissionLevel;
+  /** The developer's rules its agent is told (`taskRules`), in that order, each with its level as `task show` says it (`project demo`); empty for a human task, which has no agent. */
+  rules: { rule: string; from: string }[];
   /** Why the task failed; null unless it is Failed. */
   failureReason: string | null;
   /** The hold of every start it waits for (`holdText`), when it is Ready and held by no dependency; null otherwise. */
@@ -1615,6 +1618,7 @@ export function pageApp(
         model: t.model,
         ...modelShown(t),
         permissions: taskPermissions(db, t, variables()).level,
+        rules: isHuman(t.type) ? [] : taskRules(db, t).map((r) => ({ rule: r.entry, from: originText(r.origin) })),
         failureReason: t.state === "failed" ? t.failureReason : null,
         limitHold: limitHoldOf(t),
         situation,

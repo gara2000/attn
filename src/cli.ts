@@ -179,6 +179,7 @@ import {
   listEntries as listSettingEntries,
   addedPermissions,
   taskMcpServers,
+  taskRules,
   type ListEntry,
   entriesText,
   EntryPresentError,
@@ -1849,6 +1850,7 @@ async function main(argv: string[]): Promise<number> {
     let permissions;
     let added;
     let servers: ListEntry[] = [];
+    let rules: ListEntry[] = [];
     let usage;
     let hold: Hold | undefined;
     let heldShare: number | undefined;
@@ -1865,6 +1867,7 @@ async function main(argv: string[]): Promise<number> {
       permissions = taskPermissions(db, task, daemonVariables());
       added = addedPermissions(db, task);
       servers = taskMcpServers(db, task);
+      rules = taskRules(db, task);
       // As the daemon works it out at the run's start, with the running daemon's variables.
       model = settingValue(db, "model", { task }, daemonVariables());
       dependsOn = listDependencies(db, task.id);
@@ -1940,6 +1943,8 @@ async function main(argv: string[]): Promise<number> {
       // sameboard's own server always; the person's own ones named for it, when any.
       if (servers.length > 0) lines.push(`  MCP servers: sameboard, ${entriesText(servers)}`);
     }
+    // The developer's rules its agent is told, in that order, one per line: a rule can be 500 characters.
+    if (!human && rules.length > 0) lines.push("Rules:", ...rules.map((r) => `  ${r.entry} (${originText(r.origin)})`));
     if (task.worktree) lines.push(`Worktree: ${task.worktree}`);
     if (task.branch) lines.push(`Branch: ${task.branch}`);
     if (pullRequests.length > 0) {

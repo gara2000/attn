@@ -893,6 +893,30 @@ describe("the board's API", () => {
     expect(after.find((c) => c.id === made.backlog)).toMatchObject({ model: "haiku", ...own });
   });
 
+  it("says in full the rules a task's agent is told, through taskRules, each with its level, under the key; none for a human task", async () => {
+    const daemon = await start();
+    const made = fixture();
+    const human = withDb((db) => {
+      core.setSetting(db, "rules", "Never mention sameboard outside it", { level: "user" });
+      core.setSetting(db, "rules", "Write pull requests in English", { level: "project", project: "demo" });
+      core.setSetting(db, "rules", "Use conventional commits", { level: "repository", repository: "acme/demo" });
+      core.recordRepository(db, made.backlog, "acme/demo");
+      return core.createTask(db, "Mine", work, "human", undefined, "backlog", "demo").id;
+    });
+    expect((await get(`${daemon.pageUrl}/api/tasks/${made.backlog}`)).body).toMatchObject({
+      rules: [
+        { rule: "Never mention sameboard outside it", from: "user" },
+        { rule: "Write pull requests in English", from: "project demo" },
+        { rule: "Use conventional commits", from: "repository acme/demo" },
+      ],
+    });
+    expect(((await get(`${daemon.pageUrl}/api/tasks/${made.backlog}`)).body as TaskDetail).rules).toEqual(
+      withDb((db) => core.taskRules(db, getTask(db, made.backlog)).map((r) => ({ rule: r.entry, from: core.originText(r.origin) }))),
+    );
+    expect((await get(`${daemon.pageUrl}/api/tasks/${human}`)).body).toMatchObject({ rules: [] });
+    expect((await plainFetch(`${daemon.pageUrl}/api/tasks/${made.backlog}`)).status).toBe(401);
+  });
+
   it("says on its card and in full the level each task runs at: the one recorded, else the setting it would start with (ADR 0013)", async () => {
     const daemon = await start();
     const made = fixture();
@@ -1165,6 +1189,7 @@ describe("the task's API", () => {
       modelFrom: null,
       // Claimed here with no level recorded, as a task started before confinement: full (m6).
       permissions: "full",
+      rules: [],
       failureReason: null,
       limitHold: null,
       situation: "question",

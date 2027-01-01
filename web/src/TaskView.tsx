@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearchParams, type To } from "react-router";
 import { Activity as ActivityIcon, CalendarClock, ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, CirclePause, CircleX, Bot, MessageSquareText, TriangleAlert, FileText, Folder, FolderGit2, FolderTree, Gauge, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Shapes, Shield, SignalHigh, Sparkles, User, Users, Zap, type LucideIcon } from "lucide-react";
@@ -190,10 +190,10 @@ function Details({ task }: { task: TaskDetail }) {
 
 /**
  * A folding section of the left column, its name its region's: a summary with a chevron, its name and a count, and what it holds.
- * Open when the page is opened, on any width, and not remembered after. The name is a heading too, for those who jump by heading.
+ * Open when the page is opened (unless `startOpen` is false), on any width, and not remembered after. The name is a heading too, for those who jump by heading.
  */
-function Group({ title, count, children }: { title: string; count?: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
+function Group({ title, count, startOpen = true, children }: { title: string; count?: ReactNode; startOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
   return (
     <section aria-label={title} className="mt-3 border-t border-line pt-3">
       <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="ctx-group">
@@ -209,6 +209,56 @@ function Group({ title, count, children }: { title: string; count?: ReactNode; c
 }
 
 const Count = ({ n }: { n: number }) => <span className="count-pill">{n}</span>;
+
+/** The Rules section: the developer's rules its agent is told, in that order, each with its level as the daemon words it; closed at first (P3 of rules-support#482). */
+function RuleGroup({ rules }: { rules: TaskDetail["rules"] }) {
+  return (
+    <Group title="Rules" count={<Count n={rules.length} />} startOpen={false}>
+      <ul className="flex flex-col gap-1 px-1">
+        {rules.map((r) => (
+          <Rule key={r.rule} rule={r.rule} from={r.from} />
+        ))}
+      </ul>
+    </Group>
+  );
+}
+
+/**
+ * One rule on one line, its end fading out when it is longer than the line; a click on it
+ * shows it whole, another folds it back. Whether it is cut is measured, again when the column's width changes.
+ */
+function Rule({ rule, from }: { rule: string; from: string }) {
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  const line = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const el = line.current;
+    if (el === null || open) return;
+    const measure = () => setCut(el.scrollWidth > el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [open, rule]);
+  const foldable = cut || open;
+  return (
+    <li data-field="rule" className="text-sm">
+      <button
+        type="button"
+        aria-expanded={foldable ? open : undefined}
+        disabled={!foldable}
+        onClick={() => setOpen((o) => !o)}
+        className="block w-full rounded-(--radius-control) px-1 py-1 text-left enabled:cursor-pointer enabled:hover:bg-sunken/70 disabled:cursor-default"
+      >
+        <span ref={line} className={`rule-line block text-ink${open ? " is-open" : cut ? " is-cut" : ""}`}>
+          {rule}
+        </span>
+        <span className="mt-0.5 block text-xs text-ink-muted">{from}</span>
+      </button>
+    </li>
+  );
+}
 
 type Kind<K extends ConversationMessage["kind"]> = Extract<ConversationMessage, { kind: K }>;
 
@@ -1527,6 +1577,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <AttachmentRows messages={task.conversation} />
           </Group>
         )}
+        {task.rules.length > 0 && <RuleGroup rules={task.rules} />}
         {task.slices.length > 0 && <SliceGroup slices={task.slices} />}
       </aside>
       <RightColumn task={task} now={now} draft={draft} />
