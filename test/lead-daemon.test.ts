@@ -806,6 +806,18 @@ describe("a lead whose run ends on an error result (task 435)", () => {
     expect(starts()).toBe(1);
   });
 
+  it("a close during the wait is refused as for any agent at work; paused (at once) then closed, it is never started again", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "never", askKind: "waiting" }], 60_000, 1, waits(60_000));
+    await until(() => systemLines().length === 1, "the retry to be announced");
+    expect(() => inDb((db) => closeTask(db, 1, "dropped"))).toThrow(/An agent is working on task 1/);
+    inDb((db) => requestPause(db, 1));
+    await until(() => stateOf() === "attention", "the pause");
+    inDb((db) => closeTask(db, 1, "dropped"));
+    expect(stateOf()).toBe("dropped");
+    await sleep(300);
+    expect(starts()).toBe(1);
+  });
+
   it("a hold that begins during the wait holds the retry with the hold's line; no start while it lasts, and it resumes once lifted", async () => {
     await start([{ errorResult: NETWORK }, { ask: "waiting for nothing", askKind: "waiting" }], 60_000, 1, waits(500));
     await until(() => systemLines().length === 1, "the retry to be announced");

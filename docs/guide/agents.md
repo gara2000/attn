@@ -43,6 +43,7 @@ A run that ends on a network error of its request to the API (the API server can
 The task stays Doing meanwhile, and its conversation gets the line `The agent's request failed on a network error; sameboard will start it again in 30 seconds (1 of 3).`
 After the third retry it ends Failed with the error and you are notified; an expired login or any other error is never retried.
 During the wait the task keeps its place among the agents (`agents.max`), a pause acts at once, and a hold that begins meanwhile holds the retry as it holds every start: the task goes back to Ready with the hold's line and resumes when the hold lifts.
+To close it during the wait, pause it first: as for any agent at work, a task in Doing cannot be closed.
 Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
 The network error above is the one error from Claude Code that is retried.
 
