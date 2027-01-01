@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startSameboard, type Sameboard } from "./sameboard.js";
 
@@ -25,6 +25,7 @@ test.beforeAll(async () => {
   daemon = await startSameboard((home) => ({
     SAMEBOARD_GH_BIN: join(import.meta.dirname, "..", "test", "fixtures", "fake-gh.mjs"),
     FAKE_GH_STATES: join(home, "gh.json"),
+    FAKE_GH_RECORD: join(home, "gh-calls.jsonl"),
   }));
 });
 test.afterAll(() => daemon.stop());
@@ -52,6 +53,10 @@ test("a pull request is linked on a human task's page, approved in Doing, and it
   await expect(prs.getByRole("link", { name: "acme/widgets#1" })).toBeVisible();
   await expect(address).toHaveValue("");
   await expect(prs.locator("[data-field=pr-state]")).toHaveText("Open");
+  // Linking tells the daemon to ask GitHub at once (task 397): wait for that call, so the line below does not race it.
+  const asked = () => existsSync(join(daemon.home, "gh-calls.jsonl")) && readFileSync(join(daemon.home, "gh-calls.jsonl"), "utf8").split("\n").some((l) => l.includes('"view"') && l.includes(PR));
+  await expect.poll(asked, { timeout: 30_000 }).toBe(true);
+  await page.reload();
   // No head is known until the daemon has asked GitHub: nothing to approve yet.
   await expect(prs.getByRole("button", { name: /^Approve / })).toHaveCount(0);
   expect(sw("task", "show", id)).toContain(PR);
