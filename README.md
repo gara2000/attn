@@ -77,7 +77,7 @@ Every task has a type, and each type ends on its outcome:
 - **Checked on macOS:** that is where it is built and used every day; on Linux it installs and runs but no agent has run there yet, and there is no Windows (WSL counts as Linux).
 - **One maintainer, MIT:** so a fork can go on if the maintainer stops.
 - **One developer, no teams, no accounts, no server:** everything stays on your machine, the store in `~/.sameboard` and the page on `127.0.0.1`.
-- **Version 0.1.0:** below 1.0, a minor version may change what you type.
+- **Below 1.0:** a minor version may change what you type.
 
 ## The guide
 
