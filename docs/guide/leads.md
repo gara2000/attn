@@ -59,6 +59,7 @@ You answer the slice directly, as any task (`sameboard task tell 9 …`), and th
 
 - You can always answer a slice yourself, even while its ask is with its lead: the lead's later answer is refused, and it is told yours.
 - A lead that failed, is paused, hands back, or is closed, cannot answer: its slices' asks are in your queue at once.
+- A lead whose run ends on a network error is started again by sameboard, up to 3 times, and keeps its slices' asks meanwhile; only when those fail too is it Failed.
 - While a lead waits for you on a question or a plan of its own, its slices' asks stay with it, out of your queue, and it is told them when it next waits.
 - A slice whose pull request you approved, and which waits to merge, is not its lead's: when the merge queue sends it to resolve a conflict and it hands back again, the lead is not woken and your approval stays.
 - A message to a lead that waits (`sameboard task tell 8 …`) answers its `waiting` ask and resumes it.

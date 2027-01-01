@@ -39,7 +39,13 @@ Colours are used only on a terminal.
 An agent that ends its turn without calling `ask` (the one thing it must not do) does not fail its task at once: the daemon resumes its session itself, with a prompt saying what happened, and the task stays Doing.
 The daemon logs `Task 4: exited without asking, retried automatically (1 of 2)`, and the task's conversation (`sameboard task show`, the task page) gets the line `The agent stopped without asking; sameboard resumed it (1 of 2).`
 After 2 such retries in a row the task ends Failed (`exited without asking`) and you are notified; the count starts again once the agent asks.
+A run that ends on a network error of its request to the API (the API server cannot be reached, an `API Error` naming `ENOTFOUND` and the like) is started again too, on its session, up to 3 times in a row, after 30 seconds, 2 minutes and 5 minutes.
+The task stays Doing meanwhile, and its conversation gets the line `The agent's request failed on a network error; sameboard will start it again in 30 seconds (1 of 3).`
+After the third retry it ends Failed with the error and you are notified; an expired login or any other error is never retried.
+During the wait the task keeps its place among the agents (`agents.max`), a pause acts at once, and a hold that begins meanwhile holds the retry as it holds every start: the task goes back to Ready with the hold's line and resumes when the hold lifts.
+To close it during the wait, pause it first: as for any agent at work, a task in Doing cannot be closed.
 Nothing else is retried for you: an error from Claude Code, an exit code, an agent that could not start all fail the task at once.
+The network error above is the one error from Claude Code that is retried.
 
 A Failed task can be put back to work:
 

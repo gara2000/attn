@@ -336,6 +336,16 @@ function usageOf(m: { modelUsage?: unknown; num_turns?: unknown; duration_ms?: u
   };
 }
 
+// Whether Claude Code's account of a failed run is a network error of its request to the API: the
+// API server could not be reached (its text, as in task 270's failures: `API Error: Can't reach the
+// API server — check your internet or DNS (ENOTFOUND)`), or an `API Error` that names a network code.
+// A code named by any other error (a command's, a tool's) does not count, nor an expired login or
+// any other error: a new try would meet it again. Nothing else decides this.
+const NETWORK_CODES = /\b(ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|ETIMEDOUT)\b/;
+export function isTransientError(text: string): boolean {
+  return text.startsWith("API Error: Can't reach the API server") || (text.startsWith("API Error") && NETWORK_CODES.test(text));
+}
+
 // Claude Code's own account of a failure, on one line; nothing when there is none.
 function errorOf(m: { is_error?: unknown; result?: unknown }): { error?: string } {
   const text = m.is_error === true && typeof m.result === "string" ? m.result.replace(/\s+/g, " ").trim() : "";
@@ -399,6 +409,8 @@ export interface TurnResult {
    * the limit and its reset time, as the lines before the result gave them, each when read.
    */
   limit?: LimitReached;
+  /** Present when the run ended on an error that is a network one (`isTransientError`), which a later try may not meet. */
+  transient?: true;
 }
 
 export interface Channel {
@@ -519,7 +531,8 @@ export function openChannel(
     open = false;
     input?.end();
     const limit = event.limit === undefined ? {} : { limit: { ...rejected, ...reached } };
-    onResult({ ...(event.error === undefined ? {} : { error: event.error }), pending: waiting.size, ...limit });
+    const transient = event.error !== undefined && isTransientError(event.error) ? { transient: true as const } : {};
+    onResult({ ...(event.error === undefined ? {} : { error: event.error }), pending: waiting.size, ...limit, ...transient });
   };
 
   output?.setEncoding("utf8");

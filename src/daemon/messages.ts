@@ -102,6 +102,9 @@ Continue the task with this answer. The same rules apply: the \`ask\` tool is th
 // The prompt of a retried run, which resumes the session of a run that failed.
 export const RETRY_PROMPT = `Your previous run on this task was interrupted before you handed it back. Look at what is already done, then continue the task. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
 
+// The prompt of a run started again after its last request failed on a network error (task 435).
+export const NETWORK_RETRY_PROMPT = `Your last request failed on a network error, and sameboard started you again. Look at the conversation: if an event or an answer was not yet dealt with, deal with it; if the work is not finished, continue it. The same rules apply: the \`ask\` tool is the only way to reach the developer, and you must not end your turn without calling it.`;
+
 // A time a hold ends, as the developer reads it: the machine's local time, `06:00` on the
 // day of `now`, else with its day (`Fri 18 Dec 06:00`).
 export function holdTime(iso: string, now: Date = new Date()): string {

@@ -9,7 +9,10 @@ import {
   closeTask,
   createTask,
   getTask,
+  liftHold,
   listAsksForTask,
+  networkRetryLine,
+  recordHold,
   listConversation,
   listOpenAsks,
   openDatabase,
@@ -21,8 +24,8 @@ import {
   setSetting,
   waitsForLead,
 } from "../src/core/index.js";
-import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { CONFINED_LINE, freshSessionLine, freshSessionParagraph, freshWakePrompt, isFreshWake, AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
+import { TRANSIENT_RETRIES, TRANSIENT_WAITS_MS, startDaemon, type Daemon } from "../src/daemon/index.js";
+import { HELD_RESUME_PROMPT, NETWORK_RETRY_PROMPT, heldLine, CONFINED_LINE, freshSessionLine, freshSessionParagraph, freshWakePrompt, isFreshWake, AUTOMATIC_ANSWER_START, RENEWAL_INSTRUCTIONS, conversationLimitLine, conversationLimitParagraph, leadAnswerPrompt, renewalFailedLine, renewedLine, renewedParagraph, resumePrompt } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
 import { jsonLines } from "./json-lines.js";
@@ -110,10 +113,10 @@ const notifications = (): string[][] => jsonLines<string[]>(notified);
 const said = (text: string) => () => lines.some((l) => l.includes(text));
 
 // One agent at a time, so the runs come in a known order. Task 1 is the lead, task 2 its slice.
-async function start(runs: object[], pullRequestCheckMs = 60_000, maxAgents = 1): Promise<void> {
+async function start(runs: object[], pullRequestCheckMs = 60_000, maxAgents = 1, more: object = {}): Promise<void> {
   process.env.FAKE_AGENT_RUNS = JSON.stringify(runs);
   inDb((db) => createTask(db, "lead the tags", work, "lead"));
-  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents, noAskRetries: 0 });
+  const started = await startDaemon({ pollMs: 20, pullRequestCheckMs, print: (l) => lines.push(l), maxAgents, noAskRetries: 0, ...more });
   if ("alreadyRunning" in started) throw new Error("daemon already running");
   daemon = started.daemon;
 }
@@ -611,6 +614,24 @@ describe("a lead's cold wake-up can start a fresh session, with the daemon (kaiz
     await passedOn();
   });
 
+  it("a fresh run that ends on a network error before taking its first prompt is started again fresh, on a new id, with the same wake (task 435)", async () => {
+    on();
+    const network = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+    await start(runs({ noEcho: true, errorResult: network }, [ANSWERS, AT_WORK]), 60_000, 1, { transientRetries: 3, transientWaitsMs: [20, 20, 20] });
+    await waitsAgain();
+    aged();
+    sliceAsksAgain();
+    await until(ended(6), "the fresh run started again", 2);
+    const never = after(5, "--session-id")!;
+    const again = after(6, "--session-id")!;
+    expect(again).toBeDefined();
+    expect(again).not.toBe(never);
+    expect(argsOf(6)).not.toContain("--resume");
+    expect(promptOf(6)).toBe(`${freshWakePrompt(waitingAsks()[1]!.answer!)}\n\n${CONFINED_LINE}`);
+    expect(systemLines()).toContain(networkRetryLine(1, 3, 20));
+    await passedOn();
+  });
+
   it("a fresh run that took its prompt and failed is retried on its new session, resumed", async () => {
     on();
     await start(runs({ exit: 1 }, [ANSWERS, AT_WORK]));
@@ -714,4 +735,117 @@ describe("a lead through a merge, with the daemon", () => {
     // Seven agent runs, each a process: under load (task 208, about 5 s a run at a load average of 450)
     // they outlast the 30 s that suits the other tests.
   }, 120_000);
+});
+
+describe("a lead whose run ends on an error result (task 435)", () => {
+  const NETWORK = "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)";
+  const LOGIN = "OAuth token has expired. Please run /login";
+  const stateOf = (id = 1) => inDb((db) => getTask(db, id).state);
+  const systemLines = () => inDb((db) => listConversation(db, 1).filter((m) => m.kind === "system").map((m) => m.body));
+  const starts = () => records().filter((r) => r.event === "start").length;
+  const argsOf = (run: number) => records().find((r) => r.event === "start" && r.run === run)!.args!;
+  const after = (run: number, flag: string) => (argsOf(run).includes(flag) ? argsOf(run)[argsOf(run).indexOf(flag) + 1] : undefined);
+  const waits = (ms: number) => ({ transientRetries: 3, transientWaitsMs: [ms, ms, ms] });
+  const quick = waits(20);
+  const settled = () => ["attention", "failed"].includes(stateOf());
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  it("a lead whose run ends on a network error is started again, and says so", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "waiting for nothing", askKind: "waiting" }], 60_000, 1, quick);
+    await until(settled, "the lead to settle");
+    expect(stateOf()).toBe("attention");
+    expect(starts()).toBe(2);
+    expect(systemLines()).toEqual([networkRetryLine(1, 3, 20)]);
+  });
+
+  it("the retry resumes the same session, with the network prompt", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "waiting for nothing", askKind: "waiting" }], 60_000, 1, quick);
+    await until(settled, "the lead to settle");
+    expect(after(2, "--resume")).toBe(after(1, "--session-id"));
+    expect(argsOf(2)).not.toContain("--session-id");
+    expect(promptOf(2)).toBe(NETWORK_RETRY_PROMPT);
+  });
+
+  it("says the wait in its line: 30 seconds, 2 minutes, 5 minutes", () => {
+    expect(TRANSIENT_WAITS_MS.map((ms, i) => networkRetryLine(i + 1, TRANSIENT_RETRIES, ms))).toEqual([
+      "The agent's request failed on a network error; sameboard will start it again in 30 seconds (1 of 3).",
+      "The agent's request failed on a network error; sameboard will start it again in 2 minutes (2 of 3).",
+      "The agent's request failed on a network error; sameboard will start it again in 5 minutes (3 of 3).",
+    ]);
+  });
+
+  it("fails the lead, as before, when the retries run out", async () => {
+    await start([{ errorResult: NETWORK }, { errorResult: NETWORK }, { errorResult: NETWORK }, { errorResult: NETWORK }], 60_000, 1, quick);
+    await until(() => stateOf() === "failed", "the lead to fail");
+    expect(starts()).toBe(4);
+    expect(systemLines()).toEqual([networkRetryLine(1, 3, 20), networkRetryLine(2, 3, 20), networkRetryLine(3, 3, 20), `Failed: ${NETWORK}`]);
+    // The developer is told as before: once, at the end.
+    await until(() => notifications().length > 0, "the failure's notification");
+    expect(notifications()).toHaveLength(1);
+  });
+
+  it.each([
+    ["an expired login", LOGIN],
+    ["an error that names a network code but is not the API request's", "Bash failed: connect ECONNREFUSED 127.0.0.1:5432"],
+  ])("retries nothing that is not a network error of the API request: %s fails at once", async (_what, error) => {
+    await start([{ errorResult: error }, { ask: "never", askKind: "waiting" }], 60_000, 1, quick);
+    await until(settled, "the lead to settle");
+    expect(stateOf()).toBe("failed");
+    expect(starts()).toBe(1);
+    expect(systemLines()).toEqual([`Failed: ${error}`]);
+    await until(() => notifications().length > 0, "the failure's notification");
+  });
+
+  it("a pause asked during the wait acts at once: the timer is cleared, and the lead is paused", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "never", askKind: "waiting" }], 60_000, 1, waits(60_000));
+    await until(() => systemLines().length === 1, "the retry to be announced");
+    inDb((db) => requestPause(db, 1));
+    await until(() => stateOf() === "attention", "the pause", 1);
+    expect(said("Task 1: paused by the developer")()).toBe(true);
+    await sleep(300);
+    expect(starts()).toBe(1);
+  });
+
+  it("a close during the wait is refused as for any agent at work; paused (at once) then closed, it is never started again", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "never", askKind: "waiting" }], 60_000, 1, waits(60_000));
+    await until(() => systemLines().length === 1, "the retry to be announced");
+    expect(() => inDb((db) => closeTask(db, 1, "dropped"))).toThrow(/An agent is working on task 1/);
+    inDb((db) => requestPause(db, 1));
+    await until(() => stateOf() === "attention", "the pause");
+    inDb((db) => closeTask(db, 1, "dropped"));
+    expect(stateOf()).toBe("dropped");
+    await sleep(300);
+    expect(starts()).toBe(1);
+  });
+
+  it("a hold that begins during the wait holds the retry with the hold's line; no start while it lasts, and it resumes once lifted", async () => {
+    await start([{ errorResult: NETWORK }, { ask: "waiting for nothing", askKind: "waiting" }], 60_000, 1, waits(500));
+    await until(() => systemLines().length === 1, "the retry to be announced");
+    const hold = inDb((db) => recordHold(db, { key: "five_hour", resetsAt: Date.now() / 1000 + 3600 }).hold);
+    await until(said("Task 1: its retry after a network error is held, resumes after the hold"), "the retry to be held");
+    expect(stateOf()).toBe("ready");
+    expect(systemLines()).toEqual([networkRetryLine(1, 3, 500), heldLine(hold)]);
+    await sleep(500);
+    expect(starts()).toBe(1);
+    inDb((db) => liftHold(db));
+    await until(settled, "the lead to resume after the hold");
+    expect(starts()).toBe(2);
+    expect(after(2, "--resume")).toBe(after(1, "--session-id"));
+    expect(promptOf(2)).toBe(HELD_RESUME_PROMPT);
+  });
+
+  it("keeps its place among agents.max during the wait: no other task starts, and the retry runs before it", async () => {
+    const other = join(home, "other");
+    mkdirSync(other);
+    await start([{ errorResult: NETWORK }, { ask: "waiting for nothing", askKind: "waiting" }, { ask: "q" }], 60_000, 1, waits(800));
+    await until(() => systemLines().length === 1, "the retry to be announced");
+    inDb((db) => createTask(db, "something else", other, "investigator"));
+    await sleep(500);
+    expect(starts()).toBe(1);
+    await until(() => stateOf(2) === "attention", "the other task to ask", 2);
+    // Run 2 is the lead's retry, on its session; the other task only started after it.
+    expect(after(2, "--resume")).toBe(after(1, "--session-id"));
+    expect(argsOf(3)).not.toContain("--resume");
+    await until(() => notifications().length > 0, "the other task's ask to be notified");
+  });
 });

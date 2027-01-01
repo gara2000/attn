@@ -3,7 +3,7 @@ import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { CHANNEL_ARGS, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type Picture, type TurnResult, type TurnUsage } from "../src/daemon/channel.js";
+import { CHANNEL_ARGS, isTransientError, compactLine, interruptLine, openChannel, readOutputLine, userLine, type Compaction, type Picture, type TurnResult, type TurnUsage } from "../src/daemon/channel.js";
 
 let dir: string;
 let logPath: string;
@@ -489,4 +489,19 @@ describe("a run that ends on a limit of the subscription", () => {
     await says(`${JSON.stringify({ type: "result", subtype: "success", is_error: true, api_error_status: 529, api_error: "overloaded", result: "Overloaded" })}\n`);
     expect(results).toEqual([{ error: "Overloaded", pending: 0 }]);
   });
+});
+
+describe("isTransientError (task 435)", () => {
+  it.each([
+    "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+    "API Error: request failed: read ECONNRESET",
+    "API Error: connect ETIMEDOUT 1.2.3.4:443",
+  ])("is a network error: %s", (text) => expect(isTransientError(text)).toBe(true));
+  it.each([
+    "OAuth token has expired. Please run /login",
+    "There's an issue with the selected model (nope).",
+    "exit code 1",
+    "Bash failed: connect ECONNREFUSED 127.0.0.1:5432",
+    "getaddrinfo ENOTFOUND registry.npmjs.org",
+  ])("is not: %s", (text) => expect(isTransientError(text)).toBe(false));
 });
