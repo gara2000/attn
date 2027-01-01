@@ -5,8 +5,8 @@ import { startSameboard, type Sameboard } from "./sameboard.js";
 
 // A pull request linked to a human task (slice F of human-tasks#362): the field on its page links it, the
 // row shows it as an agent's task's page does, it is approved while the developer is in Doing, and its merge
-// closes the task. The daemon asks GitHub (the fake gh) when it starts and then once a minute, so the flow
-// restarts it to have a round now.
+// closes the task. The daemon asks GitHub (the fake gh) when it starts, when a pull request is linked and then
+// once a minute, so the flow restarts it to have a round now.
 
 const PR = "https://github.com/acme/widgets/pull/1";
 const HEAD = "abc1234" + "0".repeat(33);
@@ -33,7 +33,8 @@ test.afterAll(() => daemon.stop());
 test("a pull request is linked on a human task's page, approved in Doing, and its merge closes the task", async ({ page }) => {
   const problems: string[] = [];
   page.on("pageerror", (e) => problems.push(e.message));
-  github(RUNNING);
+  // GitHub has no answer for the pull request yet: the check the link starts at once learns no head.
+  writeFileSync(join(daemon.home, "gh.json"), "{}");
   const id = /#(\d+)/.exec(sw("task", "create", "--type", "human", "--title", "Ship the release", "Ship it"))![1]!;
   sw("task", "start", id);
   await page.goto(`${daemon.url}/tasks/${id}`);
@@ -57,10 +58,11 @@ test("a pull request is linked on a human task's page, approved in Doing, and it
   const asked = () => existsSync(join(daemon.home, "gh-calls.jsonl")) && readFileSync(join(daemon.home, "gh-calls.jsonl"), "utf8").split("\n").some((l) => l.includes('"view"') && l.includes(PR));
   await expect.poll(asked, { timeout: 30_000 }).toBe(true);
   await page.reload();
-  // No head is known until the daemon has asked GitHub: nothing to approve yet.
+  // GitHub did not answer, so no head is known: nothing to approve yet.
   await expect(prs.getByRole("button", { name: /^Approve / })).toHaveCount(0);
   expect(sw("task", "show", id)).toContain(PR);
 
+  github(RUNNING);
   await daemon.restart();
   await page.goto(`${daemon.url}/tasks/${id}`);
   const approve = prs.getByRole("button", { name: "Approve acme/widgets#1 at abc1234" });
