@@ -222,9 +222,9 @@ describe("TaskActions", () => {
   });
 });
 
-function renderRail(state: TaskState) {
+function renderRail(state: TaskState, queryClient = client()) {
   return render(
-    <QueryClientProvider client={client()}>
+    <QueryClientProvider client={queryClient}>
       <RailActions task={{ id: 7, project: "demo", state, model: null, type: "builder" }} />
     </QueryClientProvider>,
   );
@@ -348,6 +348,40 @@ describe("RailActions", () => {
     await screen.findByRole("status");
     const sent = order.indexOf("POST /api/tasks/7/reopen");
     expect(sent).toBeGreaterThan(-1);
+    expect(order.slice(sent).filter((r) => r.includes("reopen-preview"))).toEqual([]);
+  });
+
+  it("keeps a reopen confirmed while a change elsewhere reads the preview again, and sends it once the read answers (task 489)", async () => {
+    // Every request in order, and the preview's answer held while `held` is set.
+    const order: string[] = [];
+    let held: (() => void) | undefined;
+    const stub = globalThis.fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      order.push(`${init?.method ?? "GET"} ${path}`);
+      // The first read answers at once; the one after it, the read again, is held.
+      if (path === "/api/tasks/7/reopen-preview" && init?.method !== "POST" && order.filter((r) => r === `GET ${path}`).length > 1) {
+        await new Promise<void>((resolve) => (held = resolve));
+      }
+      return stub(path, init);
+    });
+    const queryClient = client();
+    renderRail("done", queryClient);
+    click("Reopen");
+    const confirm = await screen.findByRole("group", { name: "Confirm reopen" });
+    await waitFor(() => expect(within(confirm).getByText(/demo#9 Next step/)).toBeTruthy());
+    const yes = screen.getByRole("button", { name: "Yes, reopen" }) as HTMLButtonElement;
+    await waitFor(() => expect(yes.disabled).toBe(false));
+    // The daemon says something changed (the page's event stream): every query is read again, the preview too.
+    void queryClient.invalidateQueries();
+    await waitFor(() => expect(held).toBeDefined());
+    // The developer's click on the confirm shown meanwhile is not lost...
+    click("Yes, reopen");
+    // ...nor sent while the read is on its way.
+    expect(posts).toEqual([]);
+    held!();
+    await screen.findByRole("status");
+    expect(posts.map((p) => [p.path, p.body])).toEqual([["/api/tasks/7/reopen", {}]]);
+    const sent = order.indexOf("POST /api/tasks/7/reopen");
     expect(order.slice(sent).filter((r) => r.includes("reopen-preview"))).toEqual([]);
   });
 
