@@ -13,11 +13,14 @@
 //   4. its pull request fails CI and it goes back to the agent by itself;
 //   5. you approve, the queue waits for CI and merges; the task closes.
 // The lead's (`lead`, proof 3 of ADR 0019; task 448):
-//   1. a lead cuts a feature into slices (`create_task`) and releases the first;
-//   2. a slice asks, and the lead answers it (`answer_task`): the ask never reaches you;
-//   3. another slice hands back its pull request, and the lead passes it on to you (`pass_to_developer`);
-//   4. you approve it, the queue merges it, and the board counts the lead's slices done;
-//   5. `sameboard stats --lead` counts the asks the lead dealt with and the ones it passed on to you.
+//   1. you create a lead; it asks you to confirm the outcome and the boundaries;
+//   2. it asks the critical decisions in a round; you accept its recommendations;
+//   3. it cuts the slices, writes their contracts, rehearses their questions and asks the plan decision left open; you pick;
+//   4. it reads back its Brief (kind plan); you read it and approve; it creates the slices (`create_task`) and releases the first;
+//   5. a slice asks, and the lead answers it (`answer_task`): the ask never reaches you;
+//   6. another slice hands back its pull request, the lead passes it on to you (`pass_to_developer`), you approve it, the queue
+//      merges it, and the board counts the lead's slices done;
+//   7. `sameboard stats --lead` shows its scoping, your picks and the asks it answered or passed on to you.
 // The daemon runs in this process (`startDaemon` from dist/), its pull request check every second instead of every minute,
 // so the scenario does not wait a minute for GitHub's answer; nothing of the daemon or the page is changed. Every wait is on
 // the page or on the daemon; the only holds are a caption's reading time, after the page shows what the caption says.
@@ -89,11 +92,91 @@ const COMMAND = 4;
 const HEAD_SLICE = "8d41b07" + "0".repeat(33);
 const RECOMMENDATION = "Approve: it quotes as the Brief decided, its tests cover a comma, a quote and a line break, and its checks pass.";
 const slice = (title, description, extra = {}) => ({ name: "create_task", arguments: { title, description, type: "builder", ...extra } });
+// The lead's Brief, as it stands at its read-back (steps 3 to 11 of its routine, shortened).
+const BRIEF = [
+  "# Brief: export the board as CSV",
+  "",
+  "## Outcome",
+  "",
+  "You can take the board into a spreadsheet. Reached when: you have run `sameboard export > board.csv` and opened it, one row per task.",
+  "",
+  "## Boundaries",
+  "",
+  "- In: the open tasks, `--closed` for the others.",
+  "- Out: importing, any other format.",
+  "- Must not change: the output of `task list`.",
+  "",
+  "## Decisions",
+  "",
+  "1. Written to standard output: piped wherever you like, no new setting.",
+  "2. Columns: id, title, type, state, priority.",
+  "3. The quoting written in the repository, no new dependency.",
+  "",
+  "## Slices",
+  "",
+  "1. Write the board's rows as CSV (builder).",
+  "2. Quote the fields as RFC 4180 says (builder).",
+  "3. The sameboard export command (builder), after 1 and 2.",
+  "",
+  "## Delegation",
+  "",
+  "- Answered without you: what this Brief settles, citing its line; a detail inside one slice, cheap to undo.",
+  "- Always passed to you: a hand-back whose criteria the reading finds met; anything that changes a criterion, the scope or a decision.",
+  "- Never: approving a pull request, closing a slice, widening the scope.",
+].join("\n");
+const SCOPING_DECISIONS = [
+  {
+    title: "Where the export is written",
+    options: [
+      { label: "Standard output", detail: "Piped wherever you like; no new setting." },
+      { label: "A file beside the store", detail: "A path to choose and print; one more setting." },
+    ],
+    recommended: 1,
+  },
+  {
+    title: "Which columns",
+    options: [
+      { label: "Id, title, type, state, priority", detail: "What the board shows." },
+      { label: "Every field of the task", detail: "Wider, and it changes with the store." },
+    ],
+    recommended: 1,
+  },
+];
+const PLAN_DECISIONS = [
+  {
+    title: "Quote the fields: how",
+    options: [
+      { label: "Written in the repository", detail: "Twenty lines, tested; no dependency." },
+      { label: "Add csv-stringify", detail: "A new dependency for one function." },
+    ],
+    recommended: 1,
+  },
+];
 const LEAD_RUNS = [
-  // 1. The lead: its Brief, three slices, the first released; it waits.
+  // 1. The lead, scoping: the outcome and the boundaries, asked once for both.
+  {
+    sleepMs: 1500,
+    calls: [{ name: "doc_write", arguments: { title: "Brief", body: BRIEF.split("\n## Decisions")[0] } }],
+    ask: "Outcome: you can take the board into a spreadsheet. Reached when: you have run `sameboard export > board.csv` and opened it, one row per task.\n\nIn: the open tasks, `--closed` for the others. Out: importing, any other format. Must not change: the output of `task list`.\n\nAre the outcome and the boundaries right?",
+  },
+  // 2. The lead, resumed: the critical decisions, in one round.
+  { sleepMs: 1500, ask: "Two decisions shape the rest of the feature:", decisions: SCOPING_DECISIONS },
+  // 3. The lead, resumed: slices, contracts and the rehearsal written; what the Brief cannot answer, asked in one ask.
+  {
+    sleepMs: 1500,
+    calls: [{ name: "doc_write", arguments: { title: "Brief", body: BRIEF } }],
+    ask: "Three slices: the rows, the quoting, then the command. Rehearsing their questions left one plan decision open, for the quoting:",
+    decisions: PLAN_DECISIONS,
+  },
+  // 4. The lead, resumed: the read-back.
+  {
+    sleepMs: 1200,
+    ask: "The Brief is ready: the outcome, three slices (the rows, the quoting, the command) and the standard delegation. Please approve it, or correct it.",
+    askKind: "plan",
+  },
+  // 5. The lead, approved: three slices, the first released; it waits.
   {
     calls: [
-      { name: "doc_write", arguments: { title: "Brief", body: "# Brief: export the board as CSV\n\nThree slices: the rows, the quoting, the command." } },
       slice("Write the board's rows as CSV", "Each open task as one row: id, title, type, state, priority."),
       slice("Quote the fields as RFC 4180 says", "A field holding a comma, a quote or a line break is quoted."),
       slice("The sameboard export command", "Prints the rows; --closed adds the closed tasks.", { depends_on: [ROWS, QUOTING] }),
@@ -102,25 +185,25 @@ const LEAD_RUNS = [
     ask: "Waiting for #2.",
     askKind: "waiting",
   },
-  // 2. The rows: a question, with its lead.
+  // 6. The rows: a question, with its lead.
   { ask: "Should the header row hold the field names, or should there be no header?" },
-  // 3. The lead, woken: once the script lets it go on, it answers from its Brief, releases the quoting and waits, holding
+  // 7. The lead, woken: once the script lets it go on, it answers from its Brief, releases the quoting and waits, holding
   // its place a few seconds so that the rows' resume is claimed alone.
   {
     awaitLine: true,
     sleepMs: 3000,
     calls: [
-      { name: "answer_task", arguments: { task: ROWS, text: "The field names, as the Brief decided: spreadsheets read them as column titles." } },
+      { name: "answer_task", arguments: { task: ROWS, text: "The field names: Brief, Decisions, line 2 names the columns, and spreadsheets read them as titles." } },
       { name: "ready_task", arguments: { task: QUOTING } },
     ],
     ask: "Waiting for #2 and #3.",
     askKind: "waiting",
   },
-  // 4. The rows, resumed with the lead's answer: at work until the end.
+  // 8. The rows, resumed with the lead's answer: at work until the end.
   { sleepMs: 600_000 },
-  // 5. The quoting: its pull request, then its hand-back, with its lead.
+  // 9. The quoting: its pull request, then its hand-back, with its lead.
   { sleepMs: 1500, pullRequests: [PR], ask: "The quoting is in acme/widgets#52. Please check it.", askKind: "handback" },
-  // 6. The lead, woken: it passes the hand-back on to you, then waits.
+  // 10. The lead, woken: it passes the hand-back on to you, then waits.
   {
     calls: [{ name: "pass_to_developer", arguments: { task: QUOTING, recommendation: RECOMMENDATION } }],
     ask: "Waiting for #2 and #3.",
@@ -193,10 +276,10 @@ const cli = (...args) => {
   return r.stdout;
 };
 const tell = (task, text) => cli("task", "tell", String(task), text);
-/** The part of `stats --lead` the scenario ends on: its first line, the count of slices and asks, and the asks with the lead and with you. */
+/** The part of `stats --lead` the scenario ends on: its first line, then from its scoping to the asks with the lead and with you. */
 const statsExcerpt = (out) => {
   const lines = out.split("\n");
-  const from = lines.findIndex((l) => /^\d+ slices?, /.test(l));
+  const from = lines.findIndex((l) => l.startsWith("Scoping"));
   const to = lines.findIndex((l) => l.startsWith("Rounds per slice"));
   if (from < 0 || to < 0) throw new Error(`Unexpected stats --lead output:\n${out}`);
   return [`$ sameboard stats --lead ${LEAD}`, lines[0], "", ...lines.slice(from, to)].join("\n").trimEnd();
@@ -264,9 +347,9 @@ function overlay() {
     terminal.popover = "manual";
     Object.assign(terminal.style, {
       inset: "auto", margin: "0", border: "0", overflow: "hidden",
-      position: "fixed", left: "50%", top: "56px", transform: "translateX(-50%)", zIndex: "2147483646", pointerEvents: "none",
+      position: "fixed", left: "50%", top: "24px", transform: "translateX(-50%)", zIndex: "2147483646", pointerEvents: "none",
       width: "880px", padding: "20px 24px", borderRadius: "12px", background: "#0b1020", color: "#e5e7eb",
-      font: '15px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace', whiteSpace: "pre", boxShadow: "0 16px 40px rgba(0,0,0,.35)",
+      font: '13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace', whiteSpace: "pre", boxShadow: "0 16px 40px rgba(0,0,0,.35)",
     });
     document.body.append(terminal, caption, pointer);
     show(caption);
@@ -396,70 +479,122 @@ try {
     // 0. The empty board.
     await goto("/");
     await page.getByRole("button", { name: "New task" }).waitFor();
-    const opening = "A lead: one agent cuts a feature into slices and answers their asks before you do.";
+    const opening = "A lead: one agent scopes a feature with you, cuts it into slices, and answers their asks before you do.";
     await caption(null, opening);
     await hold(opening);
 
-    // 1. The lead cuts the feature into slices, and releases the first.
-    const one = "You give a lead a feature. It cuts it into three slices, with create_task, and releases the first.";
-    await caption("1/5", one);
+    // 1. Scoping: the outcome and the boundaries, confirmed before anything else.
+    const one = "You give a lead a feature. Its first ask: the outcome, how you will see it reached, and what is in and out.";
+    await caption("1/7", one);
     const lead = await createTask({ title: "Export the board as CSV", description: "Add `sameboard export`, writing the board as CSV.", type: "lead" });
     if (lead !== LEAD) throw new Error(`The lead is task ${lead}, not ${LEAD}.`);
+    await goto(`/tasks/${LEAD}?view=conversation`);
+    const box = page.getByRole("form", { name: /^Message to / });
+    /** Waits for the lead's ask `n` in its box, showing `text`. */
+    const asked = async (n, text) => {
+      await until(`the lead's ask ${n}`, async () => (await state(LEAD)) === "attention", 60_000);
+      await page.getByText(text).filter({ visible: true }).first().waitFor({ timeout: 30_000 });
+    };
+    /** Waits for your answer to the lead's ask `n`, and for the lead to go on. */
+    const answered = async (n) => {
+      await page.locator(`[data-answer="${LEAD}-${n}"]`).waitFor({ timeout: 30_000 });
+      await until("the lead to go on", async () => (await state(LEAD)) !== "attention", 60_000);
+    };
+    await asked(1, "Outcome: you can take the board");
+    await point(page.getByText("Reached when").filter({ visible: true }).first());
+    await hold(one);
+    await click(box.getByRole("button", { name: "Approve", exact: true }));
+    await answered(1);
+
+    // 2. The critical decisions, in a round, each with its recommendation.
+    const two = "Then the decisions that shape the rest, each with its options and the one it recommends.";
+    await caption("2/7", two);
+    await asked(2, "Two decisions shape the rest");
+    await box.getByRole("group", { name: /Which columns/ }).waitFor();
+    await point(box.getByRole("group", { name: /Where the export is written/ }));
+    await hold(two);
+    await click(box.getByRole("button", { name: "Accept all recommended" }));
+    await answered(2);
+
+    // 3. Slices, contracts and the rehearsal of their questions; what the Brief cannot answer, asked once.
+    const three = "It cuts the slices, writes each one's contract, rehearses their questions, and asks what is left open.";
+    await caption("3/7", three);
+    await asked(3, "Three slices");
+    await point(box.getByRole("group", { name: /Quote the fields: how/ }));
+    await hold(three);
+    await click(box.getByRole("radio", { name: /^Written in the repository/ }));
+    await click(box.getByRole("button", { name: "Send" }));
+    await answered(3);
+
+    // 4. The read-back: the Brief, approved; only then the slices are created.
+    const four = "Last, the read-back: you read the Brief, with its slices and what the lead may answer without you, and approve it.";
+    await caption("4/7", four);
+    await asked(4, "The Brief is ready");
+    await hold(four, -800);
+    await click(page.locator("[data-field=docs-to-read]").getByRole("link", { name: "Brief" }));
+    const viewer = page.locator("dialog[data-viewer]");
+    await viewer.getByText("Delegation").first().waitFor();
+    await hold("The Brief: the outcome, the boundaries, the decisions, the slices and the delegation.", 800);
+    await click(viewer.getByRole("button", { name: "Close" }));
+    await viewer.waitFor({ state: "hidden" });
+    await click(box.getByRole("button", { name: "Approve", exact: true }));
+    await answered(4);
+    const created = "Approved: it creates the three slices, with create_task, and releases the first.";
+    await caption("4/7", created);
     await goto("/");
     const leading = `[data-task='${LEAD}'] [data-field=leading]`;
     await point(await card(leading, "of 3 slices done"));
-    await hold(one);
+    await hold(created);
 
-    // 2. A slice asks; the lead answers it; you are never asked.
-    const two = "A slice asks. Its ask goes to its lead, not to you: it is under With lead, and nothing waits for you.";
-    await caption("2/5", two);
+    // 5. A slice asks; the lead answers it; you are never asked.
+    const five = "A slice asks. Its ask goes to its lead, not to you: it is under With lead, and nothing waits for you.";
+    await caption("5/7", five);
     await point(await card(`[data-state=withLead] [data-task='${ROWS}']`));
-    await hold(two);
+    await hold(five);
     // The lead's woken run goes on once told: sent once it has taken its prompt, so the line is not part of it.
-    await until("the lead to be woken", async () => prompted(3), 60_000);
+    await until("the lead to be woken", async () => prompted(7), 60_000);
     tell(LEAD, "Go on.");
-    const answered = "The lead answers it from its Brief, with answer_task, and the slice goes back to work.";
-    await caption("2/5", answered);
+    const leadAnswered = "The lead answers it from its Brief, with answer_task, and the slice goes back to work.";
+    await caption("5/7", leadAnswered);
     await until("the slice to resume", async () => (await state(ROWS)) === "doing", 60_000);
     await point(await card(`[data-state=doing] [data-task='${ROWS}']`));
-    await hold(answered);
+    await hold(leadAnswered);
 
-    // 3. Another slice hands back; the lead passes it on to you.
-    const three = "Another slice hands back its pull request. The lead passes it on to you, with pass_to_developer and its recommendation.";
-    await caption("3/5", three);
+    // 6. Another slice hands back; the lead passes it on to you.
+    const six = "Another slice hands back its pull request. The lead passes it on to you, with pass_to_developer and its recommendation.";
+    await caption("6/7", six);
     await point(await card(`[data-state=attention] [data-task='${QUOTING}']`));
-    await hold(three, 400);
+    await hold(six, 400);
     await goto(`/tasks/${QUOTING}`);
     const recommendation = page.locator("[data-callout=attention] [data-field=recommendation]");
     await recommendation.waitFor({ timeout: 30_000 });
     await point(recommendation);
     await hold(RECOMMENDATION, -1500);
 
-    // 4. You approve it; the queue merges it; the board counts the slice done.
-    const four = "You approve its pull request. The queue merges it, and the slice is Done.";
-    await caption("4/5", four);
-    const box = page.getByRole("form", { name: /^Message to / });
+    // 6. You approve it; the queue merges it; the board counts the slice done.
+    const merged = "You approve its pull request. The queue merges it, and the slice is Done.";
+    await caption("6/7", merged);
     await box.getByText(`head ${HEAD_SLICE.slice(0, 7)}`).waitFor({ timeout: 30_000 });
     await click(box.getByRole("button", { name: "Approve PR #52" }), { steps: 30, before: 600 });
     await until("the merge to close the slice", async () => (await state(QUOTING)) === "done", 60_000);
     await page.locator("[data-message=system]").filter({ hasText: /merged/i }).first().waitFor();
-    await hold(four);
+    await hold(merged);
     await goto("/");
     const counted = "The board counts the lead's slices: 1 of 3 done, one at work, one waiting for both.";
-    await caption("4/5", counted);
+    await caption("6/7", counted);
     await point(await card(leading, "1 of 3 slices done"));
     await hold(counted);
 
-    // 5. `sameboard stats --lead`: the asks it answered, and the ones it passed on to you.
-    const five = "sameboard stats --lead 1: both asks went to the lead first; it answered one itself and passed one on to you.";
-    await caption("5/5", five);
+    // 7. `sameboard stats --lead`: the asks it answered, and the ones it passed on to you.
+    const seven = "sameboard stats --lead 1: its scoping asks and your picks, the slices\u2019 asks that went to it first, and the one it passed on to you.";
+    await caption("7/7", seven);
     const stats = cli("stats", "--lead", String(LEAD));
     await page.evaluate((t) => {
       window.__demoTerminal = t;
       window.__demoShow();
     }, statsExcerpt(stats));
     await page.mouse.move(SIZE.width - 40, SIZE.height - 40, { steps: 12 });
-    await hold(five, 5000);
+    await hold(seven, 5000);
   }
 
   if (SCENARIO === "first") {
@@ -492,7 +627,7 @@ try {
 
     // 2. You close yours; the agent starts.
     const two = "You close yours. The agent's task is no longer held, and an agent starts on it.";
-    await caption("2/5", two);
+    await caption("5/7", two);
     await goto(`/tasks/${mine}`);
     const rail = page.getByRole("complementary", { name: "Task rail" });
     await click(rail.getByRole("button", { name: "Start" }));
@@ -507,7 +642,7 @@ try {
 
     // 3. Its plan in a doc, and a decision with options; you read the plan and pick one.
     const three = "It writes its plan in a doc and asks you a decision. You read the plan, then pick an option.";
-    await caption("3/5", three);
+    await caption("6/7", three);
     await until("the agent's question", async () => (await state(agents)) === "attention", 60_000);
     await goto(`/tasks/${agents}`);
     const box = page.getByRole("form", { name: /^Message to / });
@@ -529,7 +664,7 @@ try {
 
     // 4. Its pull request fails CI, and goes back to the agent by itself.
     const four = "Its pull request fails CI. Sameboard sends it back to the agent by itself; you are not asked.";
-    await caption("4/5", four);
+    await caption("6/7", four);
     const record = join(home, "agent.jsonl");
     const prompts = () => (existsSync(record) ? readFileSync(record, "utf8").split("\n").filter((l) => l.includes('"event":"prompt"')).length : 0);
     // The third run's prompt is the nudge: the failed check, answered on the agent's hand-back without the developer.
@@ -544,7 +679,7 @@ try {
 
     // 5. You approve; the queue waits for CI, then merges; the task closes.
     const five = "It hands back. You approve the pull request: the queue waits for its checks, merges it, and the merge closes the task.";
-    await caption("5/5", five);
+    await caption("7/7", five);
     await until("the hand-back after the fix", async () => (await state(agents)) === "attention", 60_000);
     const prs = page.getByRole("region", { name: "Pull requests" });
     // The ask's own Approve, at the head GitHub gave last: the one in view, at the top of the conversation.
