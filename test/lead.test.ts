@@ -14,6 +14,7 @@ import {
   askResolution,
   askDeveloper,
   AskPassedOnError,
+  backlogTask,
   claimNextReadyTask,
   closeTask,
   countOpenTasks,
@@ -647,6 +648,28 @@ describe("a lead follows its slices to the end", () => {
     // …until it releases the slice it unblocked.
     readyTaskForAgent(db, lead, second);
     expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
+  });
+
+  // Task 481: a slice the lead released and the developer put back to the Backlog is the developer's move, not one left undone.
+  it("may wait once the slice it released after a merge was put back to the Backlog by the developer", () => {
+    const { lead, first, second } = leadWithTwo();
+    askDeveloper(db, lead, "waiting for #2", "waiting");
+    merges(lead, first);
+    wake(lead);
+    readyTaskForAgent(db, lead, second);
+    backlogTask(db, second);
+    expect(getTask(db, second).state).toBe("backlog");
+    expect(askDeveloper(db, lead, "waiting", "waiting").kind).toBe("waiting");
+  });
+
+  it("is still refused for a slice put back to the Backlog before it was told of the merge", () => {
+    const { lead, first, second } = leadWithTwo();
+    askDeveloper(db, lead, "waiting for #2", "waiting");
+    readyTaskForAgent(db, lead, second);
+    backlogTask(db, second);
+    merges(lead, first);
+    wake(lead);
+    expect(() => askDeveloper(db, lead, "waiting", "waiting")).toThrow(SlicesLeftWaitingError);
   });
 
   it("asks the developer for a revision that changes what was agreed, and may then wait without releasing", () => {
