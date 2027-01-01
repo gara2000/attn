@@ -199,6 +199,10 @@ With no message it says "No messages yet.", or under an open ask "Nothing before
 Descriptions, asks, answers and docs are rendered from Markdown (GitHub flavour: tables, code blocks, task lists).
 HTML written in them is shown as text, never run, and links open in a new tab.
 Images from other sites do not show: the page loads images only from its own address.
+Something written and not saved is not lost by leaving: a doc being written or edited, a type on Types, the New task form with a title or a description, a message or an answer with words or files, a task's description being edited.
+While one holds something, closing or reloading the tab makes the browser warn in its own words.
+Going to another screen of the page (Back, Forward, a link, Cancel on a doc) first asks **Leave without saving?**, with **Keep writing** (also Escape) and **Leave without saving**.
+Nothing is asked for a form not changed, or once it is saved or sent.
 The page follows the task like the board does: a new ask, an answer or a change of state shows within a few seconds.
 The breadcrumb's **Board** returns to the board with the choices you had made, and its project opens the board on the task's project.
 A number that is not a task says "No such task", with "← Back to the board".

@@ -4,11 +4,13 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { addDoc, addTaskDoc, docQuery, editDoc, isNotFound, tasksQuery, type DocDetail, type TaskCard } from "./api.js";
 import { DocsLayout } from "./DocsView.js";
 import { MarkdownField } from "./MarkdownField.js";
+import { useUnsaved } from "./LeaveGuard.js";
 
 /**
  * Writing a doc: its title and its Markdown in one formatted box (`MarkdownField`: the box is the preview).
  * The body stays the very string the doc had until the developer types, so an untouched doc is saved as it is.
  * `save` sends it; a refusal is shown as said and what was typed stays. Cancel, then Save, at the form's end.
+ * Once changed, leaving it any other way than Save asks first (`useUnsaved`), Cancel included.
  */
 export function DocEditor(props: {
   heading: string;
@@ -26,9 +28,12 @@ export function DocEditor(props: {
   const queryClient = useQueryClient();
   const [title, setTitle] = useState(props.initial.title);
   const [body, setBody] = useState(props.initial.body);
+  // Leaving with a title or a text that is not the one opened asks first; the save's own move does not.
+  const saved = useUnsaved(title !== props.initial.title || body !== props.initial.body);
   const save = useMutation({
     mutationFn: () => props.save(title, body),
     onSuccess: async (doc) => {
+      saved();
       props.onSaved(doc);
       await queryClient.invalidateQueries();
     },

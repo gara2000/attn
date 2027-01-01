@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MarkdownField } from "./MarkdownField.js";
+import { useUnsaved } from "./LeaveGuard.js";
 import { BUTTON, PLAIN } from "./MessageBox.js";
 import { createTask, dirsQuery, levelSettingsQuery, settingsQuery, typesQuery, type ProjectSummary, type TaskChanged } from "./api.js";
 import { DEFAULT_PRIORITY, type Priority } from "../../src/core/priority.js";
@@ -60,6 +61,8 @@ export function NewTaskForm(props: {
   const dependsOnId = useId();
   const priorityId = useId();
   const { onBusy } = props;
+  // Leaving the page with a title or a description typed asks first.
+  useUnsaved(title.trim() !== "" || description.trim() !== "");
   const create = useMutation({
     mutationFn: () =>
       createTask({

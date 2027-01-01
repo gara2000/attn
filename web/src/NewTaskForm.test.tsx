@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter } from "react-router";
+import { asksToStay, Guarded } from "./guarded.js";
 import { BoardView } from "./BoardView.js";
 import type { ProjectSummary, TaskCard } from "./api.js";
 import { fieldText, typeInto } from "./typing.js";
@@ -74,9 +74,9 @@ afterEach(() => {
 function renderBoard(address = "/") {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[address]}>
+      <Guarded at={address}>
         <BoardView />
-      </MemoryRouter>
+      </Guarded>
     </QueryClientProvider>,
   );
 }
@@ -136,7 +136,10 @@ describe("the New task form", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     const create = within(form()).getByRole("button", { name: "Create task" }) as HTMLButtonElement;
     expect(create.disabled).toBe(true);
+    // Nothing typed is nothing to lose; a description typed is, so the browser is asked to warn before the page goes.
+    expect(asksToStay()).toBe(false);
     await typeDescription("Do it");
+    expect(asksToStay()).toBe(true);
     expect(create.disabled).toBe(true);
     type("Directory", "/tmp/C6");
     expect(create.disabled).toBe(true);
