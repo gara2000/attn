@@ -149,7 +149,8 @@ The lead's share: 67%.
 - **With you:** for each ask the lead passed on, from the pass to your answer; one still open, or answered by sameboard itself, is counted apart.
   So is one whose slice left Attention without your answer, such as a hand-back you approved with **Approve PR #n**, which sends no answer, then merged.
 - **Rounds per slice:** a round is one ask of that kind.
-  The lead sent a round back when it answered it and the slice asked again in that phase: sameboard keeps no verdict, since a lead approves with the same tool.
+  The lead sent a round back when its answer carried the verdict `sent_back`, which sameboard records with the answer.
+  For an answer recorded before verdicts were kept, a round counts as sent back when the lead answered it and the slice asked again in that phase.
   You corrected a round when you answered it with anything but the Approve button's text.
 - **Cost:** the lead's estimate and tokens beside its slices' together, as in the section "Usage".
 - Where there is nothing to measure (no slice, no ask, nothing passed on, no usage), it says so in words instead of showing zeros.
