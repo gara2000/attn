@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, useLocation } from "react-router";
+import { createMemoryRouter, RouterProvider, useLocation, type DataRouter } from "react-router";
+import { LeaveGuard } from "./LeaveGuard.js";
+import { asksToStay } from "./guarded.js";
 import { App } from "./App.js";
 import { clearField, fieldReady, fieldText, typeInto } from "./typing.js";
 import type { DocDetail, ProjectSummary, TaskDetail } from "./api.js";
@@ -177,15 +179,29 @@ function Address() {
 }
 const address = () => screen.getByTestId("address").textContent;
 
-/** The whole application at `address`, as main.tsx sets it up. */
-function open(at: string) {
+/** The router of the last `open`, for the browser's Back. */
+let router: DataRouter;
+
+/** The whole application at `address`, as main.tsx sets it up; `from` is the screen before it, for Back. */
+function open(at: string, from?: string) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retryDelay: 1 } } });
+  router = createMemoryRouter(
+    [
+      {
+        path: "*",
+        element: (
+          <LeaveGuard>
+            <App />
+            <Address />
+          </LeaveGuard>
+        ),
+      },
+    ],
+    { initialEntries: from === undefined ? [at] : [from, at] },
+  );
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[at]}>
-        <App />
-        <Address />
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
 }
@@ -517,12 +533,17 @@ describe("writing a doc", () => {
 });
 
 describe("leaving a doc being written", () => {
-  /** The browser asking whether the page may be closed, reloaded or left: true when the page asks to be kept. */
-  const asksToStay = () => {
-    const leaving = new Event("beforeunload", { cancelable: true });
-    window.dispatchEvent(leaving);
-    return leaving.defaultPrevented;
-  };
+  // The confirmation gives the focus back to the box, whose editor then asks where its caret is: jsdom's Range cannot say.
+  const measures = Range.prototype as unknown as Record<string, unknown>;
+  beforeEach(() => {
+    const none = { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 };
+    measures.getClientRects = () => [none];
+    measures.getBoundingClientRect = () => none;
+  });
+  afterEach(() => {
+    delete measures.getClientRects;
+    delete measures.getBoundingClientRect;
+  });
 
   it("asks the browser to warn before the page is closed once something is typed, never before", async () => {
     open("/docs/2/edit");
@@ -539,6 +560,67 @@ describe("leaving a doc being written", () => {
     fireEvent.click(screen.getByRole("link", { name: "Board" }));
     expect(address()).toBe("/docs/2/edit");
     expect(await boxText()).toContain("More.");
+  });
+
+  const confirm = () => screen.findByRole("dialog", { name: "Leave without saving?" });
+
+  it("asks before another screen is opened: Keep writing stays with the text, Leave without saving goes there", async () => {
+    open("/docs/2/edit");
+    await fieldReady(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    await typeInto(textBox(), " More.");
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    const dialog = await confirm();
+    expect(dialog.textContent).toContain("will be lost");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep writing" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull());
+    expect(address()).toBe("/docs/2/edit");
+    expect(await boxText()).toContain("More.");
+
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    fireEvent.click(within(await confirm()).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(address()).toBe("/"));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    expect(posts).toEqual([]);
+  });
+
+  it("asks before the browser's Back, and before Cancel", async () => {
+    open("/docs/2/edit", "/docs/2");
+    await fieldReady(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    fireEvent.change(titleBox(), { target: { value: "Glossary, again" } });
+    await act(() => router.navigate(-1));
+    fireEvent.click(within(await confirm()).getByRole("button", { name: "Keep writing" }));
+    await waitFor(() => expect(address()).toBe("/docs/2/edit"));
+    expect(titleBox()).toHaveProperty("value", "Glossary, again");
+
+    fireEvent.click(screen.getByRole("link", { name: "Cancel" }));
+    fireEvent.click(within(await confirm()).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(address()).toBe("/docs/2"));
+  });
+
+  it("asks nothing for a doc not changed, or changed back to what it was", async () => {
+    open("/docs/2/edit");
+    await fieldReady(await screen.findByRole("textbox", { name: "Text (Markdown)" }));
+    fireEvent.change(titleBox(), { target: { value: "Other" } });
+    expect(asksToStay()).toBe(true);
+    fireEvent.change(titleBox(), { target: { value: "Glossary" } });
+    expect(asksToStay()).toBe(false);
+    fireEvent.click(screen.getByRole("link", { name: "Board" }));
+    await waitFor(() => expect(address()).toBe("/"));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+  });
+
+  it("asks nothing when the doc is saved, and still asks after a refused save", async () => {
+    open("/docs/new?project=demo");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Title" }), { target: { value: "Notes" } });
+    await typeInto(textBox(), "Some notes.");
+    refuseNext = { status: 409, error: "A doc titled Notes exists." };
+    press("Save");
+    await screen.findByRole("alert");
+    expect(asksToStay()).toBe(true);
+    press("Save");
+    await waitFor(() => expect(address()).toBe("/docs/9"));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
+    expect(asksToStay()).toBe(false);
   });
 });
 

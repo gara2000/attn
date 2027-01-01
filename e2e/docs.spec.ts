@@ -226,6 +226,58 @@ test("a doc opened and not changed keeps its text", async ({ page }) => {
   expect(bodyOf(sw("doc", "show", id))).toBe(before);
 });
 
+test("a doc changed and not saved is not left without asking: Back, a link, a reload", async ({ page }) => {
+  const { url, sw } = daemon;
+  sw("project", "add", "unsaved");
+  const id = addDoc(sw, "unsaved", "Unsaved", "# Plan\n\nFirst line.");
+  await page.goto(`${url}/docs/${id}`);
+  await page.getByRole("link", { name: "Edit" }).click();
+  const box = page.getByRole("textbox", { name: "Text (Markdown)" });
+  await box.getByText("First line.", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Hours of work.");
+
+  // The browser's Back: the page asks, and Keep writing leaves the editor as it was.
+  const confirm = page.getByRole("dialog", { name: "Leave without saving?" });
+  await page.evaluate(() => history.back());
+  await expect(confirm).toBeVisible();
+  await confirm.getByRole("button", { name: "Keep writing" }).click();
+  await expect(confirm).toHaveCount(0);
+  expect(new URL(page.url()).pathname).toBe(`/docs/${id}/edit`);
+  await expect(box).toContainText("First line. Hours of work.");
+
+  // A link of the sidebar, and Escape in the confirmation.
+  await page.getByRole("link", { name: "Board" }).click();
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(box).toContainText("First line. Hours of work.");
+
+  // A reload: the browser's own warning, refused here, and the text is still there.
+  const asked = page.waitForEvent("dialog");
+  void page.evaluate(() => location.reload()).catch(() => {});
+  const warning = await asked;
+  expect(warning.type()).toBe("beforeunload");
+  await warning.dismiss();
+  await expect(box).toContainText("First line. Hours of work.");
+
+  // Leaving for good goes where Back goes, and nothing was written.
+  await page.evaluate(() => history.back());
+  await confirm.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Unsaved" })).toBeVisible();
+  expect(bodyOf(sw("doc", "show", id))).toBe("# Plan\n\nFirst line.");
+
+  // Saved, the editor is left without a question.
+  await page.getByRole("link", { name: "Edit" }).click();
+  await box.getByText("First line.", { exact: true }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Kept.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Unsaved" })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  expect(bodyOf(sw("doc", "show", id))).toBe("# Plan\n\nFirst line. Kept.");
+});
+
 test("a doc's second save changes only what was typed", async ({ page }) => {
   const { url, sw } = daemon;
   sw("project", "add", "twice");

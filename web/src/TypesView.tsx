@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowDown, ArrowUp, ChevronRight, FileText, GitPullRequest, Lock, Plus, Trash2, X } from "lucide-react";
 import { addType, changeType, removeType, typeDefinitionQuery, typesQuery, type TaskTypeSummary, type TypeDefinition } from "./api.js";
+import { useUnsaved } from "./LeaveGuard.js";
 
 /** A section's heading: 16 px semibold, a count pill and a muted line on the same line. */
 function SectionHeading({ children, count, about }: { children: ReactNode; count?: number; about?: ReactNode }) {
@@ -132,6 +133,9 @@ function draftOf(type: TypeDefinition | undefined): Draft {
   };
 }
 
+/** What a draft holds, without the keys the page gives its phases. */
+const content = (draft: Draft) => ({ ...draft, phases: draft.phases.map(({ title, text }) => ({ title, text })) });
+
 /**
  * Set when a save's answer arrives, naming the type: the form of that type that shows next (it starts again from what was stored)
  * puts the focus on Save. It is cleared a moment after the forms the answer rebuilds have shown, so a save that changed nothing
@@ -174,6 +178,9 @@ function useTypeForm(type: TypeDefinition | undefined) {
   const [newName, setNewName] = useState("");
   const [draft, setDraft] = useState<Draft>(() => draftOf(type));
   const [confirming, setConfirming] = useState(false);
+  // What the form started from: leaving with anything else in it asks first (the phases' keys are the page's own).
+  const [started] = useState(() => JSON.stringify(content(draft)));
+  const kept = useUnsaved(newName !== "" || JSON.stringify(content(draft)) !== started);
   // Where the focus was when a request started: a control disabled meanwhile loses it, so it goes back there when a refusal ends the request.
   const returnTo = useRef<HTMLElement | null>(null);
   const set = (change: Partial<Draft>) => setDraft((d) => ({ ...d, ...change }));
@@ -200,7 +207,10 @@ function useTypeForm(type: TypeDefinition | undefined) {
       focusSaveNext = { name: saved.name };
       // The list, the New task form and the filter read the cached types: they show this save at once.
       await queryClient.invalidateQueries();
-      if (type === undefined) navigate(`/types/${encodeURIComponent(saved.name)}`);
+      if (type === undefined) {
+        kept();
+        navigate(`/types/${encodeURIComponent(saved.name)}`);
+      }
       await new Promise((resolve) => setTimeout(resolve, 100));
       focusSaveNext = null;
     },
@@ -208,6 +218,7 @@ function useTypeForm(type: TypeDefinition | undefined) {
   const remove = useMutation({
     mutationFn: () => removeType(type!.name),
     onSuccess: async () => {
+      kept();
       navigate("/types");
       await queryClient.invalidateQueries();
     },

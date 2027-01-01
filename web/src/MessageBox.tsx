@@ -4,6 +4,7 @@ import { APPROVED } from "../../src/core/approval.js";
 import { Check, CheckCheck, Circle, GitPullRequest, Paperclip, Pause, SendHorizontal, X, Zap } from "lucide-react";
 import { ATTACHMENT_KINDS, MAX_ATTACHMENTS, attachmentRefusal, sizeText, tooManyAttachments } from "../../src/core/attachments.js";
 import { MarkdownField } from "./MarkdownField.js";
+import { useUnsaved } from "./LeaveGuard.js";
 import { approvePullRequest, closeTask, noteTask, pauseTask, pickAnswer, tellTask, type AskKind, type Decision, type Situation } from "./api.js";
 
 /** An open pull request of a hand-back that can be approved now: its head commit is known and not yet approved. */
@@ -286,6 +287,8 @@ export function MessageBox({
   const [text, setText] = draft ?? own;
   // The files picked to go with the message: kept until it is sent, like what is typed.
   const [files, setFiles] = useState<File[]>([]);
+  // Leaving the screen with words or files not sent asks first.
+  useUnsaved(text.trim() !== "" || files.length > 0);
   // Why the last files offered to the box were refused, until the next ones are offered or a send.
   const [refusals, setRefusals] = useState<string[]>([]);
   // How many pasted files were named by the page so far in this message.

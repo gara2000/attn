@@ -17,6 +17,7 @@ import { Properties, type Fact } from "./Properties.js";
 import { usePageSetting } from "./pageSetting.js";
 import { PermissionsMark } from "./PermissionsMark.js";
 import { MarkdownField } from "./MarkdownField.js";
+import { useUnsaved } from "./LeaveGuard.js";
 import { TriageBadge } from "./TriageBadge.js";
 import { iconOf, TypeBadge } from "./TypeBadge.js";
 import type { Priority } from "../../src/core/priority.js";
@@ -957,6 +958,8 @@ function Description({ task }: { task: TaskDetail }) {
     },
   });
   const started = task.state !== "backlog" && task.state !== "ready";
+  // Leaving the screen with a description changed and not saved asks first.
+  useUnsaved(editing && text !== task.description);
   const busy = save.isPending;
   return (
     <section aria-label="Description" className="card relative">

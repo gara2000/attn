@@ -6,6 +6,7 @@ import { BoardView } from "./BoardView.js";
 import { Task, TaskView } from "./TaskView.js";
 import type { TaskCard, TaskDetail } from "./api.js";
 import { clearField, fieldReady, fieldText, typeInto } from "./typing.js";
+import { asksToStay, Guarded } from "./guarded.js";
 
 afterEach(() => {
   cleanup();
@@ -1136,9 +1137,9 @@ describe("A long description", () => {
       });
       render(
         <QueryClientProvider client={new QueryClient()}>
-          <MemoryRouter>
+          <Guarded>
             <Task task={task} now={NOW} />
-          </MemoryRouter>
+          </Guarded>
         </QueryClientProvider>,
       );
       showDescription();
@@ -1163,10 +1164,15 @@ describe("A long description", () => {
 
     it("saves the Markdown typed", async () => {
       const { posts } = renderEditing(detail({ description: "Old" }));
-      await clearField(await boxReady());
+      await fieldReady(await boxReady());
+      expect(asksToStay()).toBe(false);
+      await clearField(box());
       await typeInto(box(), "# Goal\n- one");
+      // A description changed and not saved is asked about before the page goes; saved, it is not.
+      expect(asksToStay()).toBe(true);
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(posts).toHaveLength(1));
+      await waitFor(() => expect(asksToStay()).toBe(false));
       expect(posts[0]!.body.description).toBe("# Goal\n\n- one");
     });
 

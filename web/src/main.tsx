@@ -1,10 +1,11 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter } from "react-router";
+import { createBrowserRouter, RouterProvider } from "react-router";
 import { App } from "./App.js";
 import { isNoKey } from "./api.js";
 import { listenForKey, takeKeyFromAddress } from "./key.js";
+import { LeaveGuard } from "./LeaveGuard.js";
 import "./index.css";
 
 // The event stream says when to fetch again; no refetching on a timer or on focus.
@@ -17,12 +18,22 @@ const queryClient = new QueryClient({
 takeKeyFromAddress();
 listenForKey(queryClient);
 
+// A data router, which the guard's blocker needs; the screens stay the `<Routes>` of `App`.
+const router = createBrowserRouter([
+  {
+    path: "*",
+    element: (
+      <LeaveGuard>
+        <App />
+      </LeaveGuard>
+    ),
+  },
+]);
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <App />
-      </BrowserRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>
   </StrictMode>,
 );

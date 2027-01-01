@@ -336,6 +336,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
   Every error text leaving it has the token replaced by `<token>`; never log an address, a request or an error object of it as it is.
 - Everything that speaks Milkdown (its editor, its presets and plugins, ProseMirror's view) lives in `web/src/MarkdownField.tsx` and nowhere else: the page's one box that edits Markdown, a string in and a string out, calling `onChange` only for a change the developer made.
   Its look is `markdown-field` and `markdown-field-input` in `web/src/index.css`.
+- The page's guard against leaving with something typed and not saved lives in `web/src/LeaveGuard.tsx` and nowhere else (task 495): `LeaveGuard`, mounted once around `App` by `web/src/main.tsx` under a data router (`createBrowserRouter`), holds the router's one blocker, the `beforeunload` listener and the confirmation.
+  A form that holds typed text only says so with `useUnsaved(<changed>)`, and calls what it returns before its own save moves to another screen.
+  A move that keeps the path (another search) is never held.
+  A component test that needs the guard renders under `Guarded` of `web/src/guarded.tsx` and reads the browser's warning with `asksToStay` there.
 - Tests type into a `MarkdownField` through one helper, never `fireEvent.change` or Playwright's `fill` (whose text Milkdown's input rules never see): `typeInto` in `web/src/typing.ts` for the component tests (with `pressKey`, `clearField` and `fieldText`), `typeInBox` in `e2e/sameboard.ts` for the browser flows, and `typeMarkdown` in `scripts/screenshots.mjs`.
 - The page's theme lives in `web/src/index.css` and nowhere else: its Tailwind theme variables (light, and dark under `prefers-color-scheme`), the shared looks (`btn`, `btn-primary`, `card`, `field`, `badge`) and the shell's classes.
   The marks' classes are `chip` (with `chip-plain` and `chip-warn`) and `task-id`, and the buttons' kinds `btn-quiet`, `btn-danger` and `btn-danger-fill`.

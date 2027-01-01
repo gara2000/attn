@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
+import { asksToStay, Guarded } from "./guarded.js";
 import { TypeFormView, TypesView } from "./TypesView.js";
 import type { TaskTypeSummary, TypeDefinition } from "./api.js";
 
@@ -61,13 +62,13 @@ afterEach(() => {
 function renderAt(address: string) {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[address]}>
+      <Guarded at={address}>
         <Routes>
           <Route path="/types" element={<TypesView />} />
           <Route path="/types/new" element={<TypeFormView />} />
           <Route path="/types/:name" element={<TypeFormView />} />
         </Routes>
-      </MemoryRouter>
+      </Guarded>
     </QueryClientProvider>,
   );
 }
@@ -103,8 +104,12 @@ describe("TypesView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add a phase" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove phase 3" }));
     expect(phaseTitles()).toEqual(["Outline", "Write"]);
+    expect(asksToStay()).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Add the type" }));
     await waitFor(() => expect(writes).toHaveLength(1));
+    // The save's own move to the type's form is not held, and the form it opens has nothing unsaved.
+    await waitFor(() => expect(asksToStay()).toBe(false));
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).toBeNull();
     expect(writes[0]).toEqual({
       method: "POST",
       path: "/api/types",
@@ -120,6 +125,20 @@ describe("TypesView", () => {
         ],
       },
     });
+  });
+
+  it("asks before it is left once something is typed, never before", async () => {
+    stored = WRITER;
+    renderAt("/types/writer");
+    const summary = await screen.findByLabelText(/^Summary/);
+    expect(asksToStay()).toBe(false);
+    fireEvent.change(summary, { target: { value: "Writes two drafts" } });
+    expect(asksToStay()).toBe(true);
+    fireEvent.click(screen.getByRole("link", { name: "Types" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Leave without saving?" })).getByRole("button", { name: "Keep writing" }));
+    expect((screen.getByLabelText(/^Summary/) as HTMLInputElement).value).toBe("Writes two drafts");
+    fireEvent.change(screen.getByLabelText(/^Summary/), { target: { value: "Writes a draft" } });
+    expect(asksToStay()).toBe(false);
   });
 
   it("shows a refusal of the core as it was said and keeps what was typed", async () => {

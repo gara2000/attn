@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useState, type ComponentProps } from "react";
 import { MAX_PDF_BYTES, MAX_PICTURE_BYTES, attachmentRefusal } from "../../src/core/attachments.js";
 import { MessageBox } from "./MessageBox.js";
+import { asksToStay, Guarded } from "./guarded.js";
 import { clearField, fieldReady, fieldText, pressKey, typeInto } from "./typing.js";
 
 /** Every POST the box made, and the refusal to answer the next one with. */
@@ -39,7 +40,9 @@ async function renderBox(props: Props) {
   const client = new QueryClient();
   const at = (p: Props) => (
     <QueryClientProvider client={client}>
-      <MessageBox task={{ id: 4, project: "demo" }} {...p} />
+      <Guarded>
+        <MessageBox task={{ id: 4, project: "demo" }} {...p} />
+      </Guarded>
     </QueryClientProvider>
   );
   const view = render(at(props));
@@ -65,9 +68,13 @@ describe("the message box", () => {
     expect(hint()).toBe("The agent gets this when its current action ends");
     expect(button("Send").disabled).toBe(true);
     expect(button("Send now").disabled).toBe(true);
+    expect(asksToStay()).toBe(false);
     await type("skip the second sleep");
+    // Words not sent are asked about before the page goes; sent, they are not.
+    expect(asksToStay()).toBe(true);
     fireEvent.click(button("Send"));
     await waitFor(() => expect(typed()).toBe(""));
+    expect(asksToStay()).toBe(false);
     expect(posts).toEqual([{ path: "/api/tasks/4/messages", body: { text: "skip the second sleep" } }]);
   });
 
