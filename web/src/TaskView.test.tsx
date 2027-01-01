@@ -81,6 +81,7 @@ const detail = (more: Partial<TaskDetail> = {}): TaskDetail => ({
   branch: "switch/task-12",
   model: "haiku", modelUsed: "haiku", modelFrom: null,
   permissions: "confined",
+  rules: [],
   failureReason: null,
   limitHold: null,
   situation: "question",
@@ -392,6 +393,43 @@ describe("Task", () => {
     fireEvent.click(fold.querySelector("summary")!);
     await waitFor(() => expect(fold.open).toBe(false));
     expect(section("Pull requests").querySelector<HTMLDetailsElement>("details")!.open).toBe(true);
+  });
+
+  it("shows a Rules section after Attachments, closed at first, its count in the pill, listing each rule with its level once opened", async () => {
+    const long = `Keep every change small and reviewable${" and explain why".repeat(25)}.`;
+    renderTask(
+      detail({
+        rules: [
+          { rule: "Never mention sameboard outside it", from: "user" },
+          { rule: long, from: "project demo" },
+          { rule: "Use conventional commits", from: "repository acme/demo" },
+        ],
+      }),
+    );
+    const rail = screen.getByRole("complementary", { name: "Task rail" });
+    expect(within(rail).getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Details", "Dependencies", "Pull requests", "Docs", "Rules"]);
+    const fold = section("Rules").querySelector<HTMLDetailsElement>(":scope > details.ctx-group")!;
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector("summary .count-pill")?.textContent).toBe("3");
+    expect(fold.querySelector("summary h2")?.textContent).toBe("Rules");
+    // The other sections open as they always did.
+    for (const name of ["Dependencies", "Pull requests", "Docs"]) expect(section(name).querySelector<HTMLDetailsElement>("details")!.open).toBe(true);
+    fireEvent.click(fold.querySelector("summary")!);
+    await waitFor(() => expect(fold.open).toBe(true));
+    expect([...section("Rules").querySelectorAll<HTMLElement>("[data-field=rule]")].map((r) => [...r.querySelectorAll("p")].map((p) => p.textContent))).toEqual([
+      ["Never mention sameboard outside it", "user"],
+      [long, "project demo"],
+      ["Use conventional commits", "repository acme/demo"],
+    ]);
+  });
+
+  it("has no Rules section for a task with none, nor for a human task", () => {
+    renderTask(detail());
+    expect(screen.queryByRole("region", { name: "Rules" })).toBeNull();
+    cleanup();
+    // The daemon sends none for a human task; the page has nothing of its own to hide.
+    renderTask(bare({ type: "human", developer: true, state: "ready", situation: "notRunning", rules: [] }));
+    expect(screen.queryByRole("region", { name: "Rules" })).toBeNull();
   });
 
   it("keeps the sections open below 1024px, as on a wide window, where only the details are closed", () => {

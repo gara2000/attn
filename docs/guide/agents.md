@@ -161,6 +161,7 @@ The levels add up: an agent is told your rules, then its project's, then its rep
 A task whose repository has not been seen yet (before its first start, or in a directory with no GitHub remote) gets no repository's rules.
 They come at the end of the agent's instructions, under the heading "**The developer's rules.**", which tells it to follow each throughout the task, inside sameboard and outside it, and that where one is stricter than the instructions above or the repository's own rules, it wins.
 The agent is not told which level a rule comes from.
+You see which rules reach a task, each with its level, in `sameboard task show <task-id>` (under `Rules:`, one per line) and in the section **Rules** of its page; a human task has none.
 A rule added or removed reaches a task at its next run, a resumed one included.
 Sameboard does not check that an agent followed a rule, and does not change what sameboard itself writes (the branch `sameboard/task-<n>`, the footer of a review reply).
 No agent tool reads or changes rules, and `sameboard type show --instructions` shows none: it has no task.

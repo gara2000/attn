@@ -189,10 +189,10 @@ function Details({ task }: { task: TaskDetail }) {
 
 /**
  * A folding section of the left column, its name its region's: a summary with a chevron, its name and a count, and what it holds.
- * Open when the page is opened, on any width, and not remembered after. The name is a heading too, for those who jump by heading.
+ * Open when the page is opened (unless `startOpen` is false), on any width, and not remembered after. The name is a heading too, for those who jump by heading.
  */
-function Group({ title, count, children }: { title: string; count?: ReactNode; children: ReactNode }) {
-  const [open, setOpen] = useState(true);
+function Group({ title, count, startOpen = true, children }: { title: string; count?: ReactNode; startOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(startOpen);
   return (
     <section aria-label={title} className="mt-3 border-t border-line pt-3">
       <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)} className="ctx-group">
@@ -208,6 +208,22 @@ function Group({ title, count, children }: { title: string; count?: ReactNode; c
 }
 
 const Count = ({ n }: { n: number }) => <span className="count-pill">{n}</span>;
+
+/** The Rules section: the developer's rules its agent is told, in that order, each with its level as the daemon words it; closed at first (P3 of rules-support#482). */
+function RuleGroup({ rules }: { rules: TaskDetail["rules"] }) {
+  return (
+    <Group title="Rules" count={<Count n={rules.length} />} startOpen={false}>
+      <ul className="flex flex-col gap-2 px-2">
+        {rules.map((r) => (
+          <li key={r.rule} data-field="rule" className="text-sm">
+            <p className="[overflow-wrap:anywhere] text-ink">{r.rule}</p>
+            <p className="mt-0.5 text-xs text-ink-muted">{r.from}</p>
+          </li>
+        ))}
+      </ul>
+    </Group>
+  );
+}
 
 type Kind<K extends ConversationMessage["kind"]> = Extract<ConversationMessage, { kind: K }>;
 
@@ -1524,6 +1540,7 @@ export function Task({ task, now }: { task: TaskDetail; now: number }) {
             <AttachmentRows messages={task.conversation} />
           </Group>
         )}
+        {task.rules.length > 0 && <RuleGroup rules={task.rules} />}
         {task.slices.length > 0 && <SliceGroup slices={task.slices} />}
       </aside>
       <RightColumn task={task} now={now} draft={draft} />

@@ -42,6 +42,8 @@ sameboard task list        # open tasks only: No open tasks.
 sameboard task list --all  # closed tasks too: default#1  done  …
 ```
 
+`task show` also lists, under `Rules:`, the rules of yours its agent is told, one per line with its level ([Rules for your agents](agents.md#rules-for-your-agents)).
+
 To abandon a task instead, `task close <task-id> --drop` ends it as Dropped.
 A task can be closed whenever no agent is working on it (Attention, Ready or Failed); closing a Doing task is refused.
 `task reopen <task-id>` brings a Done or Dropped task back: in Attention on the ask it was closed on, else paused (your next message resumes its session), or in the Backlog if its agent never ran.

@@ -939,6 +939,31 @@ describe("cli", () => {
       expect(withEnv("", "2")).toContain(`Directory: ${home}\nRepository: acme/demo\nModel: opus (repository acme/demo)\n`);
     });
 
+    it("lists under Rules: the rules its agent is told, one per line, the user's, the project's then the repository's, each with its level", () => {
+      runWithInput(home, "x", "task", "create", "--type", "investigator", "--file", "-");
+      run("config", "set", "rules", "Never mention sameboard outside it");
+      run("config", "set", "rules", "Keep commits small");
+      run("config", "set", "rules", "Write pull requests in English", "--project", "default");
+      run("config", "set", "rules", "Use conventional commits", "--repo", "acme/demo");
+      sql("UPDATE tasks SET repository = 'acme/demo' WHERE id = 1");
+      expect(run("task", "show", "1").out).toContain(
+        "\nPermissions: confined\nRules:\n" +
+          "  Never mention sameboard outside it (user)\n" +
+          "  Keep commits small (user)\n" +
+          "  Write pull requests in English (project default)\n" +
+          "  Use conventional commits (repository acme/demo)\n",
+      );
+    });
+
+    it("says nothing of rules with none in scope, and shows none for a human task", () => {
+      runWithInput(home, "x", "task", "create", "--type", "investigator", "--file", "-");
+      expect(run("task", "show", "1").out).not.toContain("Rules:");
+      run("config", "set", "rules", "Never mention sameboard outside it");
+      runWithInput(home, "y", "task", "create", "--type", "human", "--file", "-");
+      expect(run("task", "show", "2").out).not.toMatch(/Rules:|Never mention/);
+      expect(run("task", "show", "1").out).toContain("Rules:\n  Never mention sameboard outside it (user)\n");
+    });
+
     it("shows a task with no asks: header, the lines that apply, the description as written", () => {
       runWithInput(home, "# Fix it\n\nStep one.\nStep two.\n", "task", "create", "--type", "investigator", "--file", "-");
       sql(created);

@@ -172,6 +172,8 @@ A refusal is shown under the details.
 The branch, directory and worktree each have a **Copy** icon, shown when the pointer or the keyboard is on its row, that puts the value on the clipboard and says "Copied".
 Under them are the sections **Dependencies**, **Pull requests**, **Docs**, **Attachments** and **Slices**, each with a count (Slices "2/5") and a chevron: a click on its name folds it.
 They are open when the page opens, whatever the width, and are not remembered.
+A task whose agent is told rules of yours has a section **Rules** too, after Attachments, closed when the page opens: its count says how many, and opened it lists each rule in the order the agent is told them, with the level it comes from (`user`, `project work`, `repository acme/app`).
+A task with no rule in scope, and a human task, have no Rules section.
 **Dependencies** has the subheadings **Depends on** and **Needed by**, each task a row with its state's icon, its id, its title (struck through when Dropped) and its state's name; a dropped one is called out, and with none the section says "None yet.".
 The pull requests show as `owner/repo#91`, a row with an icon in its state's colour (a pull request, a merge or a closed one), the name as a link that opens the pull request in a new tab, and under it its state and head: **Open, head 1a2b3c4**, **Merged** or **Closed**.
 An open one has at its right the toggle **Approve** (see Approving a pull request, below); an approved one says **Open, approved at 1a2b3c4** and has the green pill **Approved**, which asks before withdrawing (below).

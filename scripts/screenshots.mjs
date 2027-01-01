@@ -2513,6 +2513,17 @@ async function main(only) {
       ["attention-viewer-delete", `/attention?ask=${plan}-1`, asksMarks(async (p) => { await viewPlan(p); await p.locator("dialog[open]").getByRole("button", { name: "Delete" }).click(); }), "window"],
       ["task-viewer", `/tasks/${plan}`, async (p) => { await enrich(plan)(p); await p.getByRole("link", { name: "Plan", exact: true }).first().click(); await settle(p); }, "window"],
       ["task", `/tasks/${plan}`, enrich(plan), "tall"],
+      // The Rules section opened (rules-support#491): the user's two rules and the project's two, a short one and one near 500 characters each.
+      ["task-rules", `/tasks/${plan}`, async (page) => {
+        const undo = await enrich(plan)(page);
+        const rules = page.getByRole("region", { name: "Rules" });
+        await rules.locator("summary").click();
+        await rules.locator("[data-field=rule]").first().waitFor();
+        await rules.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await frames(page);
+        return undo;
+      }, "tall"],
       ["task-cards", `/tasks/${plan}`, async (page) => {
         const undo = await cards(page);
         // Two older asks opened by a click on Show: the lead's answer, and the urgent one under a recommendation.
