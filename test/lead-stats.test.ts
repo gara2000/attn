@@ -18,6 +18,9 @@ import {
   passToDeveloper,
   readyTask,
   answerTaskForLead,
+  approvePullRequest,
+  closeTask,
+  registerPullRequest,
   tellTask,
   UnknownTaskError,
   wakeLead,
@@ -276,6 +279,25 @@ describe("leadStats", () => {
     // You answered it before the lead did: not the lead's time.
     tellTask(db, slice, APPROVED);
     expect(leadStats(db, lead).withLead).toMatchObject({ all: null, open: 0, answeredElsewhere: 1 });
+  });
+
+  it("does not count as open a passed-on hand-back whose slice was approved and closed by the merge (task 484)", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const slice = createTaskForAgent(db, lead, { title: "S", description: "c", type: "builder" }).id;
+    waits(lead);
+    readyTask(db, slice);
+    doing(slice);
+    registerPullRequest(db, slice, "https://github.com/acme/tags/pull/7");
+    askDeveloper(db, slice, "done, PR #7", "handback");
+    wake(lead);
+    passToDeveloper(db, lead, slice, "Every criterion is met.");
+    db.prepare("UPDATE pull_requests SET head = ? WHERE task_id = ?").run("abc1234", slice); // as the check records it
+    // Approve PR #7 sends no answer; the merge closes the slice Done.
+    approvePullRequest(db, slice);
+    closeTask(db, slice, "done", { merged: true });
+    expect(getTask(db, slice).state).toBe("done");
+    expect(leadStats(db, lead).withDeveloper).toMatchObject({ passed: 1, open: 0 });
   });
 
   it("scoping: counts the lead's own asks before its first slice, the time to that slice and the part waiting for you", () => {
