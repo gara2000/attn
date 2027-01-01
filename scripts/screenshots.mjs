@@ -2370,7 +2370,8 @@ async function main(only) {
       ["board-drag-close", "/", async (page) => {
         await boardDrag(page, page.locator("li[data-task]").filter({ hasText: "Website typography" }), "Ready");
         const done = await page.getByRole("group", { name: "Close by dropping" }).getByRole("group", { name: "Done", exact: true }).boundingBox();
-        await page.mouse.move(done.x + done.width / 2, done.y + done.height / 2, { steps: 8 });
+        // At the target's lower edge, so that the copy of the card hangs below the bar and leaves its two targets readable.
+        await page.mouse.move(done.x + done.width / 2, done.y + done.height - 6, { steps: 8 });
         await frames(page);
         return async (after) => {
           await after.keyboard.press("Escape");
