@@ -161,6 +161,10 @@ From a checkout (Node 24 or newer; `.node-version` says 26):
 - A task's directory changes with `task edit <task-id> --dir <path>` (and the ✎ beside Directory on its page) while no agent has worked on it: in the Backlog, or Ready and never started (`TaskDirFixedError` in `src/core/index.ts`).
 - A task goes back to the Backlog with `task backlog <task-id>` (`backlogTask` in `src/core/index.ts`, `POST /api/tasks/<n>/backlog`, the ⋯ menu's **Put back to Backlog**): a Ready task never started (`dirChangeable`), of any type, and a human task in Doing, with `PUT_BACK_TO_BACKLOG_LINE`, which `yourTasks` reads as it reads `PUT_BACK_LINE` (task 477).
   Any other task is refused with `TaskNotBackloggableError`; the cards of `GET /api/tasks` carry `dirChangeable`, which `actionsFor` in `web/src/TaskActions.tsx` reads to offer it on a Ready agent's task.
+- The moves of dragging a card on the Board (ADR 0021, task 478) are the matrix of `dropRule` in `src/core/moves.ts`, and nowhere else: for a task's facts (`dropFacts` in `src/core/index.ts`) and a lane, the move taken or the sentence of a refusal.
+  The lanes are `BOARD_LANES` there, the names of the Board's `data-state`; the cards of `GET /api/tasks` carry the lanes that take them as `dropLanes`.
+  A drop is `POST /api/tasks/<n>/drop` with `{ "to": "<lane>" }` (`dropTask` in `src/core/index.ts`): the move through the core's existing function for it, or `DropRefusedError` (409) with the matrix's sentence, nothing changed.
+  The ⋯ menu still reads `actionsFor` (m8 of the Brief of dragging-tasks#476), not the matrix.
 - A Done or Dropped task is brought back with `task reopen <task-id>` (`reopenTask` in `src/core/index.ts`, which returns the dependents held again).
   Its `tasks.reopened_at` makes `tasksClosableByMerge` count only the pull requests registered after it.
   Its pull requests still open at the reopen are re-dated to it, so they carry over.
