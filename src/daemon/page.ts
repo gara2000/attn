@@ -135,7 +135,6 @@ import {
   tellTask,
   noteTask,
   HumanTaskTellError,
-  LeadAnsweringSlicesError,
   NotHumanNoteError,
   TaskNotInBacklogError,
   taskSituation,
@@ -1235,7 +1234,6 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   if (
     err instanceof TaskIsClosedError ||
     err instanceof HumanTaskTellError ||
-    err instanceof LeadAnsweringSlicesError ||
     err instanceof NotHumanNoteError ||
     err instanceof ApprovalRefusedError ||
     err instanceof AskNotWaitingError ||

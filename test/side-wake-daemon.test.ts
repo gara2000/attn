@@ -9,7 +9,9 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import {
   COLD_WAKE_MS,
-  LeadAnsweringSlicesError,
+  AnswerOwedError,
+  listPaused,
+  requestPause,
   SideRunAskError,
   createTask,
   getTask,
@@ -23,7 +25,7 @@ import {
   waitsForLead,
 } from "../src/core/index.js";
 import { startDaemon, type Daemon } from "../src/daemon/index.js";
-import { RETRY_PROMPT, NO_ASK_PROMPT, FRESH_SESSION_START, leadAnswerPrompt, sideRetryPrompt, sideWakeLine, SIDE_WAKE_START } from "../src/daemon/messages.js";
+import { RETRY_PROMPT, NO_ASK_PROMPT, FRESH_SESSION_START, leadAnswerPrompt, resumePrompt, sideAnsweredParagraph, sideRetryPrompt, sideWakeLine, SIDE_WAKE_START } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
 import { removeHome } from "./remove-home.js";
 import { keyedFetch } from "./page-key.js";
@@ -126,6 +128,8 @@ const ASKS_YOU = {
 const SLICE_ASKS = { ask: "Tabs or spaces?" };
 const ANSWERS = { calls: [{ name: "answer_task", arguments: { task: 2, text: "Spaces: Brief, Decisions, line 2." } }] };
 const AT_WORK = { sleepMs: 60_000 }; // the slice, resumed
+// The lead passes its slice's ask on, so that the slice does not run (task 500's tests).
+const PASSES = { calls: [{ name: "pass_to_developer", arguments: { task: 2, recommendation: "Spaces, I think." } }] };
 const sliceAsked = () => until(said("Task 2: waiting for its lead, task 1 (ask 2-1)"), "the slice to ask", 2);
 
 describe("a lead waiting on its own question, its slice asking (task 498)", () => {
@@ -261,42 +265,63 @@ describe("a lead waiting on its own question, its slice asking (task 498)", () =
     expect(await api()).toEqual(["1-1"]);
   });
 
-  it("task tell on the lead during the side run is refused with the message and stores nothing; the lead's own ask is refused too, its ask named", async () => {
-    writeFileSync(release, "");
-    process.env.FAKE_AGENT_HOLD_FILE = release;
-    // In its side run the lead also tries to ask.
-    await start([ASKS_YOU, SLICE_ASKS, { ...ANSWERS, ask: "May I also rename it?" }, AT_WORK]);
-    await sliceAsked();
-    await until(ended(2), "the slice's run to end");
-    rmSync(release);
+  it("task tell on the lead during the side run records the answer at once, the lead left Doing; its ask meanwhile is refused; at the run's end it is resumed with the answer, once (task 500)", async () => {
     on();
-    await until(() => records().some((r) => r.event === "ask" && r.run === 3), "the lead to try to ask in its side run", 2);
-    // The lead's `ask` is refused, its own ask named, and nothing is recorded.
+    // Run 3, the side run, answers its slice and works on; cut in on by an urgent message, it then tries to ask.
+    await start([ASKS_YOU, SLICE_ASKS, { ...PASSES, sleepMs: 60_000, askAfter: "May I also rename it?" }, { ask: "Which shade of blue?" }]);
+    await sliceAsked();
+    await until(() => records().some((r) => r.event === "call" && r.run === 3), "the lead to answer in its side run", 2);
+    expect(stateOf(1)).toBe("doing");
+    expect(openLabels()).toEqual(["1-1", "2-1"]);
+    // The developer answers by the CLI: recorded, the ask closed, the lead still Doing.
+    const told = await run(process.execPath, [CLI, "task", "tell", "1", "Blue."], { env: process.env });
+    expect(told.stdout).toBe("Answered default#1 (question 1-1). It is answering its slices now, and resumes with your answer when that run ends.\n");
+    expect(inDb((db) => listAsksForTask(db, 1))).toMatchObject([{ seq: 1, answer: "Blue." }]);
+    expect(openLabels()).toEqual(["2-1"]);
+    expect((await run(process.execPath, [CLI, "ask", "list"], { env: process.env })).stdout).not.toContain("1-1");
+    expect(stateOf(1)).toBe("doing");
+    const shown = (await run(process.execPath, [CLI, "task", "show", "1"], { env: process.env })).stdout;
+    expect(shown).toContain("Your answer (not handed over yet):\nBlue.");
+    // An urgent message cuts in on the run; the lead's `ask` after it is refused, the answered ask named.
+    expect(inDb((db) => tellTask(db, 1, "Keep it short.", { now: true }))).toMatchObject({ outcome: "kept", urgent: true });
+    await until(() => records().some((r) => r.event === "ask" && r.run === 3), "the lead to try to ask", 2);
     const asked = records().find((r) => r.event === "ask" && r.run === 3)!;
     expect(asked.result?.isError).toBe(true);
-    expect(asked.result?.content[0]?.text).toBe(new SideRunAskError("1-1").message);
-    expect(asked.result?.content[0]?.text).toContain("your ask 1-1 is still open");
-    expect(inDb((db) => listAsksForTask(db, 1))).toHaveLength(1);
-    expect(stateOf(1)).toBe("doing");
-    // The developer's message, by the CLI and by the core, with text or with `--now`.
-    const before = leadEntries().length;
-    const refusal = "default#1 is answering its slices: sameboard woke it while its ask 1-1 waits for you. Nothing was sent. Send it again in a moment.";
-    const told = await run(process.execPath, [CLI, "task", "tell", "1", "Blue."], { env: process.env }).then(
-      () => undefined,
-      (err: { code: number; stderr: string }) => err,
-    );
-    expect(told?.code).toBe(1);
-    expect(told?.stderr).toBe(`${refusal}\n`);
-    expect(() => inDb((db) => tellTask(db, 1, "Blue.", { now: true }))).toThrow(LeadAnsweringSlicesError);
-    const page = await keyedFetch(`${daemon!.pageUrl}/api/tasks/1/messages`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ text: "Blue." }) });
-    expect(page.status).toBe(409);
-    expect(await page.json()).toEqual({ error: refusal });
-    expect(leadEntries()).toHaveLength(before);
-    expect(inDb((db) => listAsksForTask(db, 1)[0]!.answer)).toBeNull();
-    // Once the run has ended, the same message is the answer.
-    writeFileSync(release, "");
-    await until(() => ended(3)() && stateOf(1) === "attention", "the side run to end");
-    expect(inDb((db) => tellTask(db, 1, "Blue.")).outcome).toBe("answered");
+    expect(asked.result?.content[0]?.text).toBe(new AnswerOwedError("1-1").message);
+    // Its run ends without asking: Ready, not a run that stopped without asking, and resumed with the answer.
+    await until(ended(3), "the side run to end", 2);
+    await until(() => promptOf(4) !== undefined, "the lead resumed", 2);
+    expect(lines.some((l) => l.includes("Task 1: its side run ended, its own ask answered meanwhile: resumed with the answer next"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 1: doing (resumed with the answer to ask 1-1"))).toBe(true);
+    expect(lines.some((l) => l.includes("retried automatically"))).toBe(false);
+    expect(promptOf(4)).toBe(resumePrompt("Which colour for the tags?", "Blue."));
+    expect(after(4, "--resume")).toBe(after(1, "--session-id"));
+    await until(() => stateOf(1) === "attention", "the lead to ask again");
+    expect(inDb((db) => listAsksForTask(db, 1))).toMatchObject([{ answer: "Blue." }, { seq: 2, question: "Which shade of blue?", answer: null }]);
+    // Given once: in run 4's prompt and nowhere else, and stamped.
+    const gave = records().filter((r) => (r.event === "prompt" || r.event === "message" || r.event === "late") && r.text?.includes("Blue."));
+    expect(gave.map((r) => r.run)).toEqual([4]);
+    expect(leadEntries().find((m) => m.answers !== null)!.deliveredAt).not.toBeNull();
+    expect(openLabels().sort()).toEqual(["1-2", "2-1"]);
+  });
+
+  it("a pause during the side run with the answer recorded leaves the lead paused; the next message resumes it with the answer and that message (task 500)", async () => {
+    on();
+    await start([ASKS_YOU, SLICE_ASKS, { ...PASSES, sleepMs: 60_000 }, { ask: "Which shade of blue?" }]);
+    await sliceAsked();
+    await until(() => records().some((r) => r.event === "call" && r.run === 3), "the lead to answer in its side run", 2);
+    inDb((db) => tellTask(db, 1, "Blue."));
+    inDb((db) => requestPause(db, 1));
+    await until(said("Task 1: paused by the developer"), "the lead paused");
+    expect(stateOf(1)).toBe("attention");
+    expect(inDb((db) => listPaused(db).map((p) => p.taskId))).toEqual([1]);
+    expect(openLabels()).toEqual(["2-1"]);
+    expect(inDb((db) => tellTask(db, 1, "Go on.")).outcome).toBe("resumed");
+    await until(() => promptOf(4) !== undefined, "the lead resumed", 2);
+    expect(promptOf(4)!.startsWith(resumePrompt("Which colour for the tags?", "Blue."))).toBe(true);
+    expect(promptOf(4)).toContain("Go on.");
+    await until(() => stateOf(1) === "attention", "the lead to ask again");
+    expect(records().filter((r) => r.text?.includes("Blue.")).map((r) => r.run)).toEqual([4]);
   });
 
   it("a side run stopped before it took its message is started again with it", async () => {
@@ -364,6 +389,59 @@ describe("a lead waiting on its own question, its slice asking (task 498)", () =
     expect(promptOf(4)).toBe(sideRetryPrompt("1-1"));
     await until(() => stateOf(1) === "attention", "the lead back in Attention");
     expect(openLabels()).toEqual(["1-1"]);
+  });
+
+  it("a daemon stopped during the side run, answered meanwhile, and started again gives the answer once (task 500)", async () => {
+    on();
+    await start([ASKS_YOU, SLICE_ASKS, { ...PASSES, sleepMs: 60_000 }, { ask: "Which shade of blue?" }]);
+    await sliceAsked();
+    await until(() => promptOf(3) !== undefined && sideMessages()[0]?.deliveredAt != null, "the side run to take its message", 2);
+    await until(() => records().some((r) => r.event === "call" && r.run === 3), "the lead to pass its slice's ask on", 2);
+    expect(inDb((db) => tellTask(db, 1, "Blue."))).toMatchObject({ outcome: "answered", sideRun: true });
+    await daemon!.stop();
+    daemon = undefined;
+    expect(stateOf(1)).toBe("ready");
+    expect(openLabels()).toEqual(["2-1"]);
+    await boot();
+    await until(() => promptOf(4) !== undefined, "the lead resumed", 2);
+    // Its message was handed over before the stop: the answer alone.
+    expect(promptOf(4)).toBe(resumePrompt("Which colour for the tags?", "Blue."));
+    expect(after(4, "--resume")).toBe(after(1, "--session-id"));
+    await until(() => stateOf(1) === "attention", "the lead to ask again");
+    expect(records().filter((r) => r.text?.includes("Blue.")).map((r) => r.run)).toEqual([4]);
+    expect(leadEntries().find((m) => m.answers !== null)!.deliveredAt).not.toBeNull();
+    expect(openLabels().sort()).toEqual(["1-2", "2-1"]);
+  });
+
+  it("a lead Ready, its side wake's message not handed over, answered meanwhile, gets at the daemon's start the message, the joining paragraph and the answer in one run (task 500)", async () => {
+    on();
+    await start([ASKS_YOU, SLICE_ASKS, { noPrompt: true }, { ...ANSWERS, ask: "Which shade of blue?" }, AT_WORK]);
+    await sliceAsked();
+    await until(started(3), "the side run to start", 2);
+    await daemon!.stop();
+    daemon = undefined;
+    expect(stateOf(1)).toBe("ready");
+    expect(sideMessages().map((m) => m.deliveredAt)).toEqual([null]);
+    // Answered while Ready, before any run took the message: the state stays Ready.
+    expect(inDb((db) => tellTask(db, 1, "Blue."))).toMatchObject({ outcome: "answered", sideRun: false });
+    expect(stateOf(1)).toBe("ready");
+    expect(openLabels()).toEqual([]);
+    await boot();
+    await until(() => promptOf(4) !== undefined, "the lead's run", 2);
+    const message = sideMessages()[0]!.body;
+    expect(promptOf(4)).toBe([message, sideAnsweredParagraph("1-1"), resumePrompt("Which colour for the tags?", "Blue.")].join("\n\n"));
+    expect(sideAnsweredParagraph("1-1")).toBe(
+      "Since that message was written, the developer answered your ask 1-1, so this turn does not end as it says: handle the events above first, then continue with the answer below. This turn ends on `ask`, as any turn.",
+    );
+    // An ordinary run: it answers its slice, then asks, which is accepted.
+    await until(() => stateOf(1) === "attention", "the lead to ask again", 2);
+    expect(records().filter((r) => r.event === "call" && r.run === 4).map((r) => [r.name, r.result?.isError ?? false])).toEqual([["answer_task", false]]);
+    expect(records().find((r) => r.event === "ask" && r.run === 4)!.result?.isError ?? false).toBe(false);
+    expect(sideMessages()).toHaveLength(1);
+    expect(sideMessages()[0]!.deliveredAt).not.toBeNull();
+    expect(leadEntries().find((m) => m.answers !== null)!.deliveredAt).not.toBeNull();
+    expect(records().filter((r) => r.text?.includes("Blue.")).map((r) => r.run)).toEqual([4]);
+    expect(openLabels()).toEqual(["1-2"]);
   });
 
   it("words the line with its count of events", () => {

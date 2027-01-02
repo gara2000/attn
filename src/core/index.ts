@@ -2360,9 +2360,19 @@ export function claimNextReadyTask(
       | { id: number; task_id: number; seq: number; question: string; answer_id: number; answer: string; answered_by: number | null }
       | undefined;
     if (answered !== undefined) {
+      // Its run begins strictly after every answer it carries (the same millisecond moved on by
+      // one), so that the gap (`ANSWER_OWED`) never reads this run's own answer as owed (task 500).
       const row = db
         .prepare(`UPDATE tasks SET ${CLAIM} WHERE id = ? RETURNING ${COLUMNS}`)
         .get(answered.task_id) as unknown as TaskRow;
+      const after = db
+        .prepare(
+          `UPDATE tasks SET state_since = MAX(state_since, COALESCE((SELECT strftime('%Y-%m-%dT%H:%M:%fZ', MAX(d.created_at), '+0.001 seconds')
+             FROM messages d WHERE d.task_id = tasks.id AND d.answers IS NOT NULL AND d.delivered_at IS NULL), state_since))
+           WHERE id = ? RETURNING state_since`,
+        )
+        .get(answered.task_id) as { state_since: string };
+      row.state_since = after.state_since;
       claimed = {
         ...toTask(row),
         resume: {
@@ -3110,11 +3120,27 @@ export class SideRunAskError extends Error {
   }
 }
 
-// Refuse an ask of a task that has one open: a lead in a side run is told why it has one
+/** An `ask` by a lead in the gap (`ANSWER_OWED`): the developer answered its own ask during its side run, and the answer comes when this turn ends. */
+export class AnswerOwedError extends Error {
+  constructor(label: string) {
+    super(
+      `Not recorded: the developer answered your ask ${label} while you were answering your slices. ` +
+        "Their answer comes when this turn ends: do not ask now. Answer or pass on each ask you were told of, then end your turn without calling `ask`.",
+    );
+    this.name = "AnswerOwedError";
+  }
+}
+
+// Refuse an ask of a task that has one open, or of a lead in the gap (`ANSWER_OWED`): a lead in a side run is told why it has one
 // and what to do; any other has just asked.
 function refuseSecondAsk(db: DatabaseSync, taskId: number): void {
   const open = openAskFor(db, taskId);
-  if (open === undefined) return;
+  if (open === undefined) {
+    // A lead answered during its side run, before the run that carries the answer (task 500).
+    const owed = owedAnswer(db, taskId);
+    if (owed !== undefined) throw new AnswerOwedError(owed);
+    return;
+  }
   if (sideRunAsk(db, taskId) !== undefined) throw new SideRunAskError(askLabel(open));
   throw new AskAlreadyOpenError(taskId);
 }
@@ -3624,24 +3650,21 @@ export class TaskIsClosedError extends Error {
   }
 }
 
-/** A message to a lead in a side run (`SIDE_RUN`): nothing is stored, and it is to be sent again once the run has ended. */
-export class LeadAnsweringSlicesError extends Error {
-  constructor(task: { id: number; project: string }, label: string) {
-    super(
-      `${task.project}#${task.id} is answering its slices: sameboard woke it while its ask ${label} waits for you. Nothing was sent. Send it again in a moment.`,
-    );
-    this.name = "LeadAnsweringSlicesError";
-  }
-}
-
 /**
  * What a message to a task turned out to be (ADR 0006): the answer to its open
- * question (`answered`, the task back in Ready), what resumes it after the developer
+ * question (`answered`, the task back in Ready, or a lead in a side run left as it is), what resumes it after the developer
  * paused it (`resumed`, back in Ready too), or context kept for its next run (`kept`; `running` when an agent is at work on it now; `urgent` when it cuts in on
  * that agent).
  */
 type Told =
-  | { outcome: "answered"; task: Task; label: string; answer: string }
+  | {
+      outcome: "answered";
+      task: Task;
+      label: string;
+      answer: string;
+      /** The lead was Doing in its side run: it gets the answer when that run ends, not at once (task 500). */
+      sideRun?: boolean;
+    }
   | { outcome: "resumed"; task: Task }
   | { outcome: "kept"; task: Task; running: boolean; urgent: boolean };
 export type TellResult = Told & {
@@ -3739,11 +3762,12 @@ export function tellTaskWithin(
   const task = getTask(db, taskId);
   // A human task has no agent to tell: what the developer writes on it is a note (`noteTask`).
   if (isHuman(task.type)) throw new HumanTaskTellError(task);
-  const { situation, ask } = situationWithAsk(db, task);
+  const { situation, ask: waiting } = situationWithAsk(db, task);
   if (situation === "closed") throw new TaskIsClosedError(task);
-  // A lead in a side run takes no message: its ask cannot be answered until the run ends (S1 of the doc `Decision` of kaizen#434).
+  // A lead in a side run (Ready or Doing with its own ask open): the message is that ask's answer,
+  // recorded at once, its state left as it is, and given at its next run (S3 of the doc `Decision` of kaizen#434, task 500).
   const own = sideRunAsk(db, taskId);
-  if (own !== undefined) throw new LeadAnsweringSlicesError(task, askLabel(own));
+  const ask = own ?? waiting;
   const named = typeof message === "string" ? options.ask : message.ask;
   if (named !== undefined && (ask === undefined || askLabel(ask) !== named)) {
     throw new AskNotWaitingError(named);
@@ -3757,9 +3781,9 @@ export function tellTaskWithin(
   let entry: number;
   if (ask !== undefined) {
     // A slice's lead is told of the developer's own answer at its next wake.
-    storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { tellLead: true });
+    storeAnswer(db, { id: ask.id, task_id: ask.taskId, seq: ask.seq }, body, { tellLead: true, keepState: own !== undefined });
     entry = (db.prepare("SELECT id FROM messages WHERE answers = ?").get(ask.id) as { id: number }).id;
-    result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body };
+    result = { outcome: "answered", task: getTask(db, taskId), label: askLabel(ask), answer: body, sideRun: own !== undefined && task.state === "doing" };
   } else if (situation === "paused") {
     entry = Number(db.prepare("INSERT INTO messages (task_id, kind, body, resumes) VALUES (?, 'developer', ?, 1)").run(taskId, body).lastInsertRowid);
     db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(taskId);
@@ -3822,14 +3846,15 @@ function removeWritten(written: readonly string[]): void {
 }
 
 // Write an answer on an open ask and set its task to Ready. Inside the caller's
-// transaction, which has checked that the ask is open and its task in Attention.
+// transaction, which has checked that the ask is open and its task in Attention, or a
+// lead in a side run (`keepState`: its state is left as it is).
 // `answeredBy` is the lead's task whose agent wrote it (answer_task); `tellLead` records the
 // answer, the developer's own, as an event for the task's lead.
 function storeAnswer(
   db: DatabaseSync,
   ask: { id: number; task_id: number; seq: number },
   answer: string,
-  options: { answeredBy?: number; verdict?: Verdict; tellLead?: boolean } = {},
+  options: { answeredBy?: number; verdict?: Verdict; tellLead?: boolean; keepState?: boolean } = {},
 ): AnsweredAsk {
   const stored = db
     .prepare(
@@ -3843,7 +3868,8 @@ function storeAnswer(
       `SELECT q.id, q.task_id, ${ask.seq} AS seq, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q} FROM messages q WHERE q.id = ?`,
     )
     .get(ask.id) as unknown as AskRow;
-  db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
+  // A lead in a side run keeps its state (`keepState`, task 500): Doing stays Doing, Ready stays Ready.
+  if (!options.keepState) db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(ask.task_id);
   return { ...toAsk(question), answer: stored.body, answeredAt: stored.created_at };
 }
 
@@ -4230,6 +4256,31 @@ export function sideRunAsk(db: DatabaseSync, taskId: number): Ask | undefined {
   return openAskFor(db, taskId);
 }
 
+// A task named `t` is a lead in the gap (S3 of the doc `Decision` of kaizen#434, task 500): Doing,
+// with an answer to its own `question` or `plan` not yet delivered that was recorded since its
+// run began. Only a side run can be answered while it is Doing (`tellTaskWithin`), and a run
+// that carries an answer was claimed after it, so it is never in the gap. Not stored.
+// `>=`: an answer recorded in the millisecond its side run was claimed is owed; the claim of a
+// run that carries an answer starts it one millisecond after that answer at the least
+// (`claimNextReadyTask`), so the two never meet.
+const ANSWER_OWED = `(t.state = 'doing' AND t.type IN (${LEAD_TYPES_SQL})
+  AND EXISTS (SELECT 1 FROM messages d JOIN messages q ON q.id = d.answers
+              WHERE d.task_id = t.id AND d.delivered_at IS NULL AND d.created_at >= t.state_since
+                AND COALESCE(q.ask_kind, 'question') IN ('question', 'plan')))`;
+
+/** The label of the ask a lead in the gap (`ANSWER_OWED`) was answered on; undefined for any other task. */
+export function owedAnswer(db: DatabaseSync, taskId: number): string | undefined {
+  if (db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${ANSWER_OWED}`).get(taskId) === undefined) return undefined;
+  const row = db
+    .prepare(
+      `SELECT q.id, q.task_id FROM messages d JOIN messages q ON q.id = d.answers
+       WHERE d.task_id = ? AND d.delivered_at IS NULL ORDER BY d.id DESC LIMIT 1`,
+    )
+    .get(taskId) as { id: number; task_id: number };
+  const { n } = db.prepare("SELECT count(*) AS n FROM messages WHERE task_id = ? AND kind = 'question' AND id <= ?").get(taskId, row.id) as { n: number };
+  return `${row.task_id}-${n}`;
+}
+
 /** The setting that says whether a lead waiting for the developer on a question or a plan of its own is woken for its slices. */
 export const SIDE_WAKE_KEY = "lead.side-wake";
 
@@ -4298,6 +4349,15 @@ export function sideWakeLead(
 // run is left as it is.
 export function endSideRun(db: DatabaseSync, id: number): boolean {
   const r = db.prepare(`UPDATE tasks AS t SET ${setState("'attention'")} WHERE t.id = ? AND t.state = 'doing' AND ${SIDE_RUN}`).run(id);
+  return Number(r.changes) > 0;
+}
+
+// End a side run whose own ask the developer answered during it, and whose agent ended its
+// turn without asking (task 500): the lead, Doing with that answer not delivered and no open
+// ask, goes to Ready, where the claim resumes it with the answer as any answered task. Nothing
+// else is written. Returns whether anything changed.
+export function endAnsweredSideRun(db: DatabaseSync, id: number): boolean {
+  const r = db.prepare(`UPDATE tasks AS t SET ${setState("'ready'")} WHERE t.id = ? AND ${ANSWER_OWED}`).run(id);
   return Number(r.changes) > 0;
 }
 
