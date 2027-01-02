@@ -14,7 +14,7 @@ import { basename, isAbsolute, join } from "node:path";
 import { z } from "zod";
 import type { AwakeState } from "./awake.js";
 import { PAGE_KEY_HEADER } from "./control.js";
-import { holdText, isAutomaticAnswer, thresholdLine } from "./messages.js";
+import { holdText, isAutomaticAnswer, isSideWake, thresholdLine } from "./messages.js";
 import type { TestResult } from "./notify.js";
 import { BrowserNotices, type BrowserNotice } from "./browser-notices.js";
 export type { BrowserNotice };
@@ -135,6 +135,7 @@ import {
   tellTask,
   noteTask,
   HumanTaskTellError,
+  LeadAnsweringSlicesError,
   NotHumanNoteError,
   TaskNotInBacklogError,
   taskSituation,
@@ -631,7 +632,8 @@ function conversationOf(
           kind: "developer",
           answers: m.answers === null ? null : labels.get(m.answers)!,
           answeredBy: m.answeredBy,
-          automatic: m.answers !== null && isAutomaticAnswer(m.body),
+          // A side wake's message answers nothing and is sameboard's too (task 498).
+          automatic: (m.answers !== null && isAutomaticAnswer(m.body)) || isSideWake(m.body),
           urgent: m.urgent,
           // An answer not stamped yet is with the agent while the run carrying it works.
           handedOver: m.deliveredAt !== null || (m.answers !== null && state === "doing"),
@@ -1233,6 +1235,7 @@ function refusalStatus(err: unknown): 400 | 404 | 409 | undefined {
   if (
     err instanceof TaskIsClosedError ||
     err instanceof HumanTaskTellError ||
+    err instanceof LeadAnsweringSlicesError ||
     err instanceof NotHumanNoteError ||
     err instanceof ApprovalRefusedError ||
     err instanceof AskNotWaitingError ||

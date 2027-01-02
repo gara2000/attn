@@ -196,6 +196,27 @@ describe("a reply to an ask's message", () => {
   });
 });
 
+describe("a reply to the ask of a lead in a side run (task 498)", () => {
+  it("says the core's refusal, sends nothing, and leaves the ask's message answerable", () => {
+    const lead = createTask(db, "Lead it", work, "lead", undefined, "ready", undefined, [], "Lead").id;
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
+    const { ask } = sentAsk(lead, "Which colour?", "question", [520]);
+    // Woken for its slices beside its ask: at work, the ask still open.
+    db.prepare("UPDATE tasks SET state = 'doing' WHERE id = ?").run(lead);
+    const effect = handleUpdate(db, reply(PHONE, "Blue", 520));
+    expect(effect.replies).toEqual([
+      { chatId: PHONE, text: `default#${lead} is answering its slices: sameboard woke it while its ask ${lead}-1 waits for you. Nothing was sent. Send it again in a moment.` },
+    ]);
+    expect(effect.actions).toEqual([]);
+    expect(answersOf(lead)).toEqual([]);
+    expect(rowOf(ask.id).ended).toBeNull();
+    // Back in Attention, the same reply answers it.
+    db.prepare("UPDATE tasks SET state = 'attention' WHERE id = ?").run(lead);
+    handleUpdate(db, reply(PHONE, "Blue", 520));
+    expect(answersOf(lead)).toEqual(["Blue"]);
+  });
+});
+
 describe("bot commands", () => {
   it("takes a reply that is one command (with digits, with @bot) as the command, and answers with any other reply", () => {
     const id = working();

@@ -172,6 +172,15 @@ export const SETTING_OPTIONS: readonly SettingOption[] = [
     group: "Agents",
   },
   {
+    key: "lead.side-wake",
+    kind: "onoff",
+    default: false,
+    defaultText: "off",
+    levels: ["user", "project"],
+    about: "Whether a lead waiting for you on a question or a plan of its own is woken for its slices, its ask left open; read at each poll",
+    group: "Agents",
+  },
+  {
     key: "agents.tasks-per-task",
     kind: "number",
     range: { min: 1, max: 1000 },

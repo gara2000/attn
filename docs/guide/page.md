@@ -394,6 +394,8 @@ The options:
   With `resume`, every wake-up resumes the lead's session, as before.
   With `fresh-when-cold`, a wake-up that sameboard answers itself more than 55 minutes after the lead's last run starts a new session, which reads the lead's doc `Brief` (see [A lead's wake-up in a new session](leads.md#a-leads-wake-up-in-a-new-session)).
   Turn it on for one lead with `sameboard config set lead.wake-up fresh-when-cold --project <name>`, and off again with `sameboard config unset lead.wake-up --project <name>`, at any time; it is read at each wake-up.
+- `lead.side-wake` (for you or a project, the project's wins): `on` or `off`, default `off`; whether a lead that waits for you on a question or a plan of its own is woken for its slices, its ask left open (see [A lead woken for its slices while it waits for you](leads.md#a-lead-woken-for-its-slices-while-it-waits-for-you)).
+  It is read at each poll.
 - `agents.tasks-per-task` (for you or a project, the project's wins): how many tasks one task's agent may create with `create_task` and `file_triage` together, closed and dropped ones counted, a whole number from 1 to 1000, default 20.
   It is read at each call, so a change reaches an agent already at work; the refusal names the limit in force and this key.
 - `agents.max` (for you): how many agents run at the same time, a whole number from 1 to 1000, default 10.
