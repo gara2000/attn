@@ -24,6 +24,7 @@ import {
   leadsToSideWake,
   sideWakeLead,
   endSideRun,
+  endAnsweredSideRun,
   recordClaudeUsage,
   recordTurnUsage,
   activeHold,
@@ -148,7 +149,7 @@ import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { withRules } from "./instructions/rules.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, holdText, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, isSideWake, sideWakeMessage, sideWakeLine, sideRetryPrompt, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, holdText, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, isSideWake, sideWakeMessage, sideWakeLine, sideRetryPrompt, sideAnsweredParagraph, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -995,6 +996,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       // A side run (task 498): its prompt is the side wake's message, when it was not handed over
       // yet, given as kept messages are and stamped when taken; else its own retry prompt.
       const wakes = side !== undefined && !afterPause ? kept.filter((m) => isSideWake(m.body)) : [];
+      // A run resumed with the developer's answer to a lead's own ask while the side wake's message is
+      // still owed (task 500, D1): the message first, then a paragraph joining it to the answer.
+      const ahead = resume !== undefined && !fresh && resume.answeredBy === null && !afterPause ? kept.filter((m) => isSideWake(m.body)) : [];
       // No prompt argument: it is the first line written on the open channel, and the
       // developer's kept messages follow as lines of their own, whichever kind of run
       // this is, unless one of them resumes a paused task (above). A resumed or retried
@@ -1020,6 +1024,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             : resume !== undefined
             ? joinContents([
                 task.held === "limit" ? HELD_PARAGRAPH : task.held === "stop" ? STOPPED_PARAGRAPH : "",
+                ...ahead.map((m) => m.body),
+                ahead.length > 0 ? sideAnsweredParagraph(resume.label) : "",
                 resume.answeredBy !== null
                   ? leadAnswerPrompt(resume.question, resume.answer, resume.answeredBy)
                   : withAttachments(task.id, resume.answerId, resume.answer, (answer) => resumePrompt(resume.question, answer)),
@@ -1045,7 +1051,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         // Nothing is being stopped for an urgent one here, and an agent that starts over
         // knows of no pause: both are plain.
         inPrompt: afterPause ? kept.map((m) => ({ ...m, urgent: false, resumes: m.resumes && resumes })) : wakes,
-        kept: afterPause ? [] : kept.filter((m) => !wakes.includes(m)),
+        ahead,
+        kept: afterPause ? [] : kept.filter((m) => !wakes.includes(m) && !ahead.includes(m)),
         confinement,
         renewal,
         side,
@@ -1161,6 +1168,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     opening: () => MessageContent;
     /** The developer's messages in that same line, handed over when it is taken. */
     inPrompt: readonly KeptMessage[];
+    /** Messages the opening already holds (a side wake's message ahead of an answer, task 500), handed over when the prompt is taken. */
+    ahead?: readonly KeptMessage[];
     /** The developer's messages written after the prompt. */
     kept: readonly KeptMessage[];
     /** Present when the run is confined; absent, it runs with full permissions, as before confinement. */
@@ -1177,7 +1186,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
   const cutInText = (task: number, m: KeptMessage) =>
     isSideWake(m.body) ? m.body : withAttachments(task, m.id, m.body, m.resumes ? pauseMessage : m.urgent ? urgentMessage : contextMessage);
 
-  function run({ task, dir, place, model, sessionId, continues, resumes, fresh, opening, inPrompt, kept, confinement, renewal, side }: Run): void {
+  function run({ task, dir, place, model, sessionId, continues, resumes, fresh, opening, inPrompt, ahead = [], kept, confinement, renewal, side }: Run): void {
     const { cwd } = place;
     const { resume } = task;
     const logPath = join(home, "logs", `task-${task.id}.log`);
@@ -1335,7 +1344,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     const sendPrompt = (text: MessageContent) =>
       channel.send(text, () => {
         if (!abandoned) promptTaken = true;
-        handedOver(inPrompt);
+        handedOver([...ahead, ...inPrompt]);
       });
     // A renewal: `/compact` first, and the prompt written once its result is read, saying
     // it was renewed only when it was. Lines given meanwhile are held behind it by the channel.
@@ -1357,7 +1366,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
       });
     }
     if (!compacting) sendPrompt(prompt);
-    const told = new Set<number>(inPrompt.map((m) => m.id));
+    const told = new Set<number>([...ahead, ...inPrompt].map((m) => m.id));
     const tell = (message: KeptMessage) => {
       if (abandoned) return;
       if (runOver) return;
@@ -1481,6 +1490,10 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
             // A side run that ended its turn (task 498): back to Attention on its own ask, still open.
             // No resume for having stopped without asking, and nobody is told: the ask is the one they have.
             say(`Task ${task.id}: its side run ended, back in attention on its own ask`);
+          } else if (hold === undefined && why === NO_ASK && !agent.asked && resume === undefined && endAnsweredSideRun(db, task.id)) {
+            // A side run whose own ask the developer answered during it (task 500): back to Ready,
+            // where the claim resumes it with the answer. Not a run that stopped without asking.
+            say(`Task ${task.id}: its side run ended, its own ask answered meanwhile: resumed with the answer next`);
           } else if (hold !== undefined) {
             if (!agent.asked && holdTask(db, task.id, heldLine(hold), { forgetSession: !promptTaken && !continues })) {
               say(`Task ${task.id}: held on the ${hold.name} limit, resumes after ${holdTime(hold.until)}`);
@@ -1555,7 +1568,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     // prompt (`unasked`) saying so.
     const again = (unasked?: string) => {
       const knows = promptTaken || resumes;
-      const messages = undeliveredContext(db, task.id).map((m) => ({ ...m, resumes: m.resumes && knows }));
+      // The opening given again holds the messages it held (`ahead`): they are not given twice.
+      const held = promptTaken ? [] : ahead;
+      const messages = undeliveredContext(db, task.id)
+        .filter((m) => !held.some((h) => h.id === m.id))
+        .map((m) => ({ ...m, resumes: m.resumes && knows }));
       run({
         // Its answer, if it carried one, is dealt with: the next run has none.
         // A fresh wake's answer that was never taken stays the run's: it is delivered once taken.
@@ -1569,6 +1586,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
         fresh: fresh && !promptTaken,
         opening: !promptTaken ? opening : () => unasked ?? (messages.length > 0 ? "" : side !== undefined ? sideRetryPrompt(side.label) : RETRY_PROMPT),
         inPrompt: messages,
+        ahead: held,
         kept: [],
         confinement,
         side,

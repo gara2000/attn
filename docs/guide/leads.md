@@ -175,13 +175,22 @@ The setting `lead.side-wake` (for you or a project, default `off`) wakes it for 
 
 - When a slice asks, fails, or a merge, close or drop needs the lead, sameboard wakes the lead with those events and leaves the lead's own ask open.
 - The lead answers each ask or passes it on to you, then ends its turn without asking; its task goes back to Attention on the same ask, and you are not notified again.
+  If you answered its ask meanwhile, it goes back to Ready instead and is resumed with your answer.
 - The run always resumes the session that asked, whatever `lead.wake-up` says; it is told nothing of `lead.conversation-limit` and is not renewed.
-- The lead's ask stays in `sameboard ask list`, on the page's Attention and on the phone while the lead runs.
-- A message to the lead during that run is refused, and nothing is stored: `<project>#<n> is answering its slices: sameboard woke it while its ask <label> waits for you. Nothing was sent. Send it again in a moment.`
+- The lead's ask stays in `sameboard ask list`, on the page's Attention and on the phone while the lead runs, until you answer it.
+- A message to the lead during that run, or while it is Ready to start it, answers its ask at once: the ask leaves your queue, the lead's state does not change, and the lead gets your answer when that run ends.
+  `task tell` says so for a lead at work: `Answered <project>#<n> (question <label>). It is answering its slices now, and resumes with your answer when that run ends.`
+  A second message before that has no ask to answer: it is kept for the lead, as a message to any task at work.
 - An `ask` the lead calls during that run is refused, naming its open ask.
+  Once you answered, its `ask` is refused naming the answered ask, until the run that gives it your answer.
+- A lead woken but not yet started, whose message from sameboard was never given, and whose ask you answered meanwhile, gets in one run sameboard's message, a paragraph saying you answered since, and your answer; that run ends on an ask, as any.
 - `task show` heads what the lead was told as `Sameboard's automatic message:`, and a line in its conversation says it was woken: `Woken by sameboard for its slices (2 events); its ask <label> still waits for you`.
+  Your answer given during that run is headed `Your answer (not handed over yet):` until the lead's next run takes it.
 - A lead that waits for you on a hand-back is not woken: its slices' asks are already yours.
 - If that run fails, the lead is Failed as any task, its ask still open but not in your queue; `sameboard task retry <n>` resumes the run, and the ask is listed again.
+  If you answered meanwhile, the lead is Failed with your answer not yet given, and `sameboard task retry <n>` resumes it with the answer.
 - A pause during that run stops it and puts the lead back in Attention on its ask: your next message answers the ask.
+  If you answered meanwhile, the pause leaves it paused, and your next message resumes it with your answer and that message.
 - A daemon stopped during that run resumes it when it starts again.
+  If you answered meanwhile, it resumes the lead with your answer instead.
 - Turn it off at any time (`sameboard config unset lead.side-wake --project <name>`): a run already started ends as above, and no other starts.

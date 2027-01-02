@@ -137,7 +137,7 @@ import {
   reopenTask,
   openAskFor,
   sideRunAsk,
-  LeadAnsweringSlicesError,
+  owedAnswer,
   sameboardHome,
   databasePath,
   TaskAlreadyClosedError,
@@ -1862,6 +1862,7 @@ async function main(argv: string[]): Promise<number> {
     let threshold: Hold | undefined;
     let thresholdShare: number | undefined;
     let sideAsk: number | undefined;
+    let owed: string | undefined;
     let typeText = "";
     try {
       task = getTask(db, Number(id));
@@ -1886,6 +1887,7 @@ async function main(argv: string[]): Promise<number> {
       approved = waitsToMerge(db, task.id);
       itsLead = waitsForLead(db, task.id);
       sideAsk = sideRunAsk(db, task.id)?.id;
+      owed = owedAnswer(db, task.id);
       leads = leadWaits(db, task.id);
       places = mergeQueuePlaces(db);
       docs = listDocs(db, { task: task.id });
@@ -1997,7 +1999,8 @@ async function main(argv: string[]): Promise<number> {
         lines.push("", `Answered by lead ${label(m.answeredBy)}${waiting}:`, m.body, ...attached(m));
       } else if (m.kind === "developer" && m.answers !== null) {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
-        const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
+        // A lead answered during its side run does not have it until its next run (task 500).
+        const waiting = m.deliveredAt === null && (task.state !== "doing" || owed !== undefined) ? " (not handed over yet)" : "";
         lines.push("", `${isAutomaticAnswer(m.body) ? "Sameboard's automatic answer" : "Your answer"}${waiting}:`, m.body, ...attached(m));
       } else if (m.kind === "developer" && isSideWake(m.body)) {
         // What sameboard told a lead it woke for its slices beside its own open ask (task 498): not yours.
@@ -2069,7 +2072,9 @@ async function main(argv: string[]): Promise<number> {
       const name = label(told.task);
       process.stdout.write(
         told.outcome === "answered"
-          ? `Answered ${name} (question ${told.label}). Its agent resumes.\n`
+          ? told.sideRun
+            ? `Answered ${name} (question ${told.label}). It is answering its slices now, and resumes with your answer when that run ends.\n`
+            : `Answered ${name} (question ${told.label}). Its agent resumes.\n`
           : told.outcome === "resumed"
             ? `Sent to ${name}. Its agent resumes.\n`
             : told.urgent
@@ -2090,7 +2095,6 @@ async function main(argv: string[]): Promise<number> {
         err instanceof UnknownTaskError ||
         err instanceof TaskIsClosedError ||
         err instanceof HumanTaskTellError ||
-        err instanceof LeadAnsweringSlicesError ||
         err instanceof EmptyMessageError ||
         err instanceof PicksError;
       if (!refused) throw err;

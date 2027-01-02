@@ -32,6 +32,7 @@ import {
   type OpenAsk,
   AskAlreadyOpenError,
   SideRunAskError,
+  AnswerOwedError,
   sideRunAsk,
   ASK_KINDS,
   DecisionsError,
@@ -752,6 +753,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof ImpossibleNotHandBackError ||
           err instanceof AskAlreadyOpenError ||
           err instanceof SideRunAskError ||
+          err instanceof AnswerOwedError ||
           err instanceof TaskNotDoingError ||
           err instanceof EmptyQuestionError ||
           err instanceof WaitingNotLeadError ||

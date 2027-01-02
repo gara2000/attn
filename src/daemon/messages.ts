@@ -450,6 +450,14 @@ export function sideRetryPrompt(label: string): string {
   return `Sameboard woke you for the tasks you lead while your own ask ${label} is still open, and that run was interrupted. Look at the conversation: answer or pass on each ask you were told of and have not dealt with, then end your turn without calling \`ask\`: your ask ${label} stays open.`;
 }
 
+/**
+ * What joins a side wake's message to the developer's answer given after it in one prompt (task 500): the
+ * developer answered the lead's ask `label` after the message was written and before the lead took it.
+ */
+export function sideAnsweredParagraph(label: string): string {
+  return `Since that message was written, the developer answered your ask ${label}, so this turn does not end as it says: handle the events above first, then continue with the answer below. This turn ends on \`ask\`, as any turn.`;
+}
+
 /** The line in a lead's conversation when sameboard wakes it for its slices beside its own open ask. */
 export function sideWakeLine(label: string, events: readonly LeadEvent[]): string {
   return `Woken by sameboard for its slices (${events.length === 1 ? "1 event" : `${events.length} events`}); its ask ${label} still waits for you`;

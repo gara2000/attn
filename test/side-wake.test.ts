@@ -18,7 +18,11 @@ import {
   failTask,
   getTask,
   interruptDoingTasks,
-  LeadAnsweringSlicesError,
+  AnswerOwedError,
+  AskNotWaitingError,
+  endAnsweredSideRun,
+  owedAnswer,
+  PicksError,
   leadsToSideWake,
   leadsToWake,
   listAsksForTask,
@@ -213,22 +217,99 @@ describe("a side wake", () => {
     expect(endSideRun(db, lead)).toBe(true);
   });
 
-  it("refuses the developer's message while the lead is Ready or Doing, storing nothing", () => {
+  it("a message to the lead Doing in its side run answers its ask at once, closing it, the lead left Doing (task 500)", () => {
+    const { lead, slice } = leadAsksThenSlice();
+    on();
+    wake(lead);
+    claimNextReadyTask(db);
+    expect(state(lead)).toBe("doing");
+    expect(labels()).toEqual([`${lead}-1`]);
+    const told = tellTask(db, lead, "Blue.");
+    expect(told).toMatchObject({ outcome: "answered", label: `${lead}-1`, answer: "Blue.", sideRun: true });
+    expect(state(lead)).toBe("doing");
+    expect(listAsksForTask(db, lead)).toMatchObject([{ answer: "Blue." }]);
+    // Gone from the developer's asks; the slice's stays with its lead, which can act.
+    expect(labels()).toEqual([]);
+    expect(sideRunAsk(db, lead)).toBeUndefined();
+    expect(waitsForLead(db, slice)).toEqual({ id: lead, project: "default" });
+    expect(owedAnswer(db, lead)).toBe(`${lead}-1`);
+    // A second message has no ask to answer: kept, handed to the running agent as any; picks and the ask's label are refused.
+    expect(tellTask(db, lead, "And make it dark.")).toMatchObject({ outcome: "kept", running: true });
+    expect(() => tellTask(db, lead, { picks: [1] })).toThrow(PicksError);
+    expect(() => tellTask(db, lead, "Blue again.", { ask: `${lead}-1` })).toThrow(AskNotWaitingError);
+    expect(listAsksForTask(db, lead)).toHaveLength(1);
+  });
+
+  it("a message to the lead Ready before its side run starts answers its ask, the lead left Ready and resumed with the answer (task 500)", () => {
     const { lead } = leadAsksThenSlice();
     on();
     wake(lead);
-    const refusal = `default#${lead} is answering its slices: sameboard woke it while its ask ${lead}-1 waits for you. Nothing was sent. Send it again in a moment.`;
-    for (const when of ["ready", "doing"] as const) {
-      if (when === "doing") claimNextReadyTask(db);
-      expect(state(lead)).toBe(when);
-      const before = listConversation(db, lead).length;
-      expect(() => tellTask(db, lead, "Blue.")).toThrow(new LeadAnsweringSlicesError({ id: lead, project: "default" }, `${lead}-1`));
-      expect(() => tellTask(db, lead, "Blue.")).toThrow(refusal);
-      expect(() => tellTask(db, lead, "Blue.", { now: true })).toThrow(LeadAnsweringSlicesError);
-      expect(() => tellTask(db, lead, "Blue.", { ask: `${lead}-1` })).toThrow(LeadAnsweringSlicesError);
-      expect(listConversation(db, lead)).toHaveLength(before);
-      expect(listAsksForTask(db, lead)).toMatchObject([{ answer: null }]);
+    expect(state(lead)).toBe("ready");
+    expect(tellTask(db, lead, "Blue.")).toMatchObject({ outcome: "answered", label: `${lead}-1`, sideRun: false });
+    expect(state(lead)).toBe("ready");
+    expect(labels()).toEqual([]);
+    // Not in the gap: it is not running.
+    expect(owedAnswer(db, lead)).toBeUndefined();
+    // Claimed among the answers, the side wake's message still owed beside it.
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed).toMatchObject({ id: lead, resume: { label: `${lead}-1`, answer: "Blue." } });
+    expect(claimed.side).toBeUndefined();
+    expect(claimed.kept.map((m) => isSideWake(m.body))).toEqual([true]);
+    // The run that carries the answer may ask.
+    expect(owedAnswer(db, lead)).toBeUndefined();
+    askDeveloper(db, lead, "Next?");
+    expect(state(lead)).toBe("attention");
+  });
+
+  it("the gap is read from the run's start: an answer recorded before it is the run's own, one recorded since is owed", () => {
+    const { lead } = leadAsksThenSlice();
+    on();
+    wake(lead);
+    claimNextReadyTask(db);
+    tellTask(db, lead, "Blue.");
+    const since = (at: string) => db.prepare("UPDATE tasks SET state_since = ? WHERE id = ?").run(at, lead);
+    db.prepare("UPDATE messages SET created_at = '2027-01-02T10:00:00.000Z' WHERE answers IS NOT NULL AND task_id = ?").run(lead);
+    since("2027-01-02T09:59:59.999Z");
+    expect(owedAnswer(db, lead)).toBe(`${lead}-1`);
+    since("2027-01-02T10:00:00.000Z");
+    expect(owedAnswer(db, lead)).toBe(`${lead}-1`);
+    since("2027-01-02T10:00:00.001Z");
+    expect(owedAnswer(db, lead)).toBeUndefined();
+  });
+
+  it("refuses the lead's ask of any kind while the answer is owed, naming the answered ask; its run's end makes it Ready for the answer", () => {
+    const { lead } = leadAsksThenSlice();
+    on();
+    wake(lead);
+    claimNextReadyTask(db);
+    tellTask(db, lead, "Blue.");
+    for (const kind of ["question", "plan", "waiting", "handback"] as const) {
+      expect(() => askDeveloper(db, lead, "One more thing?", kind)).toThrow(new AnswerOwedError(`${lead}-1`));
     }
+    expect(new AnswerOwedError("12-3").message).toBe(
+      "Not recorded: the developer answered your ask 12-3 while you were answering your slices. Their answer comes when this turn ends: do not ask now. Answer or pass on each ask you were told of, then end your turn without calling `ask`.",
+    );
+    expect(listAsksForTask(db, lead)).toHaveLength(1);
+    expect(listAsksForTask(db, lead)[0]!.answer).toBe("Blue.");
+    // Its side run ends: not back to Attention (no ask is open), but Ready, claimed with the answer.
+    expect(endSideRun(db, lead)).toBe(false);
+    expect(endAnsweredSideRun(db, lead)).toBe(true);
+    expect(state(lead)).toBe("ready");
+    expect(claimNextReadyTask(db)).toMatchObject({ id: lead, resume: { label: `${lead}-1`, answer: "Blue." } });
+    expect(endAnsweredSideRun(db, lead)).toBe(false);
+  });
+
+  it("a side run answered meanwhile that fails leaves the lead Failed with the answer owed; a retry resumes it with the answer", () => {
+    const { lead, slice } = leadAsksThenSlice();
+    on();
+    wake(lead);
+    claimNextReadyTask(db);
+    tellTask(db, lead, "Blue.");
+    expect(failTask(db, lead, "exit code 1")).toBe(true);
+    // Its own ask answered; its slice's is the developer's while it is Failed, as today.
+    expect(labels()).toEqual([`${slice}-1`]);
+    retryTask(db, lead);
+    expect(claimNextReadyTask(db)).toMatchObject({ id: lead, resume: { label: `${lead}-1`, answer: "Blue." } });
   });
 
   it("refuses the lead's own ask in the run, of any kind, naming its open ask", () => {
