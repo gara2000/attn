@@ -417,6 +417,44 @@ ${last}`;
   return limit === undefined ? answer : `${answer}\n\n${conversationLimitParagraph(limit)}`;
 }
 
+/**
+ * How the message of a side wake begins (task 498): what marks the entry, which answers nothing, as
+ * sameboard's own wherever a conversation is shown, and as the side wake's for the run that gives it (`isSideWake`).
+ */
+export const SIDE_WAKE_START = `${AUTOMATIC_ANSWER_START} sameboard woke you for the tasks you lead while your own ask`;
+
+/** Whether a conversation entry's text is a side wake's message (`sideWakeMessage`). */
+export function isSideWake(body: string): boolean {
+  return body.startsWith(SIDE_WAKE_START);
+}
+
+// What a lead reads when sameboard wakes it for its slices while its own `question` or `plan`
+// (`label`) stays open (decision 1 of the doc `Decision` of kaizen#434): that it is not the
+// answer, the events as a wake words them, and that it ends its turn without asking.
+export function sideWakeMessage(label: string, events: readonly LeadEvent[]): string {
+  const n = events.length;
+  const list = events.map((e, i) => `Event ${i + 1} of ${n}. ${leadEventText(e)}`).join("\n\n---\n\n");
+  return `${SIDE_WAKE_START} ${label} is still open. The developer has not answered it, and this is not its answer.
+
+${n === 1 ? "One event" : `${n} events`} on the tasks you lead since your last turn, oldest first.
+
+${list}
+
+---
+
+Handle each in order, as your routine says: answer each ask with \`answer_task\`, or pass it on with \`pass_to_developer\`. Then end your turn without calling \`ask\`: your ask ${label} stays open, and any \`ask\` is refused until the developer answers it. This is the one case where you end a turn without \`ask\`.`;
+}
+
+/** The prompt of a side run started again after its message was taken: it still ends without asking. */
+export function sideRetryPrompt(label: string): string {
+  return `Sameboard woke you for the tasks you lead while your own ask ${label} is still open, and that run was interrupted. Look at the conversation: answer or pass on each ask you were told of and have not dealt with, then end your turn without calling \`ask\`: your ask ${label} stays open.`;
+}
+
+/** The line in a lead's conversation when sameboard wakes it for its slices beside its own open ask. */
+export function sideWakeLine(label: string, events: readonly LeadEvent[]): string {
+  return `Woken by sameboard for its slices (${events.length === 1 ? "1 event" : `${events.length} events`}); its ask ${label} still waits for you`;
+}
+
 /** How the paragraph of a lead's wake that starts a new session begins: what marks such a wake, read by `isFreshWake`. */
 export const FRESH_SESSION_START = "This wake-up starts a new session:";
 

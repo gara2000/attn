@@ -136,6 +136,8 @@ import {
   retryTask,
   reopenTask,
   openAskFor,
+  sideRunAsk,
+  LeadAnsweringSlicesError,
   sameboardHome,
   databasePath,
   TaskAlreadyClosedError,
@@ -211,7 +213,7 @@ import { startDaemon } from "./daemon/index.js";
 import { previewInstructions } from "./daemon/instructions.js";
 import { holdText, holdTime, thresholdLine } from "./daemon/messages.js";
 import { fillUsageFromLogs, type LogFill } from "./daemon/usage-logs.js";
-import { attachedLine, confinementLines, isAutomaticAnswer, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
+import { attachedLine, confinementLines, isAutomaticAnswer, isSideWake, TRY_TASK_DESCRIPTION, TRY_TASK_TITLE } from "./daemon/messages.js";
 import { hasCommit, repositoryOf } from "./daemon/git.js";
 import { createRenderer, formatBlock, isRunStart } from "./core/watch.js";
 import { versionString } from "./version.js";
@@ -1792,11 +1794,14 @@ async function main(argv: string[]): Promise<number> {
     let ask;
     let creator;
     let itsLead;
+    let waits = false;
     try {
       task = getTask(db, wanted.taskId);
       ask = listAsksForTask(db, task.id)[wanted.seq - 1];
       creator = task.createdBy === null ? undefined : getTask(db, task.createdBy);
       itsLead = waitsForLead(db, task.id);
+      // The ask of a lead in a side run waits for you too, its task Ready or Doing (task 498).
+      waits = task.state === "attention" || (ask !== undefined && sideRunAsk(db, task.id)?.id === ask.id);
     } catch (err) {
       if (!(err instanceof UnknownTaskError)) throw err;
     } finally {
@@ -1818,10 +1823,10 @@ async function main(argv: string[]): Promise<number> {
     if (ask.answer !== null) lines.push(ask.answeredBy !== null ? `Answered by lead ${label(ask.answeredBy)}:` : isAutomaticAnswer(ask.answer) ? "Sameboard's automatic answer:" : "Your answer:", ask.answer);
     else if (task.state === "attention" && ask.kind === "waiting") lines.push("Waiting for its slices, not for you.");
     else if (itsLead !== undefined) lines.push(`With its lead ${label(itsLead)}, not in your queue; you can still answer it: sameboard task tell ${task.id} <answer>.`);
-    else if (task.state === "attention" && ask.decisions.length > 0) {
+    else if (waits && ask.decisions.length > 0) {
       const all = ask.decisions.every((d) => d.recommended !== undefined) ? ", --recommended" : "";
       lines.push(`Waiting for your answer: sameboard task tell ${task.id} --pick <n> (one number per decision, as in 1,2)${all}, or your own words.`);
-    } else lines.push(task.state === "attention" ? "Waiting for your answer." : "Never answered.");
+    } else lines.push(waits ? "Waiting for your answer." : "Never answered.");
     process.stdout.write(lines.join("\n") + "\n");
     return 0;
   }
@@ -1856,6 +1861,7 @@ async function main(argv: string[]): Promise<number> {
     let heldShare: number | undefined;
     let threshold: Hold | undefined;
     let thresholdShare: number | undefined;
+    let sideAsk: number | undefined;
     let typeText = "";
     try {
       task = getTask(db, Number(id));
@@ -1879,6 +1885,7 @@ async function main(argv: string[]): Promise<number> {
       pullRequests = listPullRequests(db, task.id);
       approved = waitsToMerge(db, task.id);
       itsLead = waitsForLead(db, task.id);
+      sideAsk = sideRunAsk(db, task.id)?.id;
       leads = leadWaits(db, task.id);
       places = mergeQueuePlaces(db);
       docs = listDocs(db, { task: task.id });
@@ -1972,7 +1979,8 @@ async function main(argv: string[]): Promise<number> {
     };
     for (const m of conversation) {
       if (m.kind === "question") {
-        const open = !answered.has(m.id) && task.state === "attention";
+        // The ask of a lead in a side run waits for you too, its task Ready or Doing (task 498).
+        const open = !answered.has(m.id) && (task.state === "attention" || sideAsk === m.id);
         const status = answered.has(m.id)
           ? ""
           : !open
@@ -1991,6 +1999,10 @@ async function main(argv: string[]): Promise<number> {
         // An answer is stamped when the run carrying it asks again or ends: during that run it is with the agent.
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";
         lines.push("", `${isAutomaticAnswer(m.body) ? "Sameboard's automatic answer" : "Your answer"}${waiting}:`, m.body, ...attached(m));
+      } else if (m.kind === "developer" && isSideWake(m.body)) {
+        // What sameboard told a lead it woke for its slices beside its own open ask (task 498): not yours.
+        const waiting = m.deliveredAt === null ? " (not handed over yet)" : "";
+        lines.push("", `Sameboard's automatic message${waiting}:`, m.body, ...attached(m));
       } else if (m.kind === "developer" && human) {
         // On a task you work yourself, what you wrote is a note (ADR 0018, decision 10).
         lines.push("", rule(`Your note (${localMinute(m.createdAt)})`), m.body, ...attached(m));
@@ -2078,6 +2090,7 @@ async function main(argv: string[]): Promise<number> {
         err instanceof UnknownTaskError ||
         err instanceof TaskIsClosedError ||
         err instanceof HumanTaskTellError ||
+        err instanceof LeadAnsweringSlicesError ||
         err instanceof EmptyMessageError ||
         err instanceof PicksError;
       if (!refused) throw err;

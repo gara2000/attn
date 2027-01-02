@@ -2284,7 +2284,14 @@ export interface KeptMessage {
  * developer's messages waiting for this run, oldest first (often none). `held` says why a
  * hold put it back to Ready, when one did and it was not started since (`heldResumes`).
  */
-export type ClaimedTask = Task & { resume?: Resume; retry?: boolean; kept: KeptMessage[]; held?: HeldResume };
+export type ClaimedTask = Task & {
+  resume?: Resume;
+  retry?: boolean;
+  kept: KeptMessage[];
+  held?: HeldResume;
+  /** Present when the run is a side run (`SIDE_RUN`): a lead woken for its slices, its own ask, of this label, still open. */
+  side?: { label: string };
+};
 
 /** The directories agents are running in, for the claim to keep clear of. */
 export interface BusyDirectories {
@@ -2381,7 +2388,12 @@ export function claimNextReadyTask(
            RETURNING ${COLUMNS}`,
         )
         .get(...busyArgs) as unknown as TaskRow | undefined;
-      if (row !== undefined) claimed = { ...toTask(row), retry: true, kept: [] };
+      if (row !== undefined) {
+        claimed = { ...toTask(row), retry: true, kept: [] };
+        // A lead Ready with its own ask open (woken for its slices, or its side run interrupted) is claimed as a side run.
+        const own = sideRunAsk(db, claimed.id);
+        if (own !== undefined) claimed.side = { label: askLabel(own) };
+      }
     }
     if (claimed === undefined && options.neverStarted !== false) {
       const row = db
@@ -2999,7 +3011,7 @@ export function handBackTargets(
     .map((r) => ({ url: r.url, checkBase: mergeMethod(db, r.url) !== "rebase" }));
   if (targets.length === 0) return [];
   if (question.trim() === "") throw new EmptyQuestionError();
-  if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
+  refuseSecondAsk(db, taskId);
   const task = db.prepare("SELECT state FROM tasks WHERE id = ?").get(taskId) as { state: TaskState } | undefined;
   if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
   return targets;
@@ -3087,6 +3099,26 @@ export class AskAlreadyOpenError extends Error {
   }
 }
 
+/** An `ask` by a lead in a side run (`SIDE_RUN`): its own ask is still open, and it was woken only for its slices. */
+export class SideRunAskError extends Error {
+  constructor(label: string) {
+    super(
+      `Not recorded: sameboard woke you for your slices while your ask ${label} is still open and waits for the developer. ` +
+        "Do not ask: answer or pass on each ask you were told of, then end your turn.",
+    );
+    this.name = "SideRunAskError";
+  }
+}
+
+// Refuse an ask of a task that has one open: a lead in a side run is told why it has one
+// and what to do; any other has just asked.
+function refuseSecondAsk(db: DatabaseSync, taskId: number): void {
+  const open = openAskFor(db, taskId);
+  if (open === undefined) return;
+  if (sideRunAsk(db, taskId) !== undefined) throw new SideRunAskError(askLabel(open));
+  throw new AskAlreadyOpenError(taskId);
+}
+
 // An ask is a `question` message; its id is the message's. Its count among its
 // task's questions, selected as `seq` from `messages q`.
 const SEQ_Q =
@@ -3161,7 +3193,7 @@ export function askDeveloper(
     if (kind === "waiting" && !isLead(task?.type ?? null)) throw new WaitingNotLeadError();
     // The open ask first: a task that has just asked is in attention, and the
     // agent should hear that it already asked rather than that its task moved.
-    if (openAskFor(db, taskId) !== undefined) throw new AskAlreadyOpenError(taskId);
+    refuseSecondAsk(db, taskId);
     if (task?.state !== "doing") throw new TaskNotDoingError(taskId, task?.state);
     if (kind === "waiting") {
       const left = slicesLeftUnanswered(db, taskId);
@@ -3348,13 +3380,14 @@ export function openAskFor(db: DatabaseSync, taskId: number): Ask | undefined {
 // A task that waits to merge (`waitsToMerge`) does not wait for the developer: its hand-back is left out.
 // So is an ask that is with its task's lead (`waitsForLead`), until the lead passes it on, and
 // a lead's own `waiting` ask, always: neither is for the developer.
+// The ask of a lead in a side run (`SIDE_RUN`: Ready or Doing, woken for its slices) stays listed (task 498).
 export function listOpenAsks(db: DatabaseSync, kind?: AskKind): OpenAsk[] {
   if (kind !== undefined && !DEVELOPER_ASK_KINDS.includes(kind)) throw new UnknownAskKindError(kind);
   const rows = db
     .prepare(
       `SELECT q.id, q.task_id, ${SEQ_Q}, q.body AS question, ${KIND_Q}, q.decisions, q.created_at, ${PASSED_Q}, t.title, t.description, t.created_by, t.priority, p.name AS project
        FROM messages q JOIN tasks t ON t.id = q.task_id JOIN projects p ON p.id = t.project_id
-       WHERE ${OPEN_Q} AND t.state = 'attention' AND NOT (${WAITS_TO_MERGE}) AND NOT (${WAITS_FOR_LEAD})
+       WHERE ${OPEN_Q} AND (t.state = 'attention' OR ${SIDE_RUN}) AND NOT (${WAITS_TO_MERGE}) AND NOT (${WAITS_FOR_LEAD})
          AND COALESCE(q.ask_kind, 'question') <> 'waiting'
          AND (? IS NULL OR COALESCE(q.ask_kind, 'question') = ?) ORDER BY q.id ASC`,
     )
@@ -3591,6 +3624,16 @@ export class TaskIsClosedError extends Error {
   }
 }
 
+/** A message to a lead in a side run (`SIDE_RUN`): nothing is stored, and it is to be sent again once the run has ended. */
+export class LeadAnsweringSlicesError extends Error {
+  constructor(task: { id: number; project: string }, label: string) {
+    super(
+      `${task.project}#${task.id} is answering its slices: sameboard woke it while its ask ${label} waits for you. Nothing was sent. Send it again in a moment.`,
+    );
+    this.name = "LeadAnsweringSlicesError";
+  }
+}
+
 /**
  * What a message to a task turned out to be (ADR 0006): the answer to its open
  * question (`answered`, the task back in Ready), what resumes it after the developer
@@ -3698,6 +3741,9 @@ export function tellTaskWithin(
   if (isHuman(task.type)) throw new HumanTaskTellError(task);
   const { situation, ask } = situationWithAsk(db, task);
   if (situation === "closed") throw new TaskIsClosedError(task);
+  // A lead in a side run takes no message: its ask cannot be answered until the run ends (S1 of the doc `Decision` of kaizen#434).
+  const own = sideRunAsk(db, taskId);
+  if (own !== undefined) throw new LeadAnsweringSlicesError(task, askLabel(own));
   const named = typeof message === "string" ? options.ask : message.ask;
   if (named !== undefined && (ask === undefined || askLabel(ask) !== named)) {
     throw new AskNotWaitingError(named);
@@ -4167,6 +4213,93 @@ const WAITS_FOR_LEAD = `(t.state = 'attention' AND t.triage = 0
   AND NOT ${WAITS_TO_MERGE}
   AND EXISTS (SELECT 1 FROM tasks l WHERE l.id = t.created_by AND l.type IN (${LEAD_TYPES_SQL})
               AND ${LEAD_CAN_ACT("l")}))`;
+
+// A task named `t` is a lead in a side run (decision 1 of the doc `Decision` of kaizen#434, task
+// 498): Ready or Doing with an open `question` or `plan` of its own. Sameboard woke it for its
+// slices and left its ask open (`sideWakeLead`), and nothing else makes a task Ready or Doing with
+// an open ask: an ask is made from Doing and puts its task in Attention at once. It is not stored,
+// and is read whatever `lead.side-wake` says now, so that a run started under it ends as one.
+// A Failed lead is not in one: its ask stays open, unlisted, until it is retried.
+const SIDE_RUN = `(t.state IN ('ready', 'doing') AND t.type IN (${LEAD_TYPES_SQL})
+  AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q}
+              AND COALESCE(q.ask_kind, 'question') IN ('question', 'plan')))`;
+
+/** The open ask of its own of a lead in a side run (`SIDE_RUN`); undefined for any other task. */
+export function sideRunAsk(db: DatabaseSync, taskId: number): Ask | undefined {
+  if (db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${SIDE_RUN}`).get(taskId) === undefined) return undefined;
+  return openAskFor(db, taskId);
+}
+
+/** The setting that says whether a lead waiting for the developer on a question or a plan of its own is woken for its slices. */
+export const SIDE_WAKE_KEY = "lead.side-wake";
+
+// A lead named `t` that a side wake can wake: in Attention on an open `question` or `plan` of
+// its own (never a `handback`: its slices' asks are the developer's then), with an event it
+// was not told that wakes (`WAKES`, defined below, so this is read when asked). The setting is read apart, for its task.
+const SIDE_WAKEABLE = (): string => `(t.state = 'attention' AND t.type IN (${LEAD_TYPES_SQL})
+  AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q}
+              AND COALESCE(q.ask_kind, 'question') IN ('question', 'plan'))
+  AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND ${WAKES}))`;
+
+// Whether `lead.side-wake` is on for task `id`, read for its task (user and project level).
+function sideWakeOn(db: DatabaseSync, id: number): boolean {
+  const row = db
+    .prepare("SELECT t.type, t.model, t.repository, p.name AS project FROM tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?")
+    .get(id) as { type: string; model: string | null; repository: string | null; project: string } | undefined;
+  return row !== undefined && settingValue(db, SIDE_WAKE_KEY, { task: row }).value === true;
+}
+
+/**
+ * The leads to wake beside their own ask (a side wake): each waits for the developer on a
+ * `question` or `plan` of its own, `lead.side-wake` is on for it, and something it must act on
+ * happened to one of its tasks since it was last told (`WAKES`, judged on each poll).
+ */
+export function leadsToSideWake(db: DatabaseSync): number[] {
+  const rows = db.prepare(`SELECT t.id FROM tasks t WHERE ${SIDE_WAKEABLE()} ORDER BY t.id ASC`).all() as { id: number }[];
+  return rows.map((r) => r.id).filter((id) => sideWakeOn(db, id));
+}
+
+// Wake a lead for its slices while its own `question` or `plan` stays open (decisions 1 and 2
+// of the doc `Decision` of kaizen#434), together or not at all: `message(label, events)`, the
+// events being everything it has not been told, is stored as an entry that answers nothing,
+// kept for its next run and stamped when that run takes it (`undeliveredContext`,
+// `markHandedOver`); those events are stamped told; `line(label, events)` is written in its
+// conversation; and the task goes to Ready, where the claim takes it as a side run. Its ask
+// is not touched. Never fresh, no limit told, no renewal: the run resumes the session that
+// asked. Nothing is done, and undefined returned, when it no longer waits so, the setting
+// is off, or nothing that wakes it happened.
+export function sideWakeLead(
+  db: DatabaseSync,
+  leadId: number,
+  message: (label: string, events: LeadEvent[]) => string,
+  line: (label: string, events: LeadEvent[]) => string,
+): { label: string; events: LeadEvent[] } | undefined {
+  return inTransaction(db, () => {
+    if (db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${SIDE_WAKEABLE()}`).get(leadId) === undefined) return undefined;
+    if (!sideWakeOn(db, leadId)) return undefined;
+    const label = askLabel(openAskFor(db, leadId)!);
+    const events = untoldEvents(db, leadId);
+    const text = message(label, events).trim();
+    if (text === "") throw new EmptyAnswerError();
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'developer', ?)").run(leadId, text);
+    db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
+      leadId,
+      events[events.length - 1]!.id,
+    );
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line(label, events).trim());
+    db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(leadId);
+    return { label, events };
+  });
+}
+
+// End a side run whose agent ended its turn: the lead, Doing with its own ask still open,
+// goes back to Attention on it. Nothing else is written, and nobody is notified: the ask is
+// the one the developer already has. Returns whether anything changed: a task in no side
+// run is left as it is.
+export function endSideRun(db: DatabaseSync, id: number): boolean {
+  const r = db.prepare(`UPDATE tasks AS t SET ${setState("'attention'")} WHERE t.id = ? AND t.state = 'doing' AND ${SIDE_RUN}`).run(id);
+  return Number(r.changes) > 0;
+}
 
 // A task's name for a line: its number and its project's name.
 function taskLabelOf(db: DatabaseSync, id: number): { id: number; project: string } {

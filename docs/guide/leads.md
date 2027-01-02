@@ -167,3 +167,21 @@ The setting `lead.wake-up` (for you or a project, default `resume`) can start a 
 - Such a wake-up is not told of `lead.conversation-limit` and is not renewed: the new session's size starts again.
 - The session before it is no longer resumed; what it knew and did not write in the Brief is lost to the lead, though each slice's conversation still holds what was said there.
 - Unset it at any time (`sameboard config unset lead.wake-up --project <name>`): the next wake-up resumes the latest session.
+
+## A lead woken for its slices while it waits for you
+
+A lead that waits for you on a question or a plan of its own holds its slices' asks: they are with it, not in your queue, and nothing wakes it until you answer.
+The setting `lead.side-wake` (for you or a project, default `off`) wakes it for them meanwhile: `sameboard config set lead.side-wake on --project <name>`.
+
+- When a slice asks, fails, or a merge, close or drop needs the lead, sameboard wakes the lead with those events and leaves the lead's own ask open.
+- The lead answers each ask or passes it on to you, then ends its turn without asking; its task goes back to Attention on the same ask, and you are not notified again.
+- The run always resumes the session that asked, whatever `lead.wake-up` says; it is told nothing of `lead.conversation-limit` and is not renewed.
+- The lead's ask stays in `sameboard ask list`, on the page's Attention and on the phone while the lead runs.
+- A message to the lead during that run is refused, and nothing is stored: `<project>#<n> is answering its slices: sameboard woke it while its ask <label> waits for you. Nothing was sent. Send it again in a moment.`
+- An `ask` the lead calls during that run is refused, naming its open ask.
+- `task show` heads what the lead was told as `Sameboard's automatic message:`, and a line in its conversation says it was woken: `Woken by sameboard for its slices (2 events); its ask <label> still waits for you`.
+- A lead that waits for you on a hand-back is not woken: its slices' asks are already yours.
+- If that run fails, the lead is Failed as any task, its ask still open but not in your queue; `sameboard task retry <n>` resumes the run, and the ask is listed again.
+- A pause during that run stops it and puts the lead back in Attention on its ask: your next message answers the ask.
+- A daemon stopped during that run resumes it when it starts again.
+- Turn it off at any time (`sameboard config unset lead.side-wake --project <name>`): a run already started ends as above, and no other starts.

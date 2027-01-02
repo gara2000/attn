@@ -4,7 +4,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, real
 import { basename, isAbsolute, resolve, sep } from "node:path";
 import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { isAutomaticAnswer, withAttached } from "./messages.js";
+import { isAutomaticAnswer, isSideWake, withAttached } from "./messages.js";
 import { failedCheckLog, GhError, GhTimeoutError, handBackFacts, pullRequestStatus, replyToComment } from "./github.js";
 import type { DatabaseSync } from "node:sqlite";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -31,6 +31,8 @@ import {
   SlicesUnansweredError,
   type OpenAsk,
   AskAlreadyOpenError,
+  SideRunAskError,
+  sideRunAsk,
   ASK_KINDS,
   DecisionsError,
   MAX_DECISIONS,
@@ -447,11 +449,11 @@ export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; aft
     }
     if (form.part === "ask") {
       const answeredIds = new Set(conversation.map((m) => m.answers).filter((id) => id !== null));
-      const open = conversation.filter((m) => m.kind === "question" && !answeredIds.has(m.id) && task.state === "attention").at(-1);
+      const open = conversation.filter((m) => m.kind === "question" && !answeredIds.has(m.id) && (task.state === "attention" || sideRunAsk(db, task.id)?.id === m.id)).at(-1);
       if (open === undefined) return [...lines, "", "Open ask: none."].join("\n");
       return [...lines, "", `Open ask #${open.id} ${open.label} (${open.askKind}), ${open.createdAt}`, withAttached(open.body, listAttachments(db, task.id).get(open.id))].join("\n");
     }
-    return entriesText(task, conversation, lines, form.after!, listAttachments(db, task.id));
+    return entriesText(task, conversation, lines, form.after!, listAttachments(db, task.id), sideRunAsk(db, task.id)?.id);
   }
   if (task.failureReason) lines.push(`Failed: ${task.failureReason}`);
   if (dependsOn.length > 0) lines.push(`Depends on: ${dependsOn.map(refWithState).join(", ")}`);
@@ -470,11 +472,11 @@ export function taskText(db: DatabaseSync, task: Task, form: { part?: "ask"; aft
   const docs = listDocs(db, { task: task.id });
   if (docs.length > 0) lines.push("Docs:", ...docs.map((d) => `  ${d.id}. ${d.title}`));
   lines.push("", "Description:", task.description);
-  return entriesText(task, conversation, lines, 0, listAttachments(db, task.id));
+  return entriesText(task, conversation, lines, 0, listAttachments(db, task.id), sideRunAsk(db, task.id)?.id);
 }
 
 /** The entries of the conversation after number `after`, each numbered by its id (stable as the conversation grows), appended to `lines`, ending with a line naming the last entry. */
-function entriesText(task: Task, conversation: ReturnType<typeof listConversation>, lines: string[], after: number, attachments: Map<number, Attachment[]>): string {
+function entriesText(task: Task, conversation: ReturnType<typeof listConversation>, lines: string[], after: number, attachments: Map<number, Attachment[]>, sideAsk?: number): string {
   const last = conversation.at(-1)?.id;
   const shown = conversation.filter((m) => m.id > after);
   if (after > 0 && shown.length === 0) return [...lines, "", `No entry after #${after}.${last === undefined ? "" : ` The last entry is #${last}.`}`].join("\n");
@@ -482,7 +484,8 @@ function entriesText(task: Task, conversation: ReturnType<typeof listConversatio
   for (const m of shown) {
     let heading: string;
     if (m.kind === "question") {
-      const status = answered.has(m.id) ? "" : task.state === "attention" ? ", waiting for an answer" : ", never answered";
+      // The ask of a lead in a side run is open too, its task Ready or Doing (task 498).
+      const status = answered.has(m.id) ? "" : task.state === "attention" || sideAsk === m.id ? ", waiting for an answer" : ", never answered";
       heading = `Ask ${m.label} (${m.askKind}${status}), ${m.createdAt}`;
       if (m.recommendation !== null) {
         lines.push("", `--- Passed on to the developer by its lead, ${m.passedAt}, with this recommendation`, m.recommendation);
@@ -491,6 +494,8 @@ function entriesText(task: Task, conversation: ReturnType<typeof listConversatio
       heading = `Answered by lead ${label(m.answeredBy)}, ${m.createdAt}`;
     } else if (m.kind === "developer" && m.answers !== null && isAutomaticAnswer(m.body)) {
       heading = `Sameboard's automatic answer, ${m.createdAt}`;
+    } else if (m.kind === "developer" && isSideWake(m.body)) {
+      heading = `Sameboard's automatic message, ${m.createdAt}`;
     } else if (m.kind === "developer") {
       heading = `${m.answers !== null ? "The developer's answer" : `The developer's ${m.urgent ? "urgent " : ""}message`}, ${m.createdAt}`;
     } else if (m.seenBy !== null) {
@@ -746,6 +751,7 @@ function buildServer(db: DatabaseSync, taskId: number, options: ToolEndpointOpti
           err instanceof HandBackCheckError ||
           err instanceof ImpossibleNotHandBackError ||
           err instanceof AskAlreadyOpenError ||
+          err instanceof SideRunAskError ||
           err instanceof TaskNotDoingError ||
           err instanceof EmptyQuestionError ||
           err instanceof WaitingNotLeadError ||
