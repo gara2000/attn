@@ -4,7 +4,7 @@
 import { firstLine } from "./notify.js";
 import { attachmentKindName, sizeText, type Attachment } from "../core/index.js";
 import { HELD_LINE_START, NO_ASK_HELD_LINE_START, STOP_HELD_LINE_START } from "../core/index.js";
-import { COLD_WAKE_MS, commitLink, MAX_LAST_ANSWER, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type FreshWake, type LastLeadAnswer, type LeadEvent, type ToldThread } from "../core/index.js";
+import { COLD_WAKE_MS, SEND_BACKS, commitLink, MAX_LAST_ANSWER, MAX_REPLY, pullRequestName, REPLY_FOOTER, type ConversationLimit, type FreshWake, type LastLeadAnswer, type LeadEvent, type SentBackAsk, type LeftAskWords, type ToldThread } from "../core/index.js";
 
 /** The line that names an entry's attachments where the entry is given as text: after its body, never showing them. */
 export function attachedLine(attachments: readonly Pick<Attachment, "name" | "kind" | "size">[]): string {
@@ -361,6 +361,8 @@ function leadEventText(event: LeadEvent): string {
       return `The developer dropped ${task}. Ask the developer with \`ask\` on your own task what to do with the slices that depend on it, if any.`;
     case "reopened":
       return `The developer reopened ${task}.${now} Its ask, if it has one, is with the developer: nothing to do but take it into account.`;
+    case "passed":
+      return `Sameboard passed ask ${ask === null ? "" : `${ask.label} (${ask.kind}) `}of ${task} on to the developer, since you left it after ${SEND_BACKS} send-backs. It is no longer yours: nothing to do but take it into account.`;
   }
   if (ask === null) return `${task}: ${event.kind}.${now}`;
   if (event.kind === "answered") {
@@ -429,20 +431,34 @@ export function isSideWake(body: string): boolean {
 }
 
 // What a lead reads when sameboard wakes it for its slices while its own `question` or `plan`
-// (`label`) stays open (decision 1 of the doc `Decision` of kaizen#434): that it is not the
-// answer, the events as a wake words them, and that it ends its turn without asking.
-export function sideWakeMessage(label: string, events: readonly LeadEvent[]): string {
+// (`label`) stays open (decisions 1 and 5 of the doc `Decision` of kaizen#434): that it is not the
+// answer, the events as a wake words them, the asks it was told of and left (`sentBack`, task 499),
+// and that it addresses every ask with it, then ends its turn without asking.
+export function sideWakeMessage(label: string, events: readonly LeadEvent[], sentBack: readonly SentBackAsk[] = []): string {
   const n = events.length;
-  const list = events.map((e, i) => `Event ${i + 1} of ${n}. ${leadEventText(e)}`).join("\n\n---\n\n");
-  return `${SIDE_WAKE_START} ${label} is still open. The developer has not answered it, and this is not its answer.
-
-${n === 1 ? "One event" : `${n} events`} on the tasks you lead since your last turn, oldest first.
-
-${list}
+  const parts = [`${SIDE_WAKE_START} ${label} is still open. The developer has not answered it, and this is not its answer.`];
+  if (n > 0) {
+    const list = events.map((e, i) => `Event ${i + 1} of ${n}. ${leadEventText(e)}`).join("\n\n---\n\n");
+    parts.push(`${n === 1 ? "One event" : `${n} events`} on the tasks you lead since your last turn, oldest first.`, list);
+  }
+  if (sentBack.length > 0) {
+    const m = sentBack.length;
+    parts.push(
+      `${m === 1 ? "1 ask you were told of is" : `${m} asks you were told of are`} still with you, and you ended your turn without answering ${m === 1 ? "it" : "them"}:`,
+      sentBack.map(sentBackText).join("\n\n"),
+    );
+  }
+  return `${parts.join("\n\n")}
 
 ---
 
-Handle each in order, as your routine says: answer each ask with \`answer_task\`, or pass it on with \`pass_to_developer\`. Then end your turn without calling \`ask\`: your ask ${label} stays open, and any \`ask\` is refused until the developer answers it. This is the one case where you end a turn without \`ask\`.`;
+Address every ask with you before you come back, whether or not you were told of it before: answer it with \`answer_task\`, or pass it on with \`pass_to_developer\`, also when you need the developer's answer to your own ask first, saying so. Then end your turn without calling \`ask\`: your ask ${label} stays open, and any \`ask\` is refused until the developer answers it. This is the one case where you end a turn without \`ask\`.`;
+}
+
+// One ask a side wake sends the lead back for: which, of which task, and how many send-backs so far.
+function sentBackText(a: SentBackAsk): string {
+  const last = a.sentBack >= SEND_BACKS ? ": if you leave it again, sameboard passes it to the developer without your recommendation" : "";
+  return `Ask ${a.label} of ${a.slice.project}#${a.slice.id} (${a.slice.title}), kind \`${a.kind}\`: sent back ${a.sentBack} of ${SEND_BACKS}${last}. Read it with \`task_read\` (part \`ask\`), task ${a.slice.id}.`;
 }
 
 /** The prompt of a side run started again after its message was taken: it still ends without asking. */
@@ -451,9 +467,21 @@ export function sideRetryPrompt(label: string): string {
 }
 
 /** The line in a lead's conversation when sameboard wakes it for its slices beside its own open ask. */
-export function sideWakeLine(label: string, events: readonly LeadEvent[]): string {
-  return `Woken by sameboard for its slices (${events.length === 1 ? "1 event" : `${events.length} events`}); its ask ${label} still waits for you`;
+export function sideWakeLine(label: string, events: readonly LeadEvent[], sentBack: readonly SentBackAsk[] = []): string {
+  const counts = [
+    events.length === 0 ? "" : events.length === 1 ? "1 event" : `${events.length} events`,
+    sentBack.length === 0 ? "" : sentBack.length === 1 ? "1 ask sent back" : `${sentBack.length} asks sent back`,
+  ].filter((c) => c !== "");
+  return `Woken by sameboard for its slices (${counts.join(", ")}); its ask ${label} still waits for you`;
 }
+
+/** What sameboard writes when it passes on an ask a lead left after two send-backs (`passLeftAsks`, task 499). */
+export const LEFT_ASK_WORDS: LeftAskWords = {
+  recommendation: (lead, own) =>
+    `Passed on by sameboard, not by its lead: lead ${lead.project}#${lead.id} was woken for this ask while it waited for your answer to its own ask ${own}, sent back for it twice, and left it each time. Its lead has not judged it.`,
+  sliceLine: (ask, lead) => `Ask ${ask} passed on to you by sameboard: its lead ${lead.project}#${lead.id} left it after ${SEND_BACKS} send-backs`,
+  leadLine: (ask, slice) => `Sameboard passed ask ${ask} of ${slice.project}#${slice.id} on to you: left after ${SEND_BACKS} send-backs`,
+};
 
 /** How the paragraph of a lead's wake that starts a new session begins: what marks such a wake, read by `isFreshWake`. */
 export const FRESH_SESSION_START = "This wake-up starts a new session:";

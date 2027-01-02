@@ -807,7 +807,7 @@ function leadStatsText(s: LeadStats): string {
   }
   text += "\nWith you (from the lead's passing an ask on to your answer)\n\n";
   const d = s.withDeveloper;
-  if (d === null) text += "The lead has passed no ask on to you.\n";
+  if (d === null || d.passed === 0) text += "The lead has passed no ask on to you.\n";
   else {
     text += d.answered === null ? "You have answered none of them yet.\n" : table([head, waitCells(d.answered)]);
     const lines = [
@@ -820,6 +820,9 @@ function leadStatsText(s: LeadStats): string {
     if (d.byKind.length > 0) {
       text += `Answered "${APPROVED}" alone: ${d.byKind.map((k) => `${k.approved} of ${k.answered} ${k.kind === "handback" ? "hand-back" : k.kind}${k.answered === 1 ? "" : "s"}`).join(", ")}.\n`;
     }
+  }
+  if (d !== null && d.bySameboard > 0) {
+    text += `Passed on by sameboard, its lead having left them after two send-backs (not counted above): ${d.bySameboard}.\n`;
   }
   text += "\nRounds per slice (asks, in brackets: sent back by the lead / corrected by you)\n\n";
   text += table([
@@ -1126,9 +1129,13 @@ export function awakeLine(awake: AwakeState | undefined, platform: string = proc
   return "Not keeping the Mac awake (no agent is working).\n";
 }
 
-/** The lines over a question its task's lead passed on: who passed it, and the lead's recommendation. None when it was not passed on. */
-function recommendationLines(recommendation: string | null, lead: { id: number; project: string } | undefined): string[] {
+/**
+ * The lines over a question its task's lead passed on: who passed it, and the lead's recommendation. None when it was not passed on.
+ * One sameboard passed on (`bySameboard`, its lead having left it after two send-backs) shows sameboard's reason alone, which begins by saying so.
+ */
+function recommendationLines(recommendation: string | null, lead: { id: number; project: string } | undefined, bySameboard = false): string[] {
   if (recommendation === null) return [];
+  if (bySameboard) return [recommendation, ""];
   return [`Passed on by ${lead === undefined ? "its lead" : `lead ${label(lead)}`}, who recommends:`, recommendation, ""];
 }
 
@@ -1768,7 +1775,7 @@ async function main(argv: string[]): Promise<number> {
       const n = a.decisions.length;
       const more = n === 0 ? "" : `    (${n} decision${n === 1 ? "" : "s"}: sameboard ask show ${askLabel(a)})\n`;
       const dismissed = dismissalLine(a.dismissal, label({ id: a.taskId, project: a.taskProject }));
-      const passed = recommendationLines(a.recommendation, a.passedBy ?? undefined).map((l) => l.replace(/^(?=.)/gm, "    ") + "\n").join("");
+      const passed = recommendationLines(a.recommendation, a.passedBy ?? undefined, a.passedBySameboard).map((l) => l.replace(/^(?=.)/gm, "    ") + "\n").join("");
       const text = `Ask ${askLabel(a)} · ${a.kind} · task ${label({ id: a.taskId, project: a.taskProject })} · ${oneLine(a.taskName)}\n${dismissed}${passed}${question}\n${more}`;
       return { createdAt: a.createdAt, priority: a.priority, text };
     });
@@ -1815,7 +1822,7 @@ async function main(argv: string[]): Promise<number> {
       `Ask ${askLabel(ask)} · ${ask.kind} · task ${label(task)} · ${task.state} · asked ${localMinute(ask.createdAt)}`,
       oneLine(taskName(task)),
       "",
-      ...recommendationLines(ask.recommendation, creator),
+      ...recommendationLines(ask.recommendation, creator, ask.passedBySameboard),
       ask.question,
       ...decisionLines(ask.decisions),
       "",
@@ -1990,7 +1997,7 @@ async function main(argv: string[]): Promise<number> {
               : itsLead !== undefined
                 ? ` (with its lead ${label(itsLead)})`
                 : " (waiting for your answer)";
-        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), ...recommendationLines(m.recommendation, creator), m.body, ...attached(m), ...decisionLines(m.decisions));
+        lines.push("", rule(`Ask ${m.label} · ${m.askKind}${status}`), ...recommendationLines(m.recommendation, creator, m.passedBySameboard), m.body, ...attached(m), ...decisionLines(m.decisions));
       } else if (m.answeredBy !== null) {
         // An answer a lead's agent wrote in your place (answer_task).
         const waiting = m.deliveredAt === null && task.state !== "doing" ? " (not handed over yet)" : "";

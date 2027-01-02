@@ -728,6 +728,18 @@ const MIGRATIONS: string[] = [
    DROP TRIGGER messages_fixed;
    CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by, answered_by, verdict ON messages
    BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END`,
+  // A slice's ask its lead was sent back for (S2 of the doc `Decision` of kaizen#434, task 499):
+  // `sent_back` counts the side wakes that named it after the lead was told of it, only going up;
+  // `passed_by_sameboard` says sameboard passed it on, its lead having left it after two send-backs,
+  // set with `passed_at` and, like it, once. Every ask passed before this step stays the lead's.
+  `ALTER TABLE messages ADD COLUMN sent_back INTEGER NOT NULL DEFAULT 0
+     CHECK (sent_back >= 0 AND (sent_back = 0 OR kind = 'question'));
+   ALTER TABLE messages ADD COLUMN passed_by_sameboard INTEGER NOT NULL DEFAULT 0
+     CHECK (passed_by_sameboard IN (0, 1) AND (passed_by_sameboard = 0 OR passed_at IS NOT NULL));
+   DROP TRIGGER messages_passed_once;
+   CREATE TRIGGER messages_passed_once BEFORE UPDATE OF passed_at, recommendation, passed_by_sameboard ON messages
+     WHEN OLD.passed_at IS NOT NULL
+   BEGIN SELECT RAISE(ABORT, 'a question is passed on once'); END`,
 ];
 
 /** The data directory: SAMEBOARD_HOME, else ~/.sameboard. */
@@ -2902,10 +2914,12 @@ export interface Ask {
   passedAt: string | null;
   /** The lead's recommendation and why it did not answer, written when it passed the ask on; null otherwise. */
   recommendation: string | null;
+  /** Sameboard passed it on, not its lead: the lead left it after two send-backs (`passLeftAsks`). */
+  passedBySameboard: boolean;
 }
 
 export interface OpenAsk extends Ask {
-  /** The lead that passed the ask on, its task's creator; null when it was not passed on. */
+  /** The lead that passed the ask on, its task's creator; null when it was not passed on, or sameboard passed it (`passedBySameboard`). */
   passedBy: { id: number; project: string } | null;
   /** How the task is named (`taskName`). */
   taskName: string;
@@ -3129,7 +3143,7 @@ const OPEN_Q = "q.kind = 'question' AND NOT EXISTS (SELECT 1 FROM messages d WHE
 // An ask's kind as selected from `messages q`: NULL, written before kinds existed, reads as 'question'.
 const KIND_Q = "COALESCE(q.ask_kind, 'question') AS ask_kind";
 // What says whether and how a question `q` was passed on by its task's lead.
-const PASSED_Q = "q.passed_at, q.recommendation";
+const PASSED_Q = "q.passed_at, q.recommendation, q.passed_by_sameboard";
 
 interface AskRow {
   id: number;
@@ -3141,6 +3155,7 @@ interface AskRow {
   created_at: string;
   passed_at: string | null;
   recommendation: string | null;
+  passed_by_sameboard: number;
 }
 
 const toDecisions = (json: string | null): Decision[] => (json === null ? [] : (JSON.parse(json) as Decision[]));
@@ -3156,6 +3171,7 @@ function toAsk(r: AskRow): Ask {
     createdAt: r.created_at,
     passedAt: r.passed_at,
     recommendation: r.recommendation,
+    passedBySameboard: r.passed_by_sameboard === 1,
   };
 }
 
@@ -3213,7 +3229,7 @@ export function askDeveloper(
       row = db
         .prepare(
           `INSERT INTO messages (task_id, kind, body, ask_kind, decisions) VALUES (?, 'question', ?, ?, ?)
-           RETURNING id, task_id, body AS question, ask_kind, decisions, created_at, passed_at, recommendation, 0 AS seq`,
+           RETURNING id, task_id, body AS question, ask_kind, decisions, created_at, passed_at, recommendation, passed_by_sameboard, 0 AS seq`,
         )
         .get(taskId, body, kind, checked.length === 0 ? null : JSON.stringify(checked)) as unknown as AskRow;
       row.seq = (
@@ -3406,7 +3422,7 @@ type OpenAskRow = AskRow & { title: string | null; description: string; project:
 function toOpenAsk(db: DatabaseSync, r: OpenAskRow): OpenAsk {
   return {
     ...toAsk(r),
-    passedBy: r.passed_at === null || r.created_by === null ? null : taskLabelOf(db, r.created_by),
+    passedBy: r.passed_at === null || r.created_by === null || r.passed_by_sameboard === 1 ? null : taskLabelOf(db, r.created_by),
     taskName: taskName(r),
     taskDescription: r.description,
     taskProject: r.project,
@@ -3495,6 +3511,8 @@ export interface Message {
   passedAt: string | null;
   /** The lead's recommendation on a question it passed on; null otherwise. */
   recommendation: string | null;
+  /** Sameboard passed the question on, not its lead (`passLeftAsks`). */
+  passedBySameboard: boolean;
   /** The lead whose agent wrote an answer (answer_task); null for the developer's and sameboard's own, and for every other message. */
   answeredBy: { id: number; project: string } | null;
 }
@@ -3508,7 +3526,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     .prepare(
       `SELECT q.id, q.task_id, q.kind, q.body, q.decisions, q.created_at, q.answers, q.delivered_at, q.urgent,
               q.seen_by, (SELECT p.name FROM tasks s JOIN projects p ON p.id = s.project_id WHERE s.id = q.seen_by) AS seen_by_project,
-              q.passed_at, q.recommendation,
+              q.passed_at, q.recommendation, q.passed_by_sameboard,
               q.answered_by, (SELECT p.name FROM tasks s JOIN projects p ON p.id = s.project_id WHERE s.id = q.answered_by) AS answered_by_project,
               CASE q.kind WHEN 'question' THEN ${SEQ_Q.replace(/ AS seq$/, "")} END AS seq,
               CASE q.kind WHEN 'question' THEN COALESCE(q.ask_kind, 'question') END AS ask_kind
@@ -3530,6 +3548,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
     seen_by_project: string | null;
     passed_at: string | null;
     recommendation: string | null;
+    passed_by_sameboard: number;
     answered_by: number | null;
     answered_by_project: string | null;
   }[];
@@ -3549,6 +3568,7 @@ export function listConversation(db: DatabaseSync, taskId: number): Message[] {
       r.seen_by === null ? null : { id: r.seen_by, project: r.seen_by_project! },
     passedAt: r.passed_at,
     recommendation: r.recommendation,
+    passedBySameboard: r.passed_by_sameboard === 1,
     answeredBy: r.answered_by === null ? null : { id: r.answered_by, project: r.answered_by_project! },
   }));
 }
@@ -4233,13 +4253,16 @@ export function sideRunAsk(db: DatabaseSync, taskId: number): Ask | undefined {
 /** The setting that says whether a lead waiting for the developer on a question or a plan of its own is woken for its slices. */
 export const SIDE_WAKE_KEY = "lead.side-wake";
 
-// A lead named `t` that a side wake can wake: in Attention on an open `question` or `plan` of
+// A lead named `l` that a side wake can wake: in Attention on an open `question` or `plan` of
 // its own (never a `handback`: its slices' asks are the developer's then), with an event it
-// was not told that wakes (`WAKES`, defined below, so this is read when asked). The setting is read apart, for its task.
-const SIDE_WAKEABLE = (): string => `(t.state = 'attention' AND t.type IN (${LEAD_TYPES_SQL})
-  AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = t.id AND ${OPEN_Q}
+// was not told that wakes (`WAKES`, defined below, so this is read when asked), or a slice's ask
+// with it now (`WAITS_FOR_LEAD`), told before or not (decision 5 of the doc `Decision` of
+// kaizen#434, task 499). The setting is read apart, for its task.
+const SIDE_WAKEABLE = (l: string): string => `(${l}.state = 'attention' AND ${l}.type IN (${LEAD_TYPES_SQL})
+  AND EXISTS (SELECT 1 FROM messages q WHERE q.task_id = ${l}.id AND ${OPEN_Q}
               AND COALESCE(q.ask_kind, 'question') IN ('question', 'plan'))
-  AND EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = t.id AND e.told_at IS NULL AND ${WAKES}))`;
+  AND (EXISTS (SELECT 1 FROM lead_events e WHERE e.lead_id = ${l}.id AND e.told_at IS NULL AND ${WAKES})
+       OR EXISTS (SELECT 1 FROM tasks t WHERE t.created_by = ${l}.id AND ${WAITS_FOR_LEAD})))`;
 
 // Whether `lead.side-wake` is on for task `id`, read for its task (user and project level).
 function sideWakeOn(db: DatabaseSync, id: number): boolean {
@@ -4252,43 +4275,133 @@ function sideWakeOn(db: DatabaseSync, id: number): boolean {
 /**
  * The leads to wake beside their own ask (a side wake): each waits for the developer on a
  * `question` or `plan` of its own, `lead.side-wake` is on for it, and something it must act on
- * happened to one of its tasks since it was last told (`WAKES`, judged on each poll).
+ * happened to one of its tasks since it was last told (`WAKES`, judged on each poll), or a
+ * slice's ask is with it now (task 499).
  */
 export function leadsToSideWake(db: DatabaseSync): number[] {
-  const rows = db.prepare(`SELECT t.id FROM tasks t WHERE ${SIDE_WAKEABLE()} ORDER BY t.id ASC`).all() as { id: number }[];
+  const rows = db.prepare(`SELECT ld.id FROM tasks ld WHERE ${SIDE_WAKEABLE("ld")} ORDER BY ld.id ASC`).all() as { id: number }[];
   return rows.map((r) => r.id).filter((id) => sideWakeOn(db, id));
 }
 
-// Wake a lead for its slices while its own `question` or `plan` stays open (decisions 1 and 2
-// of the doc `Decision` of kaizen#434), together or not at all: `message(label, events)`, the
-// events being everything it has not been told, is stored as an entry that answers nothing,
-// kept for its next run and stamped when that run takes it (`undeliveredContext`,
-// `markHandedOver`); those events are stamped told; `line(label, events)` is written in its
-// conversation; and the task goes to Ready, where the claim takes it as a side run. Its ask
-// is not touched. Never fresh, no limit told, no renewal: the run resumes the session that
-// asked. Nothing is done, and undefined returned, when it no longer waits so, the setting
-// is off, or nothing that wakes it happened.
+/** A slice's ask with its lead that a side wake names again (task 499): the lead was told of it before and left it. */
+export interface SentBackAsk {
+  label: string;
+  kind: AskKind;
+  slice: { id: number; project: string; title: string };
+  /** The send-backs for it, this one included: 1 or 2 (`SEND_BACKS`). */
+  sentBack: number;
+}
+
+/** How many times a lead is sent back for the same ask before sameboard passes it on (decision 6 of the doc `Decision` of kaizen#434). */
+export const SEND_BACKS = 2;
+
+// The open asks of the slices of lead `leadId` that are with it now (`WAITS_FOR_LEAD`), oldest
+// first, with their send-back count.
+function asksWithLead(db: DatabaseSync, leadId: number): (SentBackAsk & { id: number })[] {
+  const rows = db
+    .prepare(
+      `SELECT q.id, q.task_id, ${SEQ_Q}, ${KIND_Q}, q.sent_back, t.title, t.description, p.name AS project
+       FROM tasks t JOIN messages q ON q.task_id = t.id JOIN projects p ON p.id = t.project_id
+       WHERE t.created_by = ? AND ${WAITS_FOR_LEAD} AND ${OPEN_Q} AND q.passed_at IS NULL
+         AND COALESCE(q.ask_kind, 'question') <> 'waiting'
+       ORDER BY q.id ASC`,
+    )
+    .all(leadId) as { id: number; task_id: number; seq: number; ask_kind: AskKind; sent_back: number; title: string | null; description: string; project: string }[];
+  return rows.map((r) => ({
+    id: r.id,
+    label: `${r.task_id}-${r.seq}`,
+    kind: r.ask_kind,
+    slice: { id: r.task_id, project: r.project, title: taskName(r) },
+    sentBack: r.sent_back,
+  }));
+}
+
+// The labels of the asks the untold `asked` events of a lead name: a side wake tells those as
+// events, and names the other asks with it as sent back.
+const untoldAskLabels = (events: readonly LeadEvent[]): Set<string> =>
+  new Set(events.filter((e) => e.kind === "asked" && e.ask !== null).map((e) => e.ask!.label));
+
+/** What sameboard writes when it passes on an ask a lead left after two send-backs (`passLeftAsks`), each worded in `src/daemon/messages.ts`. */
+export interface LeftAskWords {
+  /** The recommendation on the passed ask: `lead` the lead, `own` its own open ask's label. */
+  recommendation: (lead: { id: number; project: string }, own: string) => string;
+  /** The line in the slice's conversation. */
+  sliceLine: (ask: string, lead: { id: number; project: string }) => string;
+  /** The line in the lead's conversation. */
+  leadLine: (ask: string, slice: { id: number; project: string }) => string;
+}
+
+// Pass on to the developer every ask a lead waiting for a side wake left after two send-backs
+// (decision 6 of the doc `Decision` of kaizen#434, task 499), together or not at all: each is
+// stamped passed (`passed_at`, the recommendation, `passed_by_sameboard`), a line is written in
+// the slice's conversation and in the lead's, and the lead gets an event `passed`, which never
+// wakes it and is told at its next wake. The lead and its own ask are left as they are. Nothing
+// is done when the lead is not side-wakeable or the setting is off. Returns the asks passed, as the
+// developer's queue lists them (`listOpenAsks`), for the daemon to notify.
+export function passLeftAsks(db: DatabaseSync, leadId: number, words: LeftAskWords): OpenAsk[] {
+  return inTransaction(db, () => {
+    if (db.prepare(`SELECT 1 FROM tasks ld WHERE ld.id = ? AND ${SIDE_WAKEABLE("ld")}`).get(leadId) === undefined) return [];
+    if (!sideWakeOn(db, leadId)) return [];
+    const untold = untoldAskLabels(untoldEvents(db, leadId));
+    const left = asksWithLead(db, leadId).filter((a) => a.sentBack >= SEND_BACKS && !untold.has(a.label));
+    if (left.length === 0) return [];
+    const lead = taskLabelOf(db, leadId);
+    const own = askLabel(openAskFor(db, leadId)!);
+    for (const ask of left) {
+      db.prepare(`UPDATE messages SET passed_at = ${NOW}, recommendation = ?, passed_by_sameboard = 1 WHERE id = ?`).run(
+        words.recommendation(lead, own).trim(),
+        ask.id,
+      );
+      db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(ask.slice.id, words.sliceLine(ask.label, lead).trim());
+      db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(
+        leadId,
+        words.leadLine(ask.label, { id: ask.slice.id, project: ask.slice.project }).trim(),
+      );
+      recordLeadEvent(db, ask.slice.id, "passed", ask.id);
+    }
+    const ids = new Set(left.map((a) => a.id));
+    return listOpenAsks(db).filter((a) => ids.has(a.id));
+  });
+}
+
+// Wake a lead for its slices while its own `question` or `plan` stays open (decisions 1, 2 and 5
+// of the doc `Decision` of kaizen#434), together or not at all: `message(label, events, sentBack)`,
+// the events being everything it has not been told and `sentBack` the asks still with it that it
+// was told of before (task 499), is stored as an entry that answers nothing, kept for its next run
+// and stamped when that run takes it (`undeliveredContext`, `markHandedOver`); those events are
+// stamped told, and each ask sent back has its count go up by one; `line(label, events, sentBack)`
+// is written in its conversation; and the task goes to Ready, where the claim takes it as a side
+// run. Its ask is not touched. Never fresh, no limit told, no renewal: the run resumes the session
+// that asked. Nothing is done, and undefined returned, when it no longer waits so, the setting
+// is off, or nothing wakes it.
 export function sideWakeLead(
   db: DatabaseSync,
   leadId: number,
-  message: (label: string, events: LeadEvent[]) => string,
-  line: (label: string, events: LeadEvent[]) => string,
-): { label: string; events: LeadEvent[] } | undefined {
+  message: (label: string, events: LeadEvent[], sentBack: SentBackAsk[]) => string,
+  line: (label: string, events: LeadEvent[], sentBack: SentBackAsk[]) => string,
+): { label: string; events: LeadEvent[]; sentBack: SentBackAsk[] } | undefined {
   return inTransaction(db, () => {
-    if (db.prepare(`SELECT 1 FROM tasks t WHERE t.id = ? AND ${SIDE_WAKEABLE()}`).get(leadId) === undefined) return undefined;
+    if (db.prepare(`SELECT 1 FROM tasks ld WHERE ld.id = ? AND ${SIDE_WAKEABLE("ld")}`).get(leadId) === undefined) return undefined;
     if (!sideWakeOn(db, leadId)) return undefined;
     const label = askLabel(openAskFor(db, leadId)!);
     const events = untoldEvents(db, leadId);
-    const text = message(label, events).trim();
+    const untold = untoldAskLabels(events);
+    const again = asksWithLead(db, leadId).filter((a) => !untold.has(a.label));
+    if (events.length === 0 && again.length === 0) return undefined;
+    const sentBack = again.map(({ id: _, ...a }) => ({ ...a, sentBack: a.sentBack + 1 }));
+    const text = message(label, events, sentBack).trim();
     if (text === "") throw new EmptyAnswerError();
     db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'developer', ?)").run(leadId, text);
-    db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
-      leadId,
-      events[events.length - 1]!.id,
-    );
-    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line(label, events).trim());
+    if (events.length > 0) {
+      db.prepare(`UPDATE lead_events SET told_at = ${NOW} WHERE lead_id = ? AND told_at IS NULL AND id <= ?`).run(
+        leadId,
+        events[events.length - 1]!.id,
+      );
+    }
+    for (const a of again) db.prepare("UPDATE messages SET sent_back = sent_back + 1 WHERE id = ?").run(a.id);
+    db.prepare("INSERT INTO messages (task_id, kind, body) VALUES (?, 'system', ?)").run(leadId, line(label, events, sentBack).trim());
     db.prepare(`UPDATE tasks SET ${setState("'ready'")} WHERE id = ?`).run(leadId);
-    return { label, events };
+    return { label, events, sentBack };
   });
 }
 
@@ -4395,9 +4508,10 @@ export function listSlices(db: DatabaseSync, leadId: number): Slice[] {
 /**
  * What a lead is told happened to a task it created: its agent asked, the developer
  * answered its ask themselves, its pull request was merged (the task closed Done by it),
- * it failed, the developer closed it as Done or Dropped, or reopened it (which never wakes the lead).
+ * it failed, the developer closed it as Done or Dropped, or reopened it (which never wakes the lead),
+ * or sameboard passed its ask on, the lead having left it after two send-backs (which never wakes it either, task 499).
  */
-export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped" | "reopened";
+export type LeadEventKind = "asked" | "answered" | "merged" | "failed" | "closed" | "dropped" | "reopened" | "passed";
 
 // Whether the untold event `e` (a row of lead_events) wakes its waiting lead, judged from
 // how things are now (D5 of business#195): only what the lead must act on. An ask still
@@ -4724,9 +4838,10 @@ function lastLeadAnswers(db: DatabaseSync, leadId: number, events: readonly Lead
                 (SELECT d.id FROM messages d WHERE d.answers = q.id AND d.answered_by IS NULL) AS answer_id,
                 (SELECT d.body FROM messages d WHERE d.answers = q.id AND d.answered_by IS NULL) AS answer
          FROM messages q WHERE q.task_id = ? AND q.kind = 'question' AND q.passed_at IS NOT NULL AND q.recommendation <> ?
+           AND q.passed_by_sameboard = 0
          ORDER BY q.passed_at DESC, q.id DESC LIMIT 1`,
       )
-      // An ask sameboard passed on at a reopen is not the lead's.
+      // An ask sameboard passed on, at a reopen or after two send-backs, is not the lead's.
       .get(slice.id, REOPENED_RECOMMENDATION) as
       | { id: number; task_id: number; seq: number; passed_at: string; recommendation: string; answer_id: number | null; answer: string | null }
       | undefined;
@@ -4858,8 +4973,12 @@ export class NoSliceAskError extends Error {
 
 /** A lead's tool called on an ask the lead already passed on: it is the developer's to answer. */
 export class AskPassedOnError extends Error {
-  constructor(task: { id: number; project: string }, label: string) {
-    super(`Refused: you already passed ask ${label} of ${task.project}#${task.id} on to the developer, and it is theirs to answer. Nothing was changed.`);
+  constructor(task: { id: number; project: string }, label: string, bySameboard = false) {
+    super(
+      bySameboard
+        ? `Refused: sameboard passed ask ${label} of ${task.project}#${task.id} on to the developer, since you left it after two send-backs, and it is theirs to answer. Nothing was changed.`
+        : `Refused: you already passed ask ${label} of ${task.project}#${task.id} on to the developer, and it is theirs to answer. Nothing was changed.`,
+    );
     this.name = "AskPassedOnError";
   }
 }
@@ -4921,7 +5040,7 @@ function sliceAskOf(db: DatabaseSync, leadId: number, taskId: number, tool: Lead
     const asks = listAsksForTask(db, taskId).filter((a) => a.answer !== null);
     throw new NoSliceAskError(task, asks.length === 0 ? undefined : askLabel(asks[asks.length - 1]!));
   }
-  if (ask.passedAt !== null) throw new AskPassedOnError(task, askLabel(ask));
+  if (ask.passedAt !== null) throw new AskPassedOnError(task, askLabel(ask), ask.passedBySameboard);
   if (waitsToMerge(db, taskId)) throw new SliceApprovedError(task, askLabel(ask));
   return { task, ask };
 }
@@ -4974,6 +5093,7 @@ export function passToDeveloper(db: DatabaseSync, leadId: number, taskId: number
       ...ask,
       passedAt: stamped.passed_at,
       recommendation: body,
+      passedBySameboard: false,
       passedBy: taskLabelOf(db, leadId),
       taskName: taskName(task),
       taskDescription: task.description,
@@ -7349,7 +7469,7 @@ export interface LeadStats {
     /** Asks the developer or sameboard answered before the lead acted. */
     answeredElsewhere: number;
   } | null;
-  /** From the lead's passing an ask on to the developer's answer; null when it passed none. */
+  /** From the lead's passing an ask on to the developer's answer; null when neither the lead nor sameboard passed one. */
   withDeveloper: {
     passed: number;
     /** The asks passed on that the developer answered; null when none yet. */
@@ -7362,6 +7482,8 @@ export interface LeadStats {
     automatic: number;
     /** Per kind of ask, the developer's answers and those that were `APPROVED` alone (task 430); kinds with none left out. */
     byKind: { kind: Exclude<AskKind, "waiting">; answered: number; approved: number }[];
+    /** The asks sameboard passed on, the lead having left them after two send-backs (decision 7 of the doc `Decision` of kaizen#434): in none of the figures above. */
+    bySameboard: number;
   } | null;
   /** Per slice, the lowest number first. */
   bySlice: {
@@ -7420,7 +7542,7 @@ export function leadStats(
     .all(leadId) as unknown as { id: number; title: string | null; description: string; state: TaskState; project: string; created_at: string }[];
   const asks = db
     .prepare(
-      `SELECT q.task_id, s.state AS task_state, COALESCE(q.ask_kind, 'question') AS kind, q.created_at, q.passed_at,
+      `SELECT q.task_id, s.state AS task_state, COALESCE(q.ask_kind, 'question') AS kind, q.created_at, q.passed_at, q.passed_by_sameboard,
               d.created_at AS answered_at, d.answered_by, d.body AS answer, d.verdict
        FROM messages q JOIN tasks s ON s.id = q.task_id LEFT JOIN messages d ON d.answers = q.id
        WHERE s.created_by = ? AND s.triage = 0 AND q.kind = 'question' AND COALESCE(q.ask_kind, 'question') <> 'waiting'
@@ -7432,6 +7554,7 @@ export function leadStats(
     kind: Exclude<AskKind, "waiting">;
     created_at: string;
     passed_at: string | null;
+    passed_by_sameboard: number;
     answered_at: string | null;
     answered_by: number | null;
     answer: string | null;
@@ -7453,6 +7576,7 @@ export function leadStats(
   let passedOpen = 0;
   let passedClosed = 0;
   let automatic = 0;
+  let bySameboard = 0;
   const passedByKind = new Map<Exclude<AskKind, "waiting">, { answered: number; approved: number }>();
   for (const q of asks) {
     // An unanswered ask is open only while its slice waits in Attention, as `listOpenAsks` says (task 484).
@@ -7466,7 +7590,9 @@ export function leadStats(
       if (waiting) open++;
       else closed++;
     } else answeredElsewhere++;
-    if (q.passed_at !== null) {
+    // Passed on by sameboard, its lead having left it (task 499): apart, so that the figures below measure the lead's passes alone.
+    if (q.passed_by_sameboard === 1) bySameboard++;
+    else if (q.passed_at !== null) {
       passed++;
       if (q.answered_at === null) {
         if (waiting) passedOpen++;
@@ -7572,7 +7698,7 @@ export function leadStats(
             answeredElsewhere,
           },
     withDeveloper:
-      passed === 0
+      passed === 0 && bySameboard === 0
         ? null
         : {
             passed,
@@ -7584,6 +7710,7 @@ export function leadStats(
               const of = passedByKind.get(kind);
               return of === undefined ? [] : [{ kind, ...of }];
             }),
+            bySameboard,
           },
     bySlice: slices.map((s) => ({
       id: s.id,

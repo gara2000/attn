@@ -71,7 +71,7 @@ export interface AskFacts {
 
 /** The heading line, as `❓ Question · sameboard#312 Pairing code`. */
 export function askHeading(ask: OpenAsk): string {
-  const passed = ask.passedBy === null ? "" : `, passed on by its lead ${ask.passedBy.project}#${ask.passedBy.id}`;
+  const passed = ask.passedBySameboard ? ", passed on by sameboard" : ask.passedBy === null ? "" : `, passed on by its lead ${ask.passedBy.project}#${ask.passedBy.id}`;
   return `${KIND_HEAD[ask.kind]}${passed} · ${ask.taskProject}#${ask.taskId} ${ask.taskName}`;
 }
 
@@ -240,6 +240,8 @@ export function askPlainText(ask: OpenAsk, facts: AskFacts, invite?: string): st
   const out = [askHeading(ask)];
   if (ask.passedBy !== null && ask.recommendation !== null && ask.recommendation.trim() !== "") {
     out.push(`Its lead recommends: ${ask.recommendation.trim()}`, "");
+  } else if (ask.passedBySameboard && ask.recommendation !== null) {
+    out.push(ask.recommendation.trim(), "");
   }
   out.push(ask.question.trim());
   if (ask.decisions.length > 0) {

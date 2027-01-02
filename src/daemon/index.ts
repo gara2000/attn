@@ -23,6 +23,7 @@ import {
   leadsToWake,
   leadsToSideWake,
   sideWakeLead,
+  passLeftAsks,
   endSideRun,
   recordClaudeUsage,
   recordTurnUsage,
@@ -148,7 +149,7 @@ import { CHANNEL_ARGS, RESUME_ARGS, openChannel, type Channel, type LimitReached
 import { agentInstructions, hasPlanStep } from "./instructions.js";
 import { withRules } from "./instructions/rules.js";
 import { customType, typeRules } from "../core/custom-types.js";
-import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, holdText, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, isSideWake, sideWakeMessage, sideWakeLine, sideRetryPrompt, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
+import { CONFINED_LINE, attachedPdfLine, lostPdfsLine, unreadableAttachmentLine, baseBranchLine, setupFailed, mcpServerMissing, mcpServerRunner, mcpServerWritable, subdirectoryLine, NO_ASK_PROMPT, NETWORK_RETRY_PROMPT, RETRY_PROMPT, HELD_PARAGRAPH, HELD_RESUME_PROMPT, STOPPED_PARAGRAPH, STOPPED_RESUME_PROMPT, heldLine, holdText, levelNotification, stoppedLine, holdNotification, holdTime, phoneNotification, thresholdNotification, noAskHeldLine, firstPrompt, ciFailureAnswer, contextMessage, leadAnswerPrompt, leadWakeAnswer, conversationLimitLine, isAutomaticAnswer, isFreshWake, isSideWake, sideWakeMessage, sideWakeLine, sideRetryPrompt, LEFT_ASK_WORDS, freshWakePrompt, freshSessionLine, RENEWAL_INSTRUCTIONS, renewedParagraph, renewedLine, renewalFailedLine, outsideConflictReason, humanConflictReason, pauseMessage, planApprovalLine, resolutionAnswer, conflictAnswer, resumePrompt, reviewCommentsAnswer, urgentMessage, askNotification } from "./messages.js";
 import { createKeepAwake } from "./awake.js";
 import { runSetup } from "./setup.js";
 import type { NotifyKind } from "./notify.js";
@@ -2106,10 +2107,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<StartRes
     }
     // A lead that waits for the developer on a question or a plan of its own, with `lead.side-wake`
     // on: woken beside that ask, which stays open (task 498); the claim below takes it as a side run.
+    // Every ask still with it is named, told before or not, and one it left after two send-backs
+    // is passed on to the developer by sameboard first (task 499).
     for (const id of leadsToSideWake(db)) {
       if (agents.has(id)) continue;
+      for (const ask of passLeftAsks(db, id, LEFT_ASK_WORDS)) {
+        say(`Task ${id}: left ask ${askLabel(ask)} after two send-backs, so sameboard passed it on to the developer`);
+        // Only a slice's own ask is with its lead, never a `waiting` one: the cast holds.
+        notify(askNotice(getTask(db, ask.taskId), ask.kind as NotifyKind, askText(ask), "sameboard", page?.url, ask.id));
+      }
       const woken = sideWakeLead(db, id, sideWakeMessage, sideWakeLine);
-      if (woken !== undefined) say(`Task ${id}: woken with ${woken.events.length} event(s) of its slices beside its own ask ${woken.label}, which stays open`);
+      if (woken !== undefined) {
+        say(`Task ${id}: woken with ${woken.events.length} event(s) and ${woken.sentBack.length} ask(s) sent back, of its slices, beside its own ask ${woken.label}, which stays open`);
+      }
     }
   }
 

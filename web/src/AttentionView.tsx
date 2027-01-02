@@ -572,7 +572,7 @@ function Inbox({
             <div className="flex flex-col gap-4">
               <div data-message={w.label === null ? "paused" : "question"}>
                 <Dismissal reason={w.dismissal} />
-                {w.label !== null && <Recommendation lead={w.passedBy} text={w.recommendation} />}
+                {w.label !== null && <Recommendation lead={w.passedBy} text={w.recommendation} bySameboard={w.passedBySameboard} />}
                 <Markdown text={textOf(w)} />
                 {w.label !== null && <Attachments attachments={w.attachments} />}
               </div>

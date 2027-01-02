@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   addProject,
   answerTaskForLead,
+  AskPassedOnError,
   askDeveloper,
   AskAlreadyOpenError,
   claimNextReadyTask,
@@ -27,6 +28,9 @@ import {
   listPaused,
   markHandedOver,
   openDatabase,
+  passLeftAsks,
+  passToDeveloper,
+  readyTask,
   readyTaskForAgent,
   retryTask,
   setSetting,
@@ -42,7 +46,7 @@ import {
   type AskKind,
 } from "../src/core/index.js";
 import { SETTING_OPTIONS } from "../src/core/settings.js";
-import { isAutomaticAnswer, isSideWake, leadWakeAnswer, sideWakeLine, sideWakeMessage } from "../src/daemon/messages.js";
+import { isAutomaticAnswer, isSideWake, leadWakeAnswer, LEFT_ASK_WORDS, sideWakeLine, sideWakeMessage } from "../src/daemon/messages.js";
 import { taskText } from "../src/daemon/endpoint.js";
 import { RUN_HOME } from "./run-home.js";
 
@@ -298,5 +302,164 @@ describe("a side wake", () => {
     expect(text).not.toContain("The developer's message");
     expect(taskText(db, getTask(db, lead), { part: "ask" })).toContain(`Open ask #`);
     expect(taskText(db, getTask(db, lead), { part: "ask" })).not.toContain("Open ask: none.");
+  });
+});
+
+// S2 of the doc `Decision` of kaizen#434 (task 499): a lead is sent back for every ask still with it,
+// and sameboard passes on one it left after two send-backs.
+describe("a lead sent back for the asks still with it (task 499)", () => {
+  /** The side run of a woken lead: claimed, then ended with its own ask still open, having done `act` if given. */
+  function sideRun(lead: number, act?: () => void): void {
+    const claimed = claimNextReadyTask(db)!;
+    expect(claimed).toMatchObject({ id: lead, side: { label: `${lead}-1` } });
+    markHandedOver(db, claimed.kept.map((m) => m.id));
+    act?.();
+    expect(endSideRun(db, lead)).toBe(true);
+  }
+  const sentBackOf = (ask: string) => {
+    const [task, seq] = ask.split("-").map(Number);
+    return (db.prepare("SELECT sent_back FROM messages WHERE task_id = ? AND kind = 'question' ORDER BY id LIMIT 1 OFFSET ?").get(task!, seq! - 1) as { sent_back: number }).sent_back;
+  };
+  const pass = (lead: number) => passLeftAsks(db, lead, LEFT_ASK_WORDS).map((a) => `${a.taskId}-${a.seq}`);
+
+  it("a lead that ends a side run leaving a slice's ask is side-wakeable again, the ask named as sent back, once then twice", () => {
+    const { lead, slice } = leadAsksThenSlice();
+    on();
+    const first = wake(lead)!;
+    expect(first.events.map((e) => e.kind)).toEqual(["asked"]);
+    expect(first.sentBack).toEqual([]);
+    expect(sentBackOf(`${slice}-1`)).toBe(0);
+    sideRun(lead);
+    // Told before, still with it: it wakes the lead again.
+    expect(leadsToSideWake(db)).toEqual([lead]);
+    const second = wake(lead)!;
+    expect(second.events).toEqual([]);
+    expect(second.sentBack).toEqual([{ label: `${slice}-1`, kind: "question", slice: { id: slice, project: "default", title: "Add a tag" }, sentBack: 1 }]);
+    expect(sentBackOf(`${slice}-1`)).toBe(1);
+    const message = listConversation(db, lead).filter((m) => isSideWake(m.body)).at(-1)!.body;
+    expect(message).toBe(sideWakeMessage(`${lead}-1`, [], second.sentBack));
+    expect(message).toContain(`1 ask you were told of is still with you, and you ended your turn without answering it:\n\nAsk ${slice}-1 of default#${slice} (Add a tag), kind \`question\`: sent back 1 of 2. Read it with \`task_read\` (part \`ask\`), task ${slice}.`);
+    expect(message).toContain("Address every ask with you before you come back, whether or not you were told of it before");
+    expect(message).not.toContain("since your last turn");
+    expect(listConversation(db, lead).at(-1)).toMatchObject({ kind: "system", body: `Woken by sameboard for its slices (1 ask sent back); its ask ${lead}-1 still waits for you` });
+    // Nothing to pass yet.
+    expect(pass(lead)).toEqual([]);
+    sideRun(lead);
+    const third = wake(lead)!;
+    expect(third.sentBack.map((a) => a.sentBack)).toEqual([2]);
+    expect(sideWakeMessage(`${lead}-1`, [], third.sentBack)).toContain(
+      "sent back 2 of 2: if you leave it again, sameboard passes it to the developer without your recommendation.",
+    );
+  });
+
+  it("after two send-backs in a row the ask is passed by sameboard: passed_at, the recommendation, listed, refused to the lead's tools, and the lead not woken for it again", () => {
+    const lead = createTask(db, "lead the tags", work, "lead").id;
+    claimNextReadyTask(db);
+    const slice = createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract", type: "investigator" }).id;
+    const other = createTaskForAgent(db, lead, { title: "Add a colour", description: "the contract", type: "investigator" }).id;
+    readyTaskForAgent(db, lead, slice);
+    askDeveloper(db, lead, "Which colour for the tags?");
+    claimNextReadyTask(db);
+    askDeveloper(db, slice, "Tabs or spaces?");
+    on();
+    wake(lead);
+    sideRun(lead);
+    wake(lead);
+    sideRun(lead);
+    wake(lead);
+    sideRun(lead);
+    expect(sentBackOf(`${slice}-1`)).toBe(2);
+    // The poll passes it first; then nothing is left to wake the lead for.
+    expect(pass(lead)).toEqual([`${slice}-1`]);
+    expect(wake(lead)).toBeUndefined();
+    expect(leadsToSideWake(db)).toEqual([]);
+    expect(pass(lead)).toEqual([]);
+    expect(state(lead)).toBe("attention");
+    expect(listAsksForTask(db, lead)).toMatchObject([{ answer: null }]);
+    const passed = listOpenAsks(db).find((a) => a.taskId === slice)!;
+    expect(labels()).toEqual([`${lead}-1`, `${slice}-1`]);
+    expect(passed.passedAt).not.toBeNull();
+    expect(passed).toMatchObject({ passedBySameboard: true, passedBy: null });
+    expect(passed.recommendation).toBe(
+      `Passed on by sameboard, not by its lead: lead default#${lead} was woken for this ask while it waited for your answer to its own ask ${lead}-1, sent back for it twice, and left it each time. Its lead has not judged it.`,
+    );
+    expect(waitsForLead(db, slice)).toBeUndefined();
+    // The slice's line says sameboard passed it, not its lead; the lead's says so too.
+    expect(listConversation(db, slice).at(-1)).toMatchObject({
+      kind: "system",
+      body: `Ask ${slice}-1 passed on to you by sameboard: its lead default#${lead} left it after 2 send-backs`,
+    });
+    expect(listConversation(db, slice).find((m) => m.kind === "question")).toMatchObject({ passedBySameboard: true });
+    expect(listConversation(db, lead).at(-1)).toMatchObject({
+      kind: "system",
+      body: `Sameboard passed ask ${slice}-1 of default#${slice} on to you: left after 2 send-backs`,
+    });
+    // Passed once: it cannot be passed again, nor its flag changed.
+    expect(() => db.prepare("UPDATE messages SET passed_by_sameboard = 0 WHERE task_id = ?").run(slice)).toThrow("a question is passed on once");
+    // The lead is told of the pass at its next wake, which the pass alone does not make.
+    readyTask(db, other);
+    claimNextReadyTask(db);
+    askDeveloper(db, other, "Red or blue?");
+    const next = wake(lead)!;
+    expect(next.events.map((e) => [e.kind, e.slice.id])).toEqual([["passed", slice], ["asked", other]]);
+    expect(next.sentBack).toEqual([]);
+    expect(sideWakeMessage(`${lead}-1`, next.events)).toContain(
+      `Sameboard passed ask ${slice}-1 (question) of default#${slice} (Add a tag) on to the developer, since you left it after 2 send-backs. It is no longer yours: nothing to do but take it into account.`,
+    );
+    // Its tools refuse the passed ask, saying sameboard passed it.
+    claimNextReadyTask(db);
+    const refusal = new AskPassedOnError({ id: slice, project: "default" }, `${slice}-1`, true);
+    expect(refusal.message).toBe(
+      `Refused: sameboard passed ask ${slice}-1 of default#${slice} on to the developer, since you left it after two send-backs, and it is theirs to answer. Nothing was changed.`,
+    );
+    expect(() => answerTaskForLead(db, lead, slice, "Spaces.")).toThrow(refusal);
+    expect(() => passToDeveloper(db, lead, slice, "Spaces, I think.")).toThrow(refusal);
+    // The developer answers it as any passed ask.
+    expect(tellTask(db, slice, "Spaces.").outcome).toBe("answered");
+  });
+
+  it("an ask answered or passed on by the lead between two wakes is not counted", () => {
+    const { lead, slice } = leadAsksThenSlice();
+    on();
+    wake(lead);
+    // Answered in the side run: nothing wakes the lead again.
+    sideRun(lead, () => answerTaskForLead(db, lead, slice, "Spaces."));
+    expect(leadsToSideWake(db)).toEqual([]);
+    expect(sentBackOf(`${slice}-1`)).toBe(0);
+    // The slice asks again: a new ask, told as an event, with no send-back.
+    claimNextReadyTask(db);
+    askDeveloper(db, slice, "And the width?");
+    const woken = wake(lead)!;
+    expect(woken.events.map((e) => e.ask?.label)).toEqual([`${slice}-2`]);
+    expect(woken.sentBack).toEqual([]);
+    sideRun(lead);
+    expect(wake(lead)!.sentBack.map((a) => [a.label, a.sentBack])).toEqual([[`${slice}-2`, 1]]);
+    // Passed on by the lead in the next side run: not counted again, never passed by sameboard.
+    sideRun(lead, () => passToDeveloper(db, lead, slice, "80 columns, I think."));
+    expect(leadsToSideWake(db)).toEqual([]);
+    expect(pass(lead)).toEqual([]);
+    expect(sentBackOf(`${slice}-2`)).toBe(1);
+    expect(listOpenAsks(db).find((a) => a.taskId === slice)).toMatchObject({ passedBySameboard: false, passedBy: { id: lead, project: "default" } });
+  });
+
+  it("a lead that asks its own question while a slice's ask it was told of is with it is side-wakeable, the ask sent back", () => {
+    const lead = createTask(db, "lead the tags", work, "lead").id;
+    claimNextReadyTask(db);
+    const slice = createTaskForAgent(db, lead, { title: "Add a tag", description: "the contract", type: "investigator" }).id;
+    readyTaskForAgent(db, lead, slice);
+    askDeveloper(db, lead, "waiting for the slice", "waiting");
+    claimNextReadyTask(db);
+    askDeveloper(db, slice, "Tabs or spaces?");
+    // The ordinary wake tells it of the ask; the lead asks the developer instead of answering.
+    expect(wakeLead(db, lead, leadWakeAnswer)).toBeDefined();
+    claimNextReadyTask(db);
+    askDeveloper(db, lead, "Which colour for the tags?");
+    expect(waitsForLead(db, slice)).toEqual({ id: lead, project: "default" });
+    expect(leadsToSideWake(db)).toEqual([]);
+    on();
+    expect(leadsToSideWake(db)).toEqual([lead]);
+    const woken = wake(lead)!;
+    expect(woken.events).toEqual([]);
+    expect(woken.sentBack.map((a) => [a.label, a.sentBack])).toEqual([[`${slice}-1`, 1]]);
   });
 });

@@ -81,12 +81,13 @@ export function askNotice(
   task: Parameters<typeof taskNotification>[0],
   kind: NotifyKind,
   text: string,
-  passedOn: boolean,
+  passedOn: boolean | "sameboard",
   pageUrl: string | undefined,
   askId?: number,
 ): Notification {
   const said = KIND_TEXT[kind];
-  const lead = passedOn ? `Passed on by its lead: ${said.toLowerCase()}` : said;
+  // `sameboard`: passed on by sameboard, its lead having left it after two send-backs (task 499).
+  const lead = passedOn === "sameboard" ? `Passed on by sameboard: ${said.toLowerCase()}` : passedOn ? `Passed on by its lead: ${said.toLowerCase()}` : said;
   return taskNotification(task, { event: "ask", lead, text, kind, pageUrl, askId });
 }
 

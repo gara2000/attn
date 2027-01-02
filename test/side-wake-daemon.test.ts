@@ -149,7 +149,7 @@ describe("a lead waiting on its own question, its slice asking (task 498)", () =
     await start([ASKS_YOU, SLICE_ASKS, ANSWERS, AT_WORK]);
     await sliceAsked();
     await until(ended(3), "the lead's side run to end", 2);
-    expect(lines.some((l) => l.includes("Task 1: woken with 1 event(s) of its slices beside its own ask 1-1, which stays open"))).toBe(true);
+    expect(lines.some((l) => l.includes("Task 1: woken with 1 event(s) and 0 ask(s) sent back, of its slices, beside its own ask 1-1, which stays open"))).toBe(true);
     // The lead read the side wake's message, with the slice's ask, and answered it.
     const woken = promptOf(3)!;
     expect(woken.startsWith(`${SIDE_WAKE_START} 1-1 is still open. The developer has not answered it, and this is not its answer.`)).toBe(true);
@@ -369,5 +369,86 @@ describe("a lead waiting on its own question, its slice asking (task 498)", () =
   it("words the line with its count of events", () => {
     const event = {} as never;
     expect(sideWakeLine("12-3", [event, event])).toBe("Woken by sameboard for its slices (2 events); its ask 12-3 still waits for you");
+  });
+});
+
+// S2 of the doc `Decision` of kaizen#434 (task 499): sent back for every ask still with it, and
+// the ask it left after two send-backs passed on by sameboard.
+describe("a lead sent back for the asks still with it (task 499)", () => {
+  const LEAVES = {}; // a side run that ends its turn without touching its slice's ask
+  const sentBack = (n: number) => `Ask 2-1 of default#2 (Add a tag), kind \`question\`: sent back ${n} of 2.`;
+
+  it("a lead that ends a side run leaving a slice's ask is woken again at the next poll, the message naming that ask", async () => {
+    on();
+    await start([ASKS_YOU, SLICE_ASKS, LEAVES, ANSWERS, AT_WORK]);
+    await sliceAsked();
+    await until(ended(4), "the lead's second side run", 3);
+    // The first side run told the ask as an event; the second names it as sent back.
+    expect(promptOf(3)).toContain("default#2 (Add a tag) asked, kind `question` (ask 2-1)");
+    const again = promptOf(4)!;
+    expect(again.startsWith(`${SIDE_WAKE_START} 1-1 is still open.`)).toBe(true);
+    expect(again).toContain(sentBack(1));
+    expect(again).not.toContain("since your last turn");
+    expect(argsOf(4)).toContain("--resume");
+    expect(lines.some((l) => l.includes("Task 1: woken with 0 event(s) and 1 ask(s) sent back, of its slices, beside its own ask 1-1, which stays open"))).toBe(true);
+    expect(records().filter((r) => r.event === "call" && r.run === 4).map((r) => [r.name, r.result?.isError ?? false])).toEqual([["answer_task", false]]);
+    await until(() => stateOf(1) === "attention" && started(5)(), "the lead back in Attention and its slice resumed", 2);
+    expect(leadEntries().filter((m) => m.kind === "system").map((m) => m.body)).toEqual([
+      "Woken by sameboard for its slices (1 event); its ask 1-1 still waits for you",
+      "Woken by sameboard for its slices (1 ask sent back); its ask 1-1 still waits for you",
+    ]);
+    // Answered: nothing wakes it again.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(sideMessages()).toHaveLength(2);
+  });
+
+  it("a lead that asks its own question while a slice's ask is with it is woken for it at the next poll", async () => {
+    on();
+    await start([
+      { calls: ASKS_YOU.calls, ask: "waiting for #2", askKind: "waiting" },
+      SLICE_ASKS,
+      { ask: "Which colour for the tags?" }, // woken for the ask, it asks you instead of answering it
+      ANSWERS,
+      AT_WORK,
+    ]);
+    await until(ended(4), "the side run after the lead's own question", 3);
+    expect(inDb((db) => listAsksForTask(db, 1)).map((a) => a.kind)).toEqual(["waiting", "question"]);
+    const woken = promptOf(4)!;
+    expect(woken.startsWith(`${SIDE_WAKE_START} 1-2 is still open.`)).toBe(true);
+    expect(woken).toContain(sentBack(1));
+    expect(records().filter((r) => r.event === "call" && r.run === 4).map((r) => r.name)).toEqual(["answer_task"]);
+    await until(() => stateOf(1) === "attention", "the lead back in Attention");
+    expect(openLabels()).toEqual(["1-2"]);
+  });
+
+  it("after two send-backs in a row for the same ask, sameboard passes it to the developer and the lead is not woken for it again", async () => {
+    on();
+    await start([ASKS_YOU, SLICE_ASKS, LEAVES, LEAVES, LEAVES]);
+    await sliceAsked();
+    await until(() => said("Task 1: left ask 2-1 after two send-backs, so sameboard passed it on to the developer")(), "sameboard's pass", 5);
+    expect(promptOf(4)).toContain(sentBack(1));
+    expect(promptOf(5)).toContain(`${sentBack(2).slice(0, -1)}: if you leave it again, sameboard passes it to the developer without your recommendation.`);
+    // Passed: listed for you with sameboard's reason, the lead in Attention on its own ask, untouched.
+    const passed = inDb((db) => listOpenAsks(db).find((a) => a.taskId === 2))!;
+    expect(passed).toMatchObject({ passedBySameboard: true, passedBy: null });
+    expect(passed.recommendation).toContain("Passed on by sameboard, not by its lead: lead default#1");
+    expect(openLabels()).toEqual(["1-1", "2-1"]);
+    expect(stateOf(1)).toBe("attention");
+    expect(inDb((db) => listAsksForTask(db, 1))).toMatchObject([{ answer: null }]);
+    expect(inDb((db) => listConversation(db, 2)).at(-1)!.body).toBe("Ask 2-1 passed on to you by sameboard: its lead default#1 left it after 2 send-backs");
+    // `ask show` says sameboard passed it.
+    const shown = (await run(process.execPath, [CLI, "ask", "show", "2-1"], { env: process.env })).stdout;
+    expect(shown).toContain("\n\nPassed on by sameboard, not by its lead: lead default#1 was woken for this ask while it waited for your answer to its own ask 1-1, sent back for it twice, and left it each time. Its lead has not judged it.\n\nTabs or spaces?\n");
+    expect(shown).not.toContain("who recommends");
+    // No fourth side run.
+    await new Promise((r) => setTimeout(r, 500));
+    expect(started(6)()).toBe(false);
+    expect(sideMessages()).toHaveLength(3);
+  });
+
+  it("words the line with its counts of events and asks sent back", () => {
+    const event = {} as never;
+    const ask = {} as never;
+    expect(sideWakeLine("12-3", [event], [ask, ask])).toBe("Woken by sameboard for its slices (1 event, 2 asks sent back); its ask 12-3 still waits for you");
   });
 });

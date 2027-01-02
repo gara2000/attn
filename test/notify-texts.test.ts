@@ -25,6 +25,10 @@ describe("the notifications' texts and facts", () => {
     });
   });
 
+  it("says an ask passed on by sameboard, its lead having left it (task 499)", () => {
+    expect(askNotice(task, "plan", "p", "sameboard", undefined)).toMatchObject({ message: "Passed on by sameboard: plan to approve — p", kind: "plan" });
+  });
+
   it("gives a failure and a dismissal no kind, and cuts only the text after the lead", () => {
     const failed = taskNotification(task, { event: "failure", lead: "Failed", text: "x".repeat(300), pageUrl: "http://h:1" });
     expect(failed).toMatchObject({ event: "failure", kind: "", title: "web#4 Fix the build", url: "http://h:1/tasks/4" });

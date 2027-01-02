@@ -159,7 +159,7 @@ describe("recording the comments read", () => {
     db.exec(BEFORE_REVIEW_COMMENTS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
     expect(listPullRequests(db, 1)).toHaveLength(1);
     expect(recordReviewComments(db, pr, [])).toEqual({ first: true, added: 0 });
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);
@@ -172,7 +172,7 @@ describe("recording the comments read", () => {
     db.exec(BEFORE_REPLY_TRIED);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
     expect(db.prepare("SELECT github_id, reply_tried_at FROM review_comments").all()).toEqual([{ github_id: 1, reply_tried_at: null }]);
   });
 });
@@ -342,7 +342,7 @@ describe("comments of people who may not write to the repository (task 371)", ()
     db.exec(BEFORE_COMMENT_ASSOCIATION);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
     expect(db.prepare("SELECT github_id, not_sent, association FROM review_comments").all()).toEqual([{ github_id: 1, not_sent: "existing", association: null }]);
     recordReviewComments(db, pr, [thread("T1", [comment(1, "old"), comment(2, "new")])]);
     expect(sendReviewComments(db, pr, 0, answer)).toMatchObject({ sent: true, taskId: task });

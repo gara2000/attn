@@ -9,6 +9,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   askDeveloper,
   claimNextReadyTask,
+  endSideRun,
+  passLeftAsks,
+  setSetting,
+  sideWakeLead,
   createTask,
   createTaskForAgent,
   getTask,
@@ -28,9 +32,9 @@ import {
   type AskKind,
 } from "../src/core/index.js";
 import { APPROVED } from "../src/core/approval.js";
-import { isAutomaticAnswer, leadWakeAnswer } from "../src/daemon/messages.js";
+import { isAutomaticAnswer, leadWakeAnswer, LEFT_ASK_WORDS, sideWakeLine, sideWakeMessage } from "../src/daemon/messages.js";
 import { RUN_HOME } from "./run-home.js";
-import { BEFORE_VERDICT } from "./asks.js";
+import { BEFORE_SENT_BACK, BEFORE_VERDICT } from "./asks.js";
 
 const CLI = join(import.meta.dirname, "..", "dist", "cli.js");
 const MIN = 60_000;
@@ -204,6 +208,7 @@ describe("leadStats", () => {
       closed: 0,
       automatic: 0,
       byKind: [{ kind: "plan", answered: 2, approved: 1 }],
+      bySameboard: 0,
     });
 
     expect(s.bySlice).toEqual([
@@ -450,7 +455,7 @@ describe("leadStats", () => {
     db.exec(BEFORE_VERDICT);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
     expect(db.prepare("SELECT DISTINCT verdict FROM messages").all()).toEqual([{ verdict: null }]);
     expect(leadStats(db, lead).bySlice.find((b) => b.id === a)).toMatchObject({ plan: { sentBack: 1 }, handback: { sentBack: 1 } });
   });
@@ -465,6 +470,69 @@ describe("leadStats", () => {
     const [plan1] = asksOf(a);
     db.prepare("UPDATE messages SET verdict = 'approved' WHERE id = ?").run(plan1!.answer);
     expect(leadStats(db, lead).bySlice.find((b) => b.id === a)).toMatchObject({ plan: { sentBack: 0 }, handback: { sentBack: 1 } });
+  });
+
+  it("counts apart an ask sameboard passed on, its lead having left it twice: not among the lead's passes nor its accepted ones (task 499)", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const mine = createTaskForAgent(db, lead, { title: "Passed by the lead", description: "c", type: "investigator" }).id;
+    const left = createTaskForAgent(db, lead, { title: "Left by the lead", description: "c", type: "investigator" }).id;
+    waits(lead);
+    asks(mine, "plan", "plan");
+    wake(lead);
+    passToDeveloper(db, lead, mine, "recommend");
+    askDeveloper(db, lead, "Which colour?");
+    asks(left, "plan", "plan");
+    setSetting(db, "lead.side-wake", "on", { level: "project", project: "default" });
+    for (let i = 0; i < 3; i++) {
+      expect(sideWakeLead(db, lead, sideWakeMessage, sideWakeLine)).toBeDefined();
+      doing(lead);
+      expect(endSideRun(db, lead)).toBe(true);
+    }
+    expect(passLeftAsks(db, lead, LEFT_ASK_WORDS).map((a) => a.taskId)).toEqual([left]);
+    tellTask(db, mine, APPROVED);
+    tellTask(db, left, APPROVED);
+    const d = leadStats(db, lead).withDeveloper!;
+    expect(d).toMatchObject({ passed: 1, open: 0, bySameboard: 1, byKind: [{ kind: "plan", answered: 1, approved: 1 }] });
+    expect(d.answered!.asks).toBe(1);
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain("Passed on: 1.\n");
+    expect(r.stdout).toContain('Answered "Approved." alone: 1 of 1 plan.\n');
+    expect(r.stdout).toContain("Passed on by sameboard, its lead having left them after two send-backs (not counted above): 1.\n");
+  });
+
+  it("with only an ask sameboard passed on, says the lead passed none and gives sameboard's line (task 499)", () => {
+    const lead = createTask(db, "lead", work, "lead").id;
+    doing(lead);
+    const left = createTaskForAgent(db, lead, { title: "Left by the lead", description: "c", type: "investigator" }).id;
+    readyTask(db, left);
+    askDeveloper(db, lead, "Which colour?");
+    asks(left, "question", "Tabs or spaces?");
+    setSetting(db, "lead.side-wake", "on", { level: "project", project: "default" });
+    for (let i = 0; i < 3; i++) {
+      sideWakeLead(db, lead, sideWakeMessage, sideWakeLine);
+      doing(lead);
+      endSideRun(db, lead);
+    }
+    passLeftAsks(db, lead, LEFT_ASK_WORDS);
+    expect(leadStats(db, lead).withDeveloper).toMatchObject({ passed: 0, answered: null, bySameboard: 1, byKind: [] });
+    const r = spawnSync(process.execPath, [CLI, "stats", "--lead", String(lead)], { env: { ...process.env, SAMEBOARD_HOME: home }, encoding: "utf8" });
+    expect(r.stdout).toContain("The lead has passed no ask on to you.\nPassed on by sameboard, its lead having left them after two send-backs (not counted above): 1.\n");
+  });
+
+  it("is schema step 57: a store from before it is upgraded, every ask passed so far the lead's and none sent back", () => {
+    const { lead } = store();
+    const before = leadStats(db, lead).withDeveloper;
+    db.exec(BEFORE_SENT_BACK);
+    db.close();
+    db = openDatabase();
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
+    expect(db.prepare("SELECT DISTINCT sent_back, passed_by_sameboard FROM messages").all()).toEqual([{ sent_back: 0, passed_by_sameboard: 0 }]);
+    expect(leadStats(db, lead).withDeveloper).toEqual(before);
+    // Only a question counts send-backs, and only a passed one is passed by sameboard.
+    expect(() => db.prepare("UPDATE messages SET sent_back = 1 WHERE kind <> 'question'").run()).toThrow();
+    expect(() => db.prepare("UPDATE messages SET passed_by_sameboard = 1 WHERE passed_at IS NULL").run()).toThrow();
   });
 
   it("refuses a task that is not a lead, and an unknown one", () => {

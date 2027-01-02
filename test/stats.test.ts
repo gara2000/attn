@@ -363,7 +363,7 @@ describe("when a task first started", () => {
       ALTER TABLE tasks DROP COLUMN started_at; DROP TABLE task_dependencies; PRAGMA user_version = 19`);
     db.close();
     db = openDatabase();
-    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(56);
+    expect((db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(57);
     expect(startedAt(1)).toBeNull();
     expect(db.prepare("SELECT state FROM tasks WHERE id = 1").get()).toEqual({ state: "doing" });
   });
