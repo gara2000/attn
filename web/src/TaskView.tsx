@@ -287,12 +287,15 @@ const waitingQuestion = (task: TaskDetail) =>
     : undefined;
 
 /** The recommendation of the lead that passed a question on (ADR 0010), shown above the question, so it is answered with it in view. */
-export function Recommendation({ lead, text }: { lead: { id: number; project: string } | null; text: string | null }) {
+// One sameboard passed on (`bySameboard`, its lead having left it after two send-backs, task 499) is headed so, over sameboard's reason.
+export function Recommendation({ lead, text, bySameboard = false }: { lead: { id: number; project: string } | null; text: string | null; bySameboard?: boolean }) {
   if (text === null) return null;
   return (
     <div data-field="recommendation" className="mb-2 rounded-md border border-lead/30 bg-lead-soft px-3 py-2 text-sm text-lead-ink">
       <p className="mb-1 text-xs font-semibold">
-        {lead === null ? (
+        {bySameboard ? (
+          "Passed on by sameboard"
+        ) : lead === null ? (
           "Recommendation of its lead"
         ) : (
           <>
@@ -483,7 +486,7 @@ function CommentCard({
         m.kind === "question" && <p className="truncate px-3.5 py-2 text-sm text-ink-muted">{firstLine(m.text)}</p>
       ) : (
         <div className="px-3.5 py-3">
-          {m.kind === "question" && <Recommendation lead={lead} text={m.recommendation} />}
+          {m.kind === "question" && <Recommendation lead={lead} text={m.recommendation} bySameboard={m.passedBySameboard} />}
           <Markdown text={m.text} />
           <Attachments attachments={m.attachments} download />
           {m.kind === "question" && m.status === "unanswered" && (
@@ -604,7 +607,7 @@ function WhatWaits({ task, now, draft, hidden, onSend }: { task: TaskDetail; now
         </PanelHeader>
         <div data-field="question" className="px-4 py-3">
           <Dismissal reason={task.dismissal} />
-          <Recommendation lead={task.lead} text={question.recommendation} />
+          <Recommendation lead={task.lead} text={question.recommendation} bySameboard={question.passedBySameboard} />
           <Markdown text={question.text} />
           <Attachments attachments={question.attachments} download />
         </div>

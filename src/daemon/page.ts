@@ -571,6 +571,8 @@ export type ConversationMessage = { id: number; text: string; createdAt: string;
       passedAt: string | null;
       /** The lead's recommendation, shown above a question it passed on; null otherwise. */
       recommendation: string | null;
+      /** Sameboard passed it on, not its lead, whose recommendation it is not (task 499). */
+      passedBySameboard: boolean;
     }
   | {
       kind: "note";
@@ -625,6 +627,7 @@ function conversationOf(
           status: answered.has(m.id) ? "answered" : situation === "question" ? "waiting" : "unanswered",
           passedAt: m.passedAt,
           recommendation: m.recommendation,
+          passedBySameboard: m.passedBySameboard,
         };
       case "developer":
         return {
@@ -809,6 +812,8 @@ export interface OpenAskSummary {
   /** The lead that passed it on to the developer, and its recommendation, shown above the question; null for an ask no lead passed on. */
   passedBy: { id: number; project: string } | null;
   recommendation: string | null;
+  /** Sameboard passed it on, not a lead (task 499): `passedBy` is null, and `recommendation` is sameboard's reason. */
+  passedBySameboard: boolean;
   /** The question, Markdown as the agent wrote it. */
   question: string;
   /** The decisions attached to it, in order; empty when it has none. */
@@ -1672,6 +1677,7 @@ export function pageApp(
         kind: a.kind,
         passedBy: a.passedBy,
         recommendation: a.recommendation,
+        passedBySameboard: a.passedBySameboard,
         question: a.question,
         decisions: a.decisions,
         attachments: (attachmentsOf(a.taskId).get(a.id) ?? []).map(({ id, name, kind, size, missing }) => ({ id, name, kind, size, missing })),

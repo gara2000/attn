@@ -72,7 +72,7 @@ describe("the column reopened_at", () => {
     db.exec(BEFORE_REOPENED);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
     expect(getTask(db, 1).description).toBe("kept");
     expect(reopenedAt(1)).toBeNull();
     expect(readdirSync(join(home, "backups"))).toHaveLength(1);

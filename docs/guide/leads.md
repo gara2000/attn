@@ -185,3 +185,12 @@ The setting `lead.side-wake` (for you or a project, default `off`) wakes it for 
 - A pause during that run stops it and puts the lead back in Attention on its ask: your next message answers the ask.
 - A daemon stopped during that run resumes it when it starts again.
 - Turn it off at any time (`sameboard config unset lead.side-wake --project <name>`): a run already started ends as above, and no other starts.
+- Whenever the lead ends its turn with its own ask open and a slice's ask still with it (it has just asked you, or ended a side run without dealing with it), sameboard wakes it again at the next poll with every ask still with it, whether it was told of them before or not.
+  The message says to answer or pass on each before it comes back, and names each ask it had already been told of as sent back: ``Ask 12-3 of <project>#12 (<name>), kind `plan`: sent back 1 of 2.``
+  Its line says so: `Woken by sameboard for its slices (1 event, 1 ask sent back); its ask <label> still waits for you`.
+- An ask the lead leaves after two send-backs in a row is passed on to you by sameboard: an ask is named in at most three wakes (when the lead is first told, then two send-backs), and the poll after the second passes it instead of waking the lead for it.
+  The count is per ask and only goes up; an ask the lead answers or passes on meanwhile is no longer counted.
+  It comes to your queue and is notified as `Passed on by sameboard: …`, with sameboard's reason in place of a lead's recommendation: `Passed on by sameboard, not by its lead: lead <project>#<n> was woken for this ask while it waited for your answer to its own ask <label>, sent back for it twice, and left it each time. Its lead has not judged it.`
+  `ask show`, `task show`, the page and the phone show that reason, and the slice's conversation says `Ask <label> passed on to you by sameboard: its lead <project>#<n> left it after 2 send-backs`.
+  The lead's own ask is left as it is, the lead's `answer_task` and `pass_to_developer` refuse the passed ask, and the lead is told of the pass at its next wake.
+  `sameboard stats --lead <n>` counts such an ask on a line of its own, `Passed on by sameboard, its lead having left them after two send-backs (not counted above): 1.`, and leaves it out of the lead's passed asks and of those answered `Approved.` alone.

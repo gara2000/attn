@@ -29,6 +29,7 @@ const question = (id: number, more: Partial<Extract<Message, { kind: "question" 
   status: "waiting",
   passedAt: null,
   recommendation: null,
+  passedBySameboard: false,
   ...more,
 });
 const yours = (id: number, text: string, more: Partial<Extract<Message, { kind: "developer" }>> = {}): Message => ({

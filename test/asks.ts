@@ -16,8 +16,14 @@ export const ASKS_TABLE = `CREATE TABLE asks (
     delivered_at TEXT
   );
   CREATE UNIQUE INDEX asks_one_open_per_task ON asks(task_id) WHERE answer IS NULL;`;
+/** Takes a database at the current version back to before step 57, which added `sent_back` and `passed_by_sameboard` to `messages` and the latter to the trigger `messages_passed_once` (task 499). */
+export const BEFORE_SENT_BACK = `DROP TRIGGER IF EXISTS messages_passed_once;
+  CREATE TRIGGER messages_passed_once BEFORE UPDATE OF passed_at, recommendation ON messages
+    WHEN OLD.passed_at IS NOT NULL
+  BEGIN SELECT RAISE(ABORT, 'a question is passed on once'); END;
+  ALTER TABLE messages DROP COLUMN sent_back; ALTER TABLE messages DROP COLUMN passed_by_sameboard; PRAGMA user_version = 56;`;
 /** Takes a database at the current version back to before step 56, which added the lead's `verdict` to `messages` and to the trigger `messages_fixed` (task 430). */
-export const BEFORE_VERDICT = `DROP TRIGGER messages_fixed;
+export const BEFORE_VERDICT = `${BEFORE_SENT_BACK} DROP TRIGGER messages_fixed;
   CREATE TRIGGER messages_fixed BEFORE UPDATE OF task_id, kind, answers, ask_kind, decisions, urgent, resumes, seen_by, answered_by ON messages
   BEGIN SELECT RAISE(ABORT, 'a message keeps its task, kind and question'); END;
   ALTER TABLE messages DROP COLUMN verdict; PRAGMA user_version = 55;`;

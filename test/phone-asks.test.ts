@@ -147,7 +147,7 @@ describe("the store", () => {
     db.exec(BEFORE_PHONE_ASKS);
     db.close();
     db = openDatabase();
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 56 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 57 });
     expect(phoneAskRows(db)).toEqual([]);
   });
 
@@ -175,6 +175,7 @@ describe("the texts", () => {
     passedAt: null,
     recommendation: null,
     passedBy: null,
+    passedBySameboard: false,
     taskName: "Pairing code",
     taskDescription: "",
     taskProject: "sameboard",
@@ -236,6 +237,11 @@ describe("the texts", () => {
   it("says an ask was passed on by its lead, with the lead's recommendation", () => {
     const [message] = askMessages(make({ passedBy: { id: 311, project: "sameboard" }, recommendation: "Keep the first line" }), facts);
     expect(message).toBe("<b>❓ Question, passed on by its lead sameboard#311 · sameboard#312 Pairing code</b>\nIts lead recommends: Keep the first line\n\nShould `phone pair` wait?\n\nReply to this message to answer.");
+  });
+
+  it("says an ask was passed on by sameboard, with sameboard's reason and no lead's recommendation (task 499)", () => {
+    const [message] = askMessages(make({ passedBySameboard: true, recommendation: "Passed on by sameboard, not by its lead: it left it twice." }), facts);
+    expect(message).toBe("<b>❓ Question, passed on by sameboard · sameboard#312 Pairing code</b>\nPassed on by sameboard, not by its lead: it left it twice.\n\nShould `phone pair` wait?\n\nReply to this message to answer.");
   });
 
   it("splits a long ask at the last blank line before 3 800 characters, marked (i/N), the heading first and the facts last", () => {

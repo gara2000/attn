@@ -1206,6 +1206,7 @@ describe("the task's API", () => {
           status: "answered",
           passedAt: null,
           recommendation: null,
+          passedBySameboard: false,
         },
         {
           id: expect.any(Number),
@@ -1233,6 +1234,7 @@ describe("the task's API", () => {
           status: "waiting",
           passedAt: null,
           recommendation: null,
+          passedBySameboard: false,
         },
       ],
       docs: [
@@ -1383,8 +1385,8 @@ describe("the attention queue's API", () => {
     const { status, body } = await get(`${url}/api/asks`);
     expect(status).toBe(200);
     expect(body).toEqual([
-      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", passedBy: null, recommendation: null, question: "Tea or **coffee**?", decisions: [], attachments: [], createdAt: expect.any(String), priority: "medium", dismissal: null, pullRequests: [], docs: [] },
-      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", passedBy: null, recommendation: null, question: "Cats or dogs?", decisions: [], attachments: [], createdAt: expect.any(String), priority: "medium", dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.first}-1`, taskId: ids.first, project: "demo", title: "Drinks", kind: "question", passedBy: null, recommendation: null, passedBySameboard: false, question: "Tea or **coffee**?", decisions: [], attachments: [], createdAt: expect.any(String), priority: "medium", dismissal: null, pullRequests: [], docs: [] },
+      { label: `${ids.second}-1`, taskId: ids.second, project: "default", title: "Pets", kind: "question", passedBy: null, recommendation: null, passedBySameboard: false, question: "Cats or dogs?", decisions: [], attachments: [], createdAt: expect.any(String), priority: "medium", dismissal: null, pullRequests: [], docs: [] },
     ]);
   });
 

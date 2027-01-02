@@ -31,6 +31,7 @@ const ask = (taskId: number, more: Partial<OpenAskSummary> = {}): OpenAskSummary
   title: `Task ${taskId}`,
   passedBy: null,
   recommendation: null,
+  passedBySameboard: false,
   kind: "question",
   question: `Question of task ${taskId}?`,
   decisions: [],
@@ -79,6 +80,7 @@ const detail = (taskId: number): TaskDetail => {
     createdAt: new Date().toISOString(),
     passedAt: null,
     recommendation: null,
+    passedBySameboard: false,
   };
   return {
     id: taskId,
@@ -341,6 +343,15 @@ describe("the Attention screen", () => {
     const question = within(pane("3-1")).getByText("Question of task 3?");
     expect(rec.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pane("4-1").querySelector("[data-field=recommendation]")).toBeNull();
+  });
+
+  it("heads the reason of an ask sameboard passed on as sameboard's, with no link to a lead (task 499)", async () => {
+    asks = [ask(3, { passedBySameboard: true, recommendation: "Passed on by sameboard, not by its lead: it left it twice." })];
+    open();
+    await waitFor(() => expect(shown()).toEqual(["3-1"]));
+    const rec = pane("3-1").querySelector<HTMLElement>("[data-field=recommendation]")!;
+    expect(rec.textContent).toBe("Passed on by sameboardPassed on by sameboard, not by its lead: it left it twice.");
+    expect(within(rec).queryByRole("link")).toBeNull();
   });
 
   it("lists every ask waiting, in the order given, each with its task, a link to it and the question from Markdown", async () => {
